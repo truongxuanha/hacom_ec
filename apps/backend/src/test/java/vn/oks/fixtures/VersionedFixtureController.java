@@ -1,10 +1,16 @@
 package vn.oks.fixtures;
 
 import io.swagger.v3.oas.annotations.Hidden;
+import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Optional;
 import org.springframework.context.annotation.Profile;
+import org.springframework.core.io.ByteArrayResource;
+import org.springframework.core.io.Resource;
 import org.springframework.http.CacheControl;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -13,6 +19,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import vn.oks.platform.web.http.ETags;
 import vn.oks.platform.web.http.IfMatch;
 import vn.oks.shared.error.DomainException;
@@ -29,6 +36,11 @@ public class VersionedFixtureController {
 
     private static final long ADMIN_VERSION = 3;
     private static final long PUBLIC_VERSION = 7;
+    private static final int STREAM_SIZE = 64 * 1024;
+
+    /** What an admin endpoint must never get away with: any shared cache may keep the response. */
+    private static final CacheControl SHARED_CACHE =
+            CacheControl.maxAge(Duration.ofMinutes(5)).cachePublic();
 
     public record Item(String id, long version) {}
 
@@ -50,12 +62,47 @@ public class VersionedFixtureController {
         return ETags.conditional(request, ETags.of(PUBLIC_VERSION), () -> new Item("public", PUBLIC_VERSION));
     }
 
-    /** An endpoint with its own cache policy. */
-    @GetMapping({"/api/v1/_fixtures/cache/own", "/api/v1/admin/_fixtures/cache/own"})
+    /** An endpoint with its own cache policy, which only a public path may keep. */
+    @GetMapping({"/api/v1/_fixtures/cache/own", "/api/v1/admin/_fixtures/cache/own", "/api/v1/auth/_fixtures/cache/own"
+    })
     ResponseEntity<Item> ownCacheControl() {
+        return ResponseEntity.ok().cacheControl(SHARED_CACHE).body(new Item("own", 1));
+    }
+
+    @GetMapping("/api/v1/admin/_fixtures/cache/no-body")
+    ResponseEntity<Void> noBody() {
+        return ResponseEntity.noContent().cacheControl(SHARED_CACHE).build();
+    }
+
+    @GetMapping("/api/v1/admin/_fixtures/cache/bytes")
+    ResponseEntity<byte[]> bytes() {
+        return ResponseEntity.ok().cacheControl(SHARED_CACHE).body("file".getBytes(StandardCharsets.UTF_8));
+    }
+
+    @GetMapping("/api/v1/admin/_fixtures/cache/resource")
+    ResponseEntity<Resource> resource() {
         return ResponseEntity.ok()
-                .cacheControl(CacheControl.maxAge(Duration.ofMinutes(5)).cachePrivate())
-                .body(new Item("own", 1));
+                .cacheControl(SHARED_CACHE)
+                .body(new ByteArrayResource("file".getBytes(StandardCharsets.UTF_8)));
+    }
+
+    /**
+     * A streamed body is written on another thread, without passing through any response body advice. It is larger than
+     * the server's response buffer, so the headers are sent while it is being written.
+     */
+    @GetMapping("/api/v1/admin/_fixtures/cache/stream")
+    ResponseEntity<StreamingResponseBody> stream() {
+        return ResponseEntity.ok().cacheControl(SHARED_CACHE).body(out -> out.write(new byte[STREAM_SIZE]));
+    }
+
+    /** Writes the servlet response itself and commits it, so nothing can correct the header afterwards. */
+    @GetMapping("/api/v1/admin/_fixtures/cache/committed")
+    void committed(HttpServletResponse response) throws IOException {
+        response.reset();
+        response.setHeader(HttpHeaders.CACHE_CONTROL, SHARED_CACHE.getHeaderValue());
+        response.addHeader(HttpHeaders.CACHE_CONTROL, "public");
+        response.getOutputStream().write("file".getBytes(StandardCharsets.UTF_8));
+        response.flushBuffer();
     }
 
     @GetMapping("/api/v1/_fixtures/cache/empty")

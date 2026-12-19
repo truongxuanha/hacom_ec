@@ -1,17 +1,18 @@
 package vn.oks.platform.web.http;
 
-import static org.hamcrest.Matchers.containsString;
-import static org.hamcrest.Matchers.not;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.head;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.net.URI;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -22,6 +23,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -137,6 +139,16 @@ class ConditionalRequestsTests {
                 .andExpect(header().stringValues("Cache-Control", PUBLIC_CACHE));
     }
 
+    /** A second line of defence: the public default is not even registered for private paths. */
+    @Test
+    void privatePathsNeverGetThePublicDefault(@Autowired WebApplicationContext context) throws Exception {
+        MockMvcBuilders.webAppContextSetup(context)
+                .build()
+                .perform(get(VERSIONED))
+                .andExpect(status().isOk())
+                .andExpect(header().doesNotExist("Cache-Control"));
+    }
+
     /** Without the security filters: the current chain permits public {@code GET} only. */
     @Test
     void headIsCachedLikeGet(@Autowired WebApplicationContext context) throws Exception {
@@ -148,28 +160,68 @@ class ConditionalRequestsTests {
     }
 
     @Test
-    @WithMockUser
-    void aControllersOwnCacheControlWins() throws Exception {
+    void aPublicControllersOwnCacheControlWins() throws Exception {
         mvc.perform(get("/api/v1/_fixtures/cache/own"))
-                .andExpect(header().stringValues("Cache-Control", "max-age=300, private"));
-        mvc.perform(get("/api/v1/admin/_fixtures/cache/own"))
-                .andExpect(header().stringValues("Cache-Control", "max-age=300, private"));
+                .andExpect(header().stringValues("Cache-Control", "max-age=300, public"));
     }
 
-    /** A shared cache must never keep an error, however the error was produced. */
+    /** Spec 7.4: an export or download that asks for caching must still not reach a shared cache. */
     @ParameterizedTest
     @CsvSource({
-        "/api/v1/_fixtures/errors/domain, 409",
-        "/api/v1/_fixtures/errors/boom, 500",
-        "/api/v1/_fixtures/nope, 404",
-        "/api/v1/_fixtures/cache/missing, 404",
-        "/api/v1/_fixtures/cache/conflict, 409"
+        "/api/v1/admin/_fixtures/cache/own, 200",
+        "/api/v1/auth/_fixtures/cache/own, 200",
+        "/api/v1/admin/_fixtures/cache/no-body, 204",
+        "/api/v1/admin/_fixtures/cache/bytes, 200",
+        "/api/v1/admin/_fixtures/cache/resource, 200",
+        "/api/v1/admin/_fixtures/cache/committed, 200",
+        // An encoded path reaches the same controller.
+        "/api/v1/%61dmin/_fixtures/cache/own, 200"
     })
-    void publicErrorsAreNeverCached(String path, int status) throws Exception {
+    @WithMockUser
+    void adminAndAuthResponsesAreNoStoreWhateverTheControllerSets(String path, int status) throws Exception {
+        mvc.perform(get(URI.create(path)))
+                .andExpect(status().is(status))
+                .andExpect(header().stringValues("Cache-Control", "no-store"));
+    }
+
+    @Test
+    @WithMockUser
+    void streamedAdminResponsesAreNoStore() throws Exception {
+        MvcResult started = mvc.perform(get("/api/v1/admin/_fixtures/cache/stream"))
+                .andExpect(request().asyncStarted())
+                // What the streaming thread sends: a real server ignores any change once the body is under way.
+                .andExpect(header().stringValues("Cache-Control", "no-store"))
+                .andReturn();
+
+        mvc.perform(asyncDispatch(started))
+                .andExpect(status().isOk())
+                .andExpect(header().stringValues("Cache-Control", "no-store"));
+    }
+
+    /** Refused by the security chain before any controller: still nothing but no-store. */
+    @Test
+    void refusedAdminRequestsAreNoStore() throws Exception {
+        mvc.perform(get(VERSIONED))
+                .andExpect(status().isForbidden())
+                .andExpect(header().stringValues("Cache-Control", "no-store"));
+    }
+
+    /**
+     * A shared cache must never keep an error, however the error was produced. Errors the problem advice writes say
+     * {@code no-store}; the others keep Spring Security's default.
+     */
+    @ParameterizedTest
+    @CsvSource({
+        "/api/v1/_fixtures/errors/domain, 409, no-store",
+        "/api/v1/_fixtures/errors/boom, 500, no-store",
+        "/api/v1/_fixtures/nope, 404, no-store",
+        "/api/v1/_fixtures/cache/missing, 404, 'no-cache, no-store, max-age=0, must-revalidate'",
+        "/api/v1/_fixtures/cache/conflict, 409, 'no-cache, no-store, max-age=0, must-revalidate'"
+    })
+    void publicErrorsAreNeverCached(String path, int status, String cacheControl) throws Exception {
         mvc.perform(get(path))
                 .andExpect(status().is(status))
-                .andExpect(header().string("Cache-Control", containsString("no-store")))
-                .andExpect(header().string("Cache-Control", not(containsString("public"))));
+                .andExpect(header().stringValues("Cache-Control", cacheControl));
     }
 
     /** The advice hands security exceptions to the filter chain, so no handler of ours sets the header. */
@@ -177,8 +229,7 @@ class ConditionalRequestsTests {
     void publicAccessDeniedIsNeverCached() throws Exception {
         mvc.perform(get("/api/v1/_fixtures/errors/denied").with(user("t")))
                 .andExpect(status().isForbidden())
-                .andExpect(header().string("Cache-Control", containsString("no-store")))
-                .andExpect(header().string("Cache-Control", not(containsString("public"))));
+                .andExpect(header().stringValues("Cache-Control", "no-cache, no-store, max-age=0, must-revalidate"));
     }
 
     private static MockHttpServletRequestBuilder update(String ifMatch) {

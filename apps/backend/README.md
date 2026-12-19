@@ -199,7 +199,8 @@ Với cursor: `@RequestParam(required = false) @Nullable String cursor` và `@Re
 - `GET` một tài nguyên admin: `return ETags.versioned(body, version);` → `200` kèm `ETag: "<version>"`.
 - `PUT` và endpoint hành động khai báo tham số `IfMatch ifMatch`. Thiếu header (hoặc `*`) → `428`; giá trị không phải ETag mạnh `"<số>"` (kể cả `W/"3"`) → `412`. Tham số này chỉ đọc header: use case phải so `ifMatch.version()` với version đang lưu (nên đặt ngay trong câu `UPDATE ... WHERE version = ?`) và ném `DomainException(PlatformErrorCode.PRECONDITION_FAILED, ...)` khi lệch.
 - `GET` công khai: lấy version trước, rồi `return ETags.conditional(request, ETags.of(version), () -> load());` (`request` là tham số kiểu `WebRequest`). `If-None-Match` khớp thì trả `304` và không chạy `load()`.
-- `Cache-Control` mặc định: `/api/v1/admin/**` và `/api/v1/auth/**` là `no-store`; `GET`/`HEAD` công khai thành công (2xx, 304) là `public, max-age=60`; response lỗi không bao giờ mang `public`. Endpoint muốn khác thì tự đặt, ví dụ `ResponseEntity.ok().cacheControl(...)`.
+- `/api/v1/admin/**` và `/api/v1/auth/**` luôn là `Cache-Control: no-store`, không endpoint nào đổi được: `PrivateNoStoreFilter` đặt header trước khi request được xử lý và bỏ qua mọi giá trị đặt sau đó (kể cả `ResponseEntity...cacheControl(...)`, `StreamingResponseBody`, hay ghi thẳng `HttpServletResponse`).
+- `GET`/`HEAD` công khai thành công (2xx, 304) mặc định là `public, max-age=60`; response lỗi không bao giờ mang `public`. Endpoint công khai muốn khác thì tự đặt, ví dụ `ResponseEntity.ok().cacheControl(...)`.
 - Proxy nén response (Nginx `gzip`, Cloudflare) đổi ETag mạnh thành `W/"…"`, khiến `If-Match` bị từ chối. Không bật nén cho `/api/v1/admin/**`.
 
 ## Cấu trúc module

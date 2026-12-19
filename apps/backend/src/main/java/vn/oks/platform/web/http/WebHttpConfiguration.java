@@ -23,6 +23,8 @@ class WebHttpConfiguration implements WebMvcConfigurer {
 
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
-        registry.addInterceptor(cacheControl).addPathPatterns("/api/v1/**");
+        registry.addInterceptor(cacheControl)
+                .addPathPatterns("/api/v1/**")
+                .excludePathPatterns(PrivateNoStoreFilter.PATHS);
     }
 }
