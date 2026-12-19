@@ -16,6 +16,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.context.request.WebRequest;
@@ -115,7 +117,9 @@ public class VersionedFixtureController {
         return ResponseEntity.of(Optional.empty());
     }
 
-    @GetMapping("/api/v1/_fixtures/cache/conflict")
+    @RequestMapping(
+            path = "/api/v1/_fixtures/cache/conflict",
+            method = {RequestMethod.GET, RequestMethod.POST})
     ResponseEntity<Item> conflict() {
         return ResponseEntity.status(HttpStatus.CONFLICT).body(new Item("conflict", 1));
     }

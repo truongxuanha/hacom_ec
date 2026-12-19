@@ -6,20 +6,15 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpServletResponseWrapper;
 import java.io.IOException;
-import java.util.List;
 import org.jspecify.annotations.Nullable;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.server.PathContainer;
-import org.springframework.http.server.RequestPath;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
-import org.springframework.web.util.pattern.PathPattern;
-import org.springframework.web.util.pattern.PathPatternParser;
 
 /**
- * No cache may store an admin or auth response, whatever the code that builds it asks for. The {@code no-store} header is
+ * No cache may store an admin or auth response ({@link PrivateApiPaths}), whatever the code that builds it asks for. The {@code no-store} header is
  * set before the request is handled, and from then on the response ignores every other {@code Cache-Control}.
  * <p>
  * This takes a filter, because anything later can be too late: a streamed body is written on another thread, and a
@@ -30,21 +25,12 @@ import org.springframework.web.util.pattern.PathPatternParser;
 @Order(Ordered.HIGHEST_PRECEDENCE)
 class PrivateNoStoreFilter extends OncePerRequestFilter {
 
-    /** The paths whose responses are never stored. */
-    static final List<String> PATHS = List.of("/api/v1/admin/**", "/api/v1/auth/**");
-
-    private static final List<PathPattern> PATTERNS =
-            PATHS.stream().map(PathPatternParser.defaultInstance::parse).toList();
-
     private static final String NO_STORE = "no-store";
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        // Parsed as Spring MVC parses it for routing, so an encoded path cannot reach an admin controller unnoticed.
-        PathContainer path = RequestPath.parse(request.getRequestURI(), request.getContextPath())
-                .pathWithinApplication();
-        if (PATTERNS.stream().anyMatch(pattern -> pattern.matches(path))) {
+        if (PrivateApiPaths.matches(request)) {
             response.setHeader(HttpHeaders.CACHE_CONTROL, NO_STORE);
             chain.doFilter(request, new NoStoreResponse(response));
         } else {

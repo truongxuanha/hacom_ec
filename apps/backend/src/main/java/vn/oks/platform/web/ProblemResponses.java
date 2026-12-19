@@ -13,6 +13,7 @@ import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 import vn.oks.platform.observability.TraceIds;
 import vn.oks.shared.error.ErrorCode;
+import vn.oks.shared.error.PlatformErrorCode;
 
 /**
  * Builds the RFC 9457 body of every error response, and writes it for code that runs outside Spring MVC (filters,
@@ -23,6 +24,9 @@ public class ProblemResponses {
 
     /** Error responses describe one request at one moment; no cache may keep them. */
     static final String NO_STORE = "no-store";
+
+    /** All a client learns about a 5xx: the details belong in the log. */
+    static final String INTERNAL_ERROR_DETAIL = "An unexpected error occurred.";
 
     private static final String TYPE_PREFIX = "urn:oks:error:";
 
@@ -42,8 +46,19 @@ public class ProblemResponses {
      */
     public void write(HttpServletResponse response, ErrorCode code, String detail, @Nullable String instance)
             throws IOException {
-        ProblemDetail problem = problem(code, HttpStatusCode.valueOf(code.httpStatus()), detail, instance);
-        response.setStatus(code.httpStatus());
+        write(response, code, HttpStatusCode.valueOf(code.httpStatus()), detail, instance);
+    }
+
+    /** As above, for an error that keeps a status other than the one of its code. */
+    void write(
+            HttpServletResponse response,
+            ErrorCode code,
+            HttpStatusCode status,
+            String detail,
+            @Nullable String instance)
+            throws IOException {
+        ProblemDetail problem = problem(code, status, detail, instance);
+        response.setStatus(status.value());
         response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
         response.setHeader(HttpHeaders.CACHE_CONTROL, NO_STORE);
         response.getOutputStream().write(json.writeValueAsBytes(problem));
@@ -63,6 +78,22 @@ public class ProblemResponses {
         problem.setProperty("code", code.code());
         traceIds.current().ifPresent(traceId -> problem.setProperty("traceId", traceId));
         return problem;
+    }
+
+    /** The code of an error that only has an HTTP status: one raised by Spring MVC or the servlet container. */
+    static ErrorCode codeFor(HttpStatusCode status) {
+        return switch (status.value()) {
+            case 401 -> PlatformErrorCode.UNAUTHENTICATED;
+            case 403 -> PlatformErrorCode.FORBIDDEN;
+            case 404 -> PlatformErrorCode.NOT_FOUND;
+            case 409 -> PlatformErrorCode.CONFLICT;
+            case 412 -> PlatformErrorCode.PRECONDITION_FAILED;
+            case 428 -> PlatformErrorCode.PRECONDITION_REQUIRED;
+            case 429 -> PlatformErrorCode.RATE_LIMITED;
+            case 503 -> PlatformErrorCode.SERVICE_UNAVAILABLE;
+            default ->
+                status.is5xxServerError() ? PlatformErrorCode.INTERNAL_ERROR : PlatformErrorCode.MALFORMED_REQUEST;
+        };
     }
 
     /** A path that is no valid URI is left out: failing to report an error would be worse. */

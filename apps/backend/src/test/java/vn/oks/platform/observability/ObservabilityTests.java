@@ -104,9 +104,10 @@ class ObservabilityTests {
     }
 
     @Test
-    void readinessIncludesDatabase() {
+    void readinessIncludesDatabaseAndValkey() {
         assertThat(managementGet("/actuator/health/readiness"))
                 .contains("\"db\"")
+                .contains("\"redis\"")
                 .contains("\"UP\"");
     }
 

@@ -35,7 +35,7 @@ class OksApplicationTests {
 
     @Test
     void adminEndpointsRequireAuthentication() throws Exception {
-        mvc.perform(get("/api/v1/admin/anything")).andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/admin/anything")).andExpect(status().isUnauthorized());
     }
 
     @Test

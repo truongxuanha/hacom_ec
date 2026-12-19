@@ -12,6 +12,22 @@ spring:
   threads:
     virtual:
       enabled: true
+  data:
+    redis:
+      url: ${VALKEY_URL}
+      # Short, so an unreachable Valkey is noticed quickly instead of after the client's 60s default.
+      timeout: 2s
+      connect-timeout: 1s
+      repositories:
+        # Valkey holds sessions and counters, no domain data: nothing to scan for.
+        enabled: false
+  session:
+    timeout: ${oks.identity.session.idle-timeout}
+    data:
+      redis:
+        # Indexed: the sessions of one user can be found, to end them when the account changes.
+        repository-type: indexed
+        namespace: oks:session
   datasource:
     url: ${DB_URL}
     username: ${DB_USERNAME}
@@ -40,6 +56,10 @@ spring:
     locale-resolver: fixed
 
 oks:
+  identity:
+    session:
+      # An admin session ends after this long without a request.
+      idle-timeout: 2h
   platform:
     flyway:
       # validate: api and worker refuse to start when the schema is behind the code.
@@ -49,6 +69,12 @@ oks:
 server:
   port: ${SERVER_PORT:8080}
   shutdown: graceful
+  servlet:
+    session:
+      cookie:
+        name: OKS_SESSION
+        http-only: true
+        same-site: lax
 
 logging:
   structured:
@@ -72,9 +98,9 @@ management:
       probes:
         enabled: true
       group:
-        # Readiness gates traffic: the instance only takes requests while it can reach its database.
+        # Readiness gates traffic: the instance only takes requests while it can reach its database and Valkey.
         readiness:
-          include: readinessState,db
+          include: readinessState,db,redis
         # Liveness decides restarts, so it must not depend on any external service.
         liveness:
           include: livenessState

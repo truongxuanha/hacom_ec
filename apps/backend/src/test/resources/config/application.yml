@@ -3,6 +3,14 @@
 #
 # These switch auto-configuration off, so they must be static properties. Values added by a DynamicPropertyRegistrar are
 # not visible to @ConditionalOnProperty, which is evaluated before that registrar runs.
+spring:
+  session:
+    data:
+      redis:
+        # No background cleanup of expired sessions: its thread keeps running while a cached test context is paused and
+        # its Valkey connection stopped, and then logs errors that mean nothing.
+        cleanup-cron: "-"
+
 management:
   tracing:
     export:

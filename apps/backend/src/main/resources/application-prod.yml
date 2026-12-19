@@ -1,4 +1,11 @@
 # Production overrides. Activate with SPRING_PROFILES_ACTIVE=prod,api or prod,worker.
+server:
+  servlet:
+    session:
+      cookie:
+        # Only sent over HTTPS.
+        secure: true
+
 springdoc:
   api-docs:
     enabled: false

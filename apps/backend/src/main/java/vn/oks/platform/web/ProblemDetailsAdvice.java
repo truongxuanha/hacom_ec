@@ -24,6 +24,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
+import org.springframework.security.web.firewall.RequestRejectedException;
 import org.springframework.validation.FieldError;
 import org.springframework.validation.method.ParameterErrors;
 import org.springframework.validation.method.ParameterValidationResult;
@@ -55,8 +56,6 @@ import vn.oks.shared.error.PlatformErrorCode;
 class ProblemDetailsAdvice extends ResponseEntityExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(ProblemDetailsAdvice.class);
-
-    private static final String INTERNAL_ERROR_DETAIL = "An unexpected error occurred.";
 
     private final ProblemResponses problems;
 
@@ -100,10 +99,11 @@ class ProblemDetailsAdvice extends ResponseEntityExceptionHandler {
     }
 
     /**
-     * Method security throws these from inside a controller call. Rethrown, they reach the security filter chain, which
-     * knows whether the caller is anonymous (401) or lacks the permission (403).
+     * Method security throws the first two from inside a controller call. Rethrown, they reach the security filter chain,
+     * which knows whether the caller is anonymous (401) or lacks the permission (403). The request firewall throws the
+     * third when a header or parameter it refuses is first read, and the chain answers that with 400.
      */
-    @ExceptionHandler({AccessDeniedException.class, AuthenticationException.class})
+    @ExceptionHandler({AccessDeniedException.class, AuthenticationException.class, RequestRejectedException.class})
     void leaveToSecurityFilterChain(RuntimeException ex) {
         throw ex;
     }
@@ -115,7 +115,7 @@ class ProblemDetailsAdvice extends ResponseEntityExceptionHandler {
                 ex,
                 PlatformErrorCode.INTERNAL_ERROR,
                 HttpStatus.INTERNAL_SERVER_ERROR,
-                INTERNAL_ERROR_DETAIL,
+                ProblemResponses.INTERNAL_ERROR_DETAIL,
                 new HttpHeaders(),
                 request);
     }
@@ -189,7 +189,7 @@ class ProblemDetailsAdvice extends ResponseEntityExceptionHandler {
     @Override
     protected @Nullable ResponseEntity<Object> handleExceptionInternal(
             Exception ex, @Nullable Object body, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
-        ErrorCode code = codeFor(status);
+        ErrorCode code = ProblemResponses.codeFor(status);
         return respond(ex, code, status, frameworkDetail(ex, body, code, status), headers, request);
     }
 
@@ -237,28 +237,13 @@ class ProblemDetailsAdvice extends ResponseEntityExceptionHandler {
 
     private static String frameworkDetail(Exception ex, @Nullable Object body, ErrorCode code, HttpStatusCode status) {
         if (status.is5xxServerError()) {
-            return INTERNAL_ERROR_DETAIL;
+            return ProblemResponses.INTERNAL_ERROR_DETAIL;
         }
         ProblemDetail prepared = body instanceof ProblemDetail problem
                 ? problem
                 : ex instanceof ErrorResponse response ? response.getBody() : null;
         String detail = prepared == null ? null : prepared.getDetail();
         return detail != null ? detail : code.title();
-    }
-
-    private static ErrorCode codeFor(HttpStatusCode status) {
-        return switch (status.value()) {
-            case 401 -> PlatformErrorCode.UNAUTHENTICATED;
-            case 403 -> PlatformErrorCode.FORBIDDEN;
-            case 404 -> PlatformErrorCode.NOT_FOUND;
-            case 409 -> PlatformErrorCode.CONFLICT;
-            case 412 -> PlatformErrorCode.PRECONDITION_FAILED;
-            case 428 -> PlatformErrorCode.PRECONDITION_REQUIRED;
-            case 429 -> PlatformErrorCode.RATE_LIMITED;
-            case 503 -> PlatformErrorCode.SERVICE_UNAVAILABLE;
-            default ->
-                status.is5xxServerError() ? PlatformErrorCode.INTERNAL_ERROR : PlatformErrorCode.MALFORMED_REQUEST;
-        };
     }
 
     /** The name the client used, which a parameter annotation may set differently from the Java name. */

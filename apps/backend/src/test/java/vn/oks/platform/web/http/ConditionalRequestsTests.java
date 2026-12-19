@@ -5,6 +5,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.head;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -13,6 +14,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.net.URI;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -149,12 +151,9 @@ class ConditionalRequestsTests {
                 .andExpect(header().doesNotExist("Cache-Control"));
     }
 
-    /** Without the security filters: the current chain permits public {@code GET} only. */
     @Test
-    void headIsCachedLikeGet(@Autowired WebApplicationContext context) throws Exception {
-        MockMvcBuilders.webAppContextSetup(context)
-                .build()
-                .perform(head(PUBLIC))
+    void headIsCachedLikeGet() throws Exception {
+        mvc.perform(head(PUBLIC))
                 .andExpect(status().isOk())
                 .andExpect(header().stringValues("Cache-Control", PUBLIC_CACHE));
     }
@@ -202,26 +201,53 @@ class ConditionalRequestsTests {
     @Test
     void refusedAdminRequestsAreNoStore() throws Exception {
         mvc.perform(get(VERSIONED))
-                .andExpect(status().isForbidden())
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().stringValues("Cache-Control", "no-store"));
+    }
+
+    /** A shared cache must never keep an error, however the error was produced. */
+    @ParameterizedTest
+    @CsvSource({
+        "/api/v1/_fixtures/errors/domain, 409",
+        "/api/v1/_fixtures/errors/boom, 500",
+        "/api/v1/_fixtures/nope, 404",
+        "/api/v1/_fixtures/cache/missing, 404",
+        "/api/v1/_fixtures/cache/conflict, 409"
+    })
+    void publicErrorsAreNeverCached(String path, int status) throws Exception {
+        mvc.perform(get(path))
+                .andExpect(status().is(status))
                 .andExpect(header().stringValues("Cache-Control", "no-store"));
     }
 
     /**
-     * A shared cache must never keep an error, however the error was produced. Errors the problem advice writes say
-     * {@code no-store}; the others keep Spring Security's default.
+     * An error returned as a value gets the header from us, not only from Spring Security, whose default is left out
+     * here. A {@code POST} is covered too.
      */
-    @ParameterizedTest
-    @CsvSource({
-        "/api/v1/_fixtures/errors/domain, 409, no-store",
-        "/api/v1/_fixtures/errors/boom, 500, no-store",
-        "/api/v1/_fixtures/nope, 404, no-store",
-        "/api/v1/_fixtures/cache/missing, 404, 'no-cache, no-store, max-age=0, must-revalidate'",
-        "/api/v1/_fixtures/cache/conflict, 409, 'no-cache, no-store, max-age=0, must-revalidate'"
-    })
-    void publicErrorsAreNeverCached(String path, int status, String cacheControl) throws Exception {
-        mvc.perform(get(path))
-                .andExpect(status().is(status))
-                .andExpect(header().stringValues("Cache-Control", cacheControl));
+    @Test
+    void errorsReturnedAsValuesAreNoStoreWithoutSpringSecurity(@Autowired WebApplicationContext context)
+            throws Exception {
+        MockMvc withoutSecurity = MockMvcBuilders.webAppContextSetup(context).build();
+
+        for (MockHttpServletRequestBuilder request : List.of(
+                get("/api/v1/_fixtures/cache/missing"),
+                get("/api/v1/_fixtures/cache/conflict"),
+                post("/api/v1/_fixtures/cache/conflict"))) {
+            withoutSecurity
+                    .perform(request)
+                    .andExpect(status().is4xxClientError())
+                    .andExpect(header().stringValues("Cache-Control", "no-store"));
+        }
+    }
+
+    /** The default is for errors only: a successful POST is not a public read. */
+    @Test
+    void successfulPublicPostGetsNoDefaultOfOurs(@Autowired WebApplicationContext context) throws Exception {
+        MockMvcBuilders.webAppContextSetup(context)
+                .build()
+                .perform(post("/api/v1/_fixtures/public-submit"))
+                .andExpect(status().isNoContent())
+                .andExpect(header().doesNotExist("Cache-Control"));
     }
 
     /** The advice hands security exceptions to the filter chain, so no handler of ours sets the header. */
@@ -229,7 +255,7 @@ class ConditionalRequestsTests {
     void publicAccessDeniedIsNeverCached() throws Exception {
         mvc.perform(get("/api/v1/_fixtures/errors/denied").with(user("t")))
                 .andExpect(status().isForbidden())
-                .andExpect(header().stringValues("Cache-Control", "no-cache, no-store, max-age=0, must-revalidate"));
+                .andExpect(header().stringValues("Cache-Control", "no-store"));
     }
 
     private static MockHttpServletRequestBuilder update(String ifMatch) {

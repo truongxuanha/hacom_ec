@@ -109,6 +109,8 @@ $MVN verify
 - `DatabaseRolesTests`, `StatementTimeoutTests`, `FlywayModeTests`: kiểm tra phân quyền hai user DB, timeout theo vai trò và hai chế độ Flyway.
 - `JooqTransactionTests`, `JooqConfigurationTests`, `ChildRowsSynchronizerTests`: jOOQ dùng chung transaction của Spring, dialect PostgreSQL, và helper đồng bộ danh sách con.
 - `ProblemDetailsTests`, `ProblemResponsesTests`, `MoneyJsonTests` và test trong `vn.oks.shared`: hình dạng response lỗi, JSON của tiền và phân trang, quy tắc của cursor và sort.
+- `WebSecurityTests`, `SessionSecurityTests`, `SecurityProfileConfigurationTests`: bốn chain bảo mật, CSRF, session thật trên Valkey, cấu hình cookie và timeout. `SessionSecurityTests` chạy server thật vì MockMvc không phản ánh đúng session filter và cookie.
+- `ContainerErrorTests`: lỗi không tới được Spring MVC (`sendError`, exception trong filter, firewall, connector của Tomcat), cũng chạy server thật.
 
 Test dùng chung một PostgreSQL và một Valkey cho cả JVM (`vn.oks.testsupport.TestContainers`); `TestcontainersConfiguration` đặt mọi property cần thiết nên test không cần biến môi trường.
 
@@ -173,6 +175,10 @@ if (updated == 0) {
 - Lỗi của Spring MVC không có mã riêng (405, 406, 415, tham số sai kiểu…) giữ nguyên HTTP status và mang mã `platform.malformed-request`. Tham số hoặc header sai kiểu thì `detail` chỉ nêu tên, không lặp lại giá trị client gửi (có thể là token hay dữ liệu cá nhân).
 - `ResponseStatusException` với status 4xx: `reason` **được gửi cho client** trong `detail`, nên viết bằng tiếng Anh và không chứa secret hay chi tiết nội bộ. Status 5xx luôn trả nội dung chung.
 - Filter và handler bảo mật (chạy ngoài Spring MVC) ghi lỗi bằng `ProblemResponses.write(...)`.
+- Lỗi không tới được Spring MVC cũng là problem và `no-store`, không lộ nguyên nhân:
+  - Filter gọi `sendError` hoặc ném exception: `ProblemErrorController` (`/error`) chỉ dựa vào status; message của `sendError` không được gửi đi.
+  - Security firewall từ chối URL, method, header hoặc tham số đáng ngờ: `400`.
+  - Tomcat từ chối ngay ở connector (`%2F`, `%00`, dòng request sai, header quá lớn): `ProblemErrorReportValve` thay trang HTML của Tomcat.
 - `ProblemDetailsAdvice` bắt `Exception` và có độ ưu tiên thấp nhất: `@RestControllerAdvice` khác muốn xử lý exception riêng phải khai báo `@Order` cao hơn.
 - `detail` và `message` luôn bằng tiếng Anh (`spring.web.locale=en`, bỏ qua `Accept-Language`); frontend dịch theo `code`.
 
@@ -201,8 +207,42 @@ Với cursor: `@RequestParam(required = false) @Nullable String cursor` và `@Re
 - `PUT` và endpoint hành động khai báo tham số `IfMatch ifMatch`. Thiếu header (hoặc `*`) → `428`; giá trị không phải ETag mạnh `"<số>"` (kể cả `W/"3"`) → `412`. Tham số này chỉ đọc header: use case phải so `ifMatch.version()` với version đang lưu (nên đặt ngay trong câu `UPDATE ... WHERE version = ?`) và ném `DomainException(PlatformErrorCode.PRECONDITION_FAILED, ...)` khi lệch.
 - `GET` công khai: lấy version trước, rồi `return ETags.conditional(request, ETags.of(version), () -> load());` (`request` là tham số kiểu `WebRequest`). `If-None-Match` khớp thì trả `304` và không chạy `load()`.
 - `/api/v1/admin/**` và `/api/v1/auth/**` luôn là `Cache-Control: no-store`, không endpoint nào đổi được: `PrivateNoStoreFilter` đặt header trước khi request được xử lý và bỏ qua mọi giá trị đặt sau đó (kể cả `ResponseEntity...cacheControl(...)`, `StreamingResponseBody`, hay ghi thẳng `HttpServletResponse`).
-- `GET`/`HEAD` công khai thành công (2xx, 304) mặc định là `public, max-age=60`; response lỗi không bao giờ mang `public`. Endpoint công khai muốn khác thì tự đặt, ví dụ `ResponseEntity.ok().cacheControl(...)`.
+- `GET`/`HEAD` công khai thành công (2xx, 304) mặc định là `public, max-age=60`. Response lỗi của đường dẫn công khai là `no-store`, kể cả lỗi trả về dạng giá trị (`ResponseEntity.status(404)`). Endpoint công khai muốn khác thì tự đặt, ví dụ `ResponseEntity.ok().cacheControl(...)`.
 - Proxy nén response (Nginx `gzip`, Cloudflare) đổi ETag mạnh thành `W/"…"`, khiến `If-Match` bị từ chối. Không bật nén cho `/api/v1/admin/**`.
+
+## Bảo mật
+
+Mọi request đi qua đúng một trong bốn security filter chain, xét theo thứ tự. Không được liệt kê là bị từ chối.
+
+| Chain | Đường dẫn | Quy tắc |
+|---|---|---|
+| 1 (module `identity`) | `/api/v1/auth/**`, `/api/v1/admin/**` | Session và CSRF. Chỉ `GET /api/v1/auth/csrf` và `POST /api/v1/auth/login` mở; còn lại phải đăng nhập. Chưa đăng nhập: `401 platform.unauthenticated`. Thiếu quyền hoặc sai CSRF: `403 platform.forbidden` |
+| 2 | `/api/v1/**` còn lại | Công khai: không session, không CSRF. `GET`/`HEAD` mở; `POST` chỉ khi module đăng ký; còn lại `403` |
+| 3 | Actuator (cổng management 8081) | Mở. Cổng này không bao giờ đi qua Nginx |
+| 4 | Mọi đường dẫn khác | Mở `/v3/api-docs/**`, `/swagger-ui/**`, `/swagger-ui.html` (tắt ở `prod`) và `/error`; còn lại `403` |
+
+**Mở `POST` công khai.** Module có biểu mẫu công khai cung cấp một bean `PublicEndpointContributor` (`vn.oks.shared.web`):
+
+```java
+@Component
+class QuotationPublicEndpoints implements PublicEndpointContributor {
+    @Override
+    public List<String> publicPostPatterns() {
+        return List.of("/api/v1/quote-requests");
+    }
+}
+```
+
+Endpoint đó không có session và không có CSRF: không được hành động thay người đang đăng nhập, và phải tự chống lạm dụng (kiểm dữ liệu, rate limit, idempotency).
+
+**Session admin** (Spring Session trên Valkey):
+- Cookie `OKS_SESSION`: `HttpOnly`, `SameSite=Lax`, thêm `Secure` ở `prod`. Hết hạn sau `oks.identity.session.idle-timeout` (mặc định 2 giờ, tối thiểu 1 phút) không hoạt động.
+- Repository dạng indexed (key `oks:session:*`), nên tìm được mọi session của một người dùng để hủy (`FindByIndexNameSessionRepository`).
+- Chỉ đường dẫn admin và auth đọc session (`PrivatePathSessions`). Trình duyệt của admin gửi cookie cả tới đường dẫn công khai; những request đó không chạm Valkey và không gia hạn session.
+- CSRF dùng `csrf.spa()`: cookie `XSRF-TOKEN` (JavaScript đọc được), client gửi lại trong header `X-XSRF-TOKEN` ở mọi request ghi, kể cả đăng nhập.
+- Quyền kiểm bằng `@PreAuthorize` ở use case (method security đã bật).
+
+**Valkey.** `timeout` 2 giây và `connect-timeout` 1 giây, để lỗi Valkey lộ ra nhanh. Readiness gồm `db` và `redis`: khi Valkey ngừng, instance báo chưa sẵn sàng.
 
 ## Cấu trúc module
 
@@ -217,8 +257,8 @@ Với cursor: `@RequestParam(required = false) @Nullable String cursor` và `@Re
 | `notification` | Email, Zalo OA, Telegram |
 | `delivery` | Revalidate Next.js, warm-up, purge Cloudflare |
 | `migration` | Import Sapo, mapping, redirect |
-| `shared` | Kiểu dùng chung (vai trò runtime, lỗi, phân trang, tiền), không chứa nghiệp vụ |
-| `platform` | Hạ tầng kỹ thuật dùng chung (cấu hình Flyway và jOOQ, helper ghi dữ liệu, lỗi HTTP, quan sát hệ thống), không chứa nghiệp vụ |
+| `shared` | Kiểu dùng chung (vai trò runtime, lỗi, phân trang, tiền, hợp đồng web), không chứa nghiệp vụ và không phụ thuộc Spring |
+| `platform` | Hạ tầng kỹ thuật dùng chung (cấu hình Flyway và jOOQ, helper ghi dữ liệu, lỗi HTTP, bảo mật công khai, quan sát hệ thống), không chứa nghiệp vụ |
 
 Quy ước: class ở package gốc của module là API công khai của module; phần cài đặt đặt trong package con (ví dụ `internal`). Bean chỉ chạy ở một vai trò thì gắn `@ApiRole` hoặc `@WorkerRole`.
 
@@ -307,6 +347,7 @@ Biến môi trường dùng ở staging/production:
 | `SPRING_PROFILES_ACTIVE` | `prod,api` hoặc `prod,worker` |
 | `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` | Kết nối PostgreSQL |
 | `DB_POOL_SIZE` | Số kết nối tối đa mỗi instance (mặc định 10) |
+| `VALKEY_URL` | Kết nối Valkey, ví dụ `redis://valkey:6379` (`rediss://` khi dùng TLS) |
 | `SERVER_PORT`, `MANAGEMENT_PORT` | Mặc định 8080 và 8081 |
 
 Profile `prod` tắt Swagger/OpenAPI và ghi log dạng JSON.
