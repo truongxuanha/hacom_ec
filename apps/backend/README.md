@@ -54,19 +54,39 @@ Quy ước:
 
 ## Chạy ở máy dev
 
+`docker-compose.yml` ở thư mục gốc repo chạy các dịch vụ dev, chỉ bind `127.0.0.1`:
+
+| Dịch vụ | Cổng |
+|---|---|
+| PostgreSQL 18 | `5434` |
+| Valkey 9.2 | `6380` |
+| Grafana (`grafana/otel-lgtm`) | `3000` |
+| OTLP gRPC / HTTP | `4317` / `4318` |
+
+PostgreSQL có hai user, do `infra/postgres/init/01-roles.sql` tạo ở lần khởi động đầu tiên của volume trống:
+- `oks_migrator`: sở hữu database và mọi schema; Flyway dùng user này.
+- `oks_app`: chỉ có quyền DML; ứng dụng dùng user này.
+
+Sửa script khởi tạo hoặc muốn làm lại database từ đầu: `docker compose down -v` (xóa volume), rồi `docker compose up -d --wait`.
+
 ```bash
-# 1. Khởi động PostgreSQL 18 (cổng 5434) từ thư mục gốc repo
-docker compose up -d postgres
+# Máy có JDK 25: ứng dụng tự khởi động docker compose (profile local, chế độ start-only)
+./mvnw spring-boot:run
 
-# 2. Chạy backend (cổng 8080, management 8081)
-$MVN spring-boot:run
+# Máy chỉ có Docker: container Maven không có lệnh docker, nên bật dịch vụ trước và tắt tính năng tự khởi động
+docker compose up -d --wait
+$MVN spring-boot:run -Dspring-boot.run.arguments=--spring.docker.compose.enabled=false
 
-# Kiểm tra
+# Kiểm tra (cổng 8080, management 8081)
 curl localhost:8081/actuator/health
 open http://localhost:8080/swagger-ui.html
 ```
 
-Không muốn dùng docker compose: chạy `TestOksApplication` (trong `src/test`), ứng dụng tự tạo PostgreSQL bằng Testcontainers.
+Profile `local` chạy Flyway ở chế độ `migrate`. Các profile khác mặc định `validate`: ứng dụng dừng ngay khi schema cũ hơn code.
+
+Hai profile `api` và `worker` cùng đặt `statement_timeout` (5 giây và 5 phút). Khi chạy chung (`local,api,worker`), profile đứng sau là `worker` thắng, nên timeout là 5 phút.
+
+Không muốn dùng docker compose: chạy `TestOksApplication` (trong `src/test`), ứng dụng tự tạo PostgreSQL và Valkey bằng Testcontainers và chạy profile `api,worker`.
 
 ## Test
 
@@ -76,6 +96,9 @@ $MVN verify
 
 - `ModularityTests`: build lỗi khi module phụ thuộc vào phần nội bộ của module khác hoặc có vòng phụ thuộc. Sơ đồ module được ghi ra `target/spring-modulith-docs`.
 - `OksApplicationTests`: khởi động toàn bộ ứng dụng với PostgreSQL thật, kiểm tra Flyway và cấu hình bảo mật nền.
+- `DatabaseRolesTests`, `StatementTimeoutTests`, `FlywayModeTests`: kiểm tra phân quyền hai user DB, timeout theo vai trò và hai chế độ Flyway.
+
+Test dùng chung một PostgreSQL và một Valkey cho cả JVM (`vn.oks.testsupport.TestContainers`); `TestcontainersConfiguration` đặt mọi property cần thiết nên test không cần biến môi trường.
 
 ## Cấu trúc module
 

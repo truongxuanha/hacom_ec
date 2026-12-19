@@ -15,7 +15,7 @@ Nền tảng website mới cho OKS Việt Nam, thay thế Sapo: storefront Next.
 | `apps/storefront` | Next.js storefront (chưa khởi tạo) |
 | `apps/admin` | React SPA quản trị (chưa khởi tạo) |
 | `apps/packages` | Package dùng chung, ví dụ `api-client` sinh từ OpenAPI (chưa khởi tạo) |
-| `docker-compose.yml` | Dịch vụ cho môi trường dev (PostgreSQL 18, cổng 5434) |
+| `docker-compose.yml` | Dịch vụ cho môi trường dev (PostgreSQL 18 cổng 5434, Valkey cổng 6380, Grafana/OTLP) |
 
 ## Bắt đầu
 

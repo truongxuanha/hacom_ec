@@ -1,6 +1,24 @@
-# Local development only. Matches the database in docker-compose.yml at the repository root.
+# Local development only. Matches the services in docker-compose.yml at the repository root.
 spring:
   datasource:
+    # The app connects as oks_app (DML only); Flyway connects as oks_migrator (owns the schemas).
     url: jdbc:postgresql://localhost:5434/oks
-    username: oks
-    password: oks
+    username: oks_app
+    password: oks_app
+  flyway:
+    user: oks_migrator
+    password: oks_migrator
+  data:
+    redis:
+      url: redis://localhost:6380
+  docker:
+    compose:
+      # Start the dev services automatically (spring-boot-docker-compose); never stop them with the app.
+      enabled: true
+      file: ../../docker-compose.yml
+      lifecycle-management: start-only
+
+oks:
+  platform:
+    flyway:
+      mode: migrate

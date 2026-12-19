@@ -71,6 +71,13 @@
 			<scope>runtime</scope>
 		</dependency>
 
+		<!-- Development only: starts the services in docker-compose.yml when the app runs with the local profile -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-docker-compose</artifactId>
+			<optional>true</optional>
+		</dependency>
+
 		<!-- Modulith: module boundaries (no event publication registry; background work uses JobRunr) -->
 		<dependency>
 			<groupId>org.springframework.modulith</groupId>
