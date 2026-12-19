@@ -10,11 +10,9 @@ package vn.oks.shared.runtime;
  */
 public final class Roles {
 
-	public static final String API = "api";
+    public static final String API = "api";
 
-	public static final String WORKER = "worker";
+    public static final String WORKER = "worker";
 
-	private Roles() {
-	}
-
+    private Roles() {}
 }

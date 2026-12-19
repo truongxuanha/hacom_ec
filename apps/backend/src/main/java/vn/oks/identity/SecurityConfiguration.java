@@ -17,20 +17,24 @@ import org.springframework.security.web.SecurityFilterChain;
 @Configuration(proxyBeanMethods = false)
 class SecurityConfiguration {
 
-	@Bean
-	SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
-		http.authorizeHttpRequests(auth -> auth
-				.requestMatchers("/api/v1/admin/**").authenticated()
-				.requestMatchers(HttpMethod.GET, "/api/v1/**").permitAll()
-				// Disabled in the prod profile; see application-prod.yml.
-				.requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
-				// Actuator runs on the internal management port, which Nginx never exposes.
-				.requestMatchers("/actuator/**").permitAll()
-				.requestMatchers("/error").permitAll()
-				.anyRequest().denyAll())
-			.httpBasic(AbstractHttpConfigurer::disable)
-			.formLogin(AbstractHttpConfigurer::disable);
-		return http.build();
-	}
-
+    @Bean
+    SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+        http.authorizeHttpRequests(auth -> auth.requestMatchers("/api/v1/admin/**")
+                        .authenticated()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/**")
+                        .permitAll()
+                        // Disabled in the prod profile; see application-prod.yml.
+                        .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html")
+                        .permitAll()
+                        // Actuator runs on the internal management port, which Nginx never exposes.
+                        .requestMatchers("/actuator/**")
+                        .permitAll()
+                        .requestMatchers("/error")
+                        .permitAll()
+                        .anyRequest()
+                        .denyAll())
+                .httpBasic(AbstractHttpConfigurer::disable)
+                .formLogin(AbstractHttpConfigurer::disable);
+        return http.build();
+    }
 }

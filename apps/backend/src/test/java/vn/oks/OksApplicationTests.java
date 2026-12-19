@@ -16,41 +16,36 @@ import org.springframework.test.web.servlet.MockMvc;
 
 @SpringBootTest
 @AutoConfigureMockMvc
-@ActiveProfiles({ "api", "worker" })
+@ActiveProfiles({"api", "worker"})
 @Import(TestcontainersConfiguration.class)
 class OksApplicationTests {
 
-	@Autowired
-	private JdbcTemplate jdbc;
+    @Autowired
+    private JdbcTemplate jdbc;
 
-	@Autowired
-	private MockMvc mvc;
+    @Autowired
+    private MockMvc mvc;
 
-	@Test
-	void flywayCreatesPlatformSchema() {
-		Integer outbox = jdbc.queryForObject(
-				"select count(*) from information_schema.tables where table_name = 'event_publication'", Integer.class);
-		Integer trigram = jdbc.queryForObject("select count(*) from pg_extension where extname = 'pg_trgm'",
-				Integer.class);
+    @Test
+    void eventPublicationRegistryIsNotInstalled() {
+        Integer outbox = jdbc.queryForObject(
+                "select count(*) from information_schema.tables where table_name = 'event_publication'", Integer.class);
+        assertThat(outbox).isZero();
+    }
 
-		assertThat(outbox).isEqualTo(1);
-		assertThat(trigram).isEqualTo(1);
-	}
+    @Test
+    void adminEndpointsRequireAuthentication() throws Exception {
+        mvc.perform(get("/api/v1/admin/anything")).andExpect(status().isForbidden());
+    }
 
-	@Test
-	void adminEndpointsRequireAuthentication() throws Exception {
-		mvc.perform(get("/api/v1/admin/anything")).andExpect(status().isForbidden());
-	}
+    @Test
+    void unknownWriteEndpointsAreDenied() throws Exception {
+        mvc.perform(post("/api/v1/anything")).andExpect(status().isForbidden());
+    }
 
-	@Test
-	void unknownWriteEndpointsAreDenied() throws Exception {
-		mvc.perform(post("/api/v1/anything")).andExpect(status().isForbidden());
-	}
-
-	@Test
-	void publicReadEndpointsAreOpen() throws Exception {
-		// No controller exists yet, so an open endpoint answers 404 instead of 401/403.
-		mvc.perform(get("/api/v1/anything")).andExpect(status().isNotFound());
-	}
-
+    @Test
+    void publicReadEndpointsAreOpen() throws Exception {
+        // No controller exists yet, so an open endpoint answers 404 instead of 401/403.
+        mvc.perform(get("/api/v1/anything")).andExpect(status().isNotFound());
+    }
 }

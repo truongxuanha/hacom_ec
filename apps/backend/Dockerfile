@@ -7,7 +7,8 @@ COPY mvnw pom.xml ./
 # Separate layer: dependencies are downloaded again only when pom.xml changes.
 RUN ./mvnw -B -q dependency:go-offline
 COPY src/ src/
-RUN ./mvnw -B -q -o package -DskipTests \
+# Not offline: dependency:go-offline does not resolve the compiler's annotationProcessorPaths (Error Prone, NullAway).
+RUN ./mvnw -B -q package -DskipTests \
  && java -Djarmode=tools -jar target/backend-*.jar extract --layers --launcher --destination /extracted
 
 # Runtime stage: JRE only, non-root user, layered for better Docker cache reuse.
