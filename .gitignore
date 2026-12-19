@@ -1,0 +1,19 @@
+# Build output
+target/
+build/
+dist/
+.next/
+out/
+node_modules/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+.claude/settings.local.json
+
+# IDE / OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
