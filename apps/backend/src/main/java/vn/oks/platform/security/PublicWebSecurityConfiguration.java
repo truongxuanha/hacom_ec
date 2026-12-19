@@ -44,10 +44,8 @@ class PublicWebSecurityConfiguration {
             ObjectProvider<PublicEndpointContributor> contributors,
             AccessDeniedHandler problemAccessDeniedHandler)
             throws Exception {
-        String[] publicPosts = contributors
-                .orderedStream()
-                .flatMap(contributor -> contributor.publicPostPatterns().stream())
-                .toArray(String[]::new);
+        String[] publicPosts =
+                PublicPostPatterns.collect(contributors.orderedStream()).toArray(String[]::new);
         http.securityMatcher(PUBLIC_API)
                 .authorizeHttpRequests(requests -> {
                     // The admin chain takes these first. Refused here too, so that none of the public rules could open

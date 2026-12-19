@@ -88,6 +88,22 @@ class SessionSecurityTests {
                 .doesNotContain("Max-Age", "Expires", "Domain");
     }
 
+    /**
+     * The SPA reads this cookie to send the token back, so it is the one cookie scripts may see. {@code Secure} follows
+     * the request: absent here over plain HTTP, whatever the setting of the session cookie says.
+     */
+    @Test
+    void csrfCookieIsReadableByTheSpa() {
+        ResponseEntity<String> response = send(HttpMethod.GET, "/api/v1/auth/csrf", null);
+
+        assertThat(response.getHeaders().getOrEmpty(HttpHeaders.SET_COOKIE))
+                .singleElement()
+                .asString()
+                .startsWith("XSRF-TOKEN=")
+                .contains("Path=/")
+                .doesNotContain("HttpOnly", "Secure", "Max-Age", "Expires", "Domain");
+    }
+
     /** What makes "end every session of this user" possible. */
     @Test
     void sessionsAreIndexedByUserName() {

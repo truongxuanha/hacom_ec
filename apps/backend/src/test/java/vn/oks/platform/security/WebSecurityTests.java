@@ -106,6 +106,26 @@ class WebSecurityTests {
         expectProblem(mvc.perform(get("/api/v1/auth/me")), 401, "platform.unauthenticated");
     }
 
+    @Test
+    void adminRootWithATrailingSlashNeedsALogin() throws Exception {
+        expectProblem(mvc.perform(get("/api/v1/admin/")), 401, "platform.unauthenticated");
+    }
+
+    @Test
+    @WithMockUser
+    void adminRootWithATrailingSlashHoldsNothing() throws Exception {
+        expectProblem(mvc.perform(get("/api/v1/admin/")), 404, "platform.not-found");
+    }
+
+    /** Only the whole segment is private: {@code adminX} is a public path like any other, with the public rules. */
+    @Test
+    void pathThatOnlyStartsLikeAdminIsAPublicPath() throws Exception {
+        expectProblem(mvc.perform(get("/api/v1/adminX")), 404, "platform.not-found")
+                .andExpect(header().doesNotExist("Set-Cookie"));
+        expectProblem(mvc.perform(post("/api/v1/adminX")), 403, "platform.forbidden")
+                .andExpect(header().doesNotExist("Set-Cookie"));
+    }
+
     /** The identity controllers come later; until then an open request reaches Spring MVC and finds nothing. */
     @Test
     void csrfTokenAndLoginAreOpen() throws Exception {

@@ -13,8 +13,11 @@ import java.util.List;
 public interface PublicEndpointContributor {
 
     /**
-     * Path patterns under {@code /api/v1/}, such as {@code /api/v1/quote-requests}. Only {@code POST} is opened. A
-     * pattern under {@code /api/v1/auth/} or {@code /api/v1/admin/} opens nothing: those paths belong to the admin chain.
+     * Path patterns under {@code /api/v1/}, such as {@code /api/v1/quote-requests}. Only {@code POST} is opened.
+     * <p>
+     * The segment after {@code /api/v1/} names the module's resource and is written out: the application does not start
+     * with a pattern such as {@code /api/v1/**} or {@code /api/v1/*}{@code /submit}, or with one under
+     * {@code /api/v1/auth} or {@code /api/v1/admin}.
      */
     List<String> publicPostPatterns();
 }

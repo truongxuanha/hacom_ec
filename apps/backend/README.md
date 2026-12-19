@@ -110,6 +110,7 @@ $MVN verify
 - `JooqTransactionTests`, `JooqConfigurationTests`, `ChildRowsSynchronizerTests`: jOOQ dùng chung transaction của Spring, dialect PostgreSQL, và helper đồng bộ danh sách con.
 - `ProblemDetailsTests`, `ProblemResponsesTests`, `MoneyJsonTests` và test trong `vn.oks.shared`: hình dạng response lỗi, JSON của tiền và phân trang, quy tắc của cursor và sort.
 - `WebSecurityTests`, `SessionSecurityTests`, `SecurityProfileConfigurationTests`: bốn chain bảo mật, CSRF, session thật trên Valkey, cấu hình cookie và timeout. `SessionSecurityTests` chạy server thật vì MockMvc không phản ánh đúng session filter và cookie.
+- `PublicPostPatternsTests`: ứng dụng không khởi động khi module đăng ký pattern `POST` công khai quá rộng hoặc trỏ vào phần riêng tư.
 - `ContainerErrorTests`: lỗi không tới được Spring MVC (`sendError`, exception trong filter, firewall, connector của Tomcat), cũng chạy server thật.
 
 Test dùng chung một PostgreSQL và một Valkey cho cả JVM (`vn.oks.testsupport.TestContainers`); `TestcontainersConfiguration` đặt mọi property cần thiết nên test không cần biến môi trường.
@@ -233,6 +234,8 @@ class QuotationPublicEndpoints implements PublicEndpointContributor {
 }
 ```
 
+Segment ngay sau `/api/v1/` là tài nguyên của module và phải viết rõ: ứng dụng **không khởi động** nếu pattern nằm ngoài `/api/v1/`, quá rộng (`/api/v1/**`, `/api/v1/*/submit`, `/api/v1/{x}`) hoặc trỏ vào `/api/v1/admin`, `/api/v1/auth` (`PublicPostPatterns`).
+
 Endpoint đó không có session và không có CSRF: không được hành động thay người đang đăng nhập, và phải tự chống lạm dụng (kiểm dữ liệu, rate limit, idempotency).
 
 **Session admin** (Spring Session trên Valkey):
@@ -348,6 +351,7 @@ Biến môi trường dùng ở staging/production:
 | `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` | Kết nối PostgreSQL |
 | `DB_POOL_SIZE` | Số kết nối tối đa mỗi instance (mặc định 10) |
 | `VALKEY_URL` | Kết nối Valkey, ví dụ `redis://valkey:6379` (`rediss://` khi dùng TLS) |
+| `OTEL_TRACES_URL`, `OTEL_METRICS_URL` | Địa chỉ OTLP HTTP nhận trace và metric; `prod` không có giá trị mặc định |
 | `SERVER_PORT`, `MANAGEMENT_PORT` | Mặc định 8080 và 8081 |
 
 Profile `prod` tắt Swagger/OpenAPI và ghi log dạng JSON.
@@ -356,5 +360,12 @@ Profile `prod` tắt Swagger/OpenAPI và ghi log dạng JSON.
 
 ```bash
 docker build -t oks-backend .
-docker run -e SPRING_PROFILES_ACTIVE=prod,api -e DB_URL=... -e DB_USERNAME=... -e DB_PASSWORD=... oks-backend
+docker run -e SPRING_PROFILES_ACTIVE=prod,api \
+  -e DB_URL=... -e DB_USERNAME=... -e DB_PASSWORD=... \
+  -e VALKEY_URL=redis://valkey:6379 \
+  -e OTEL_TRACES_URL=http://collector:4318/v1/traces \
+  -e OTEL_METRICS_URL=http://collector:4318/v1/metrics \
+  oks-backend
 ```
+
+Schema phải được migrate trước: `api` và `worker` chỉ `validate`, và dừng ngay khi schema cũ hơn code. Vai trò `migrate` chưa có; hiện tại thêm vào một lần chạy `-e OKS_PLATFORM_FLYWAY_MODE=migrate -e SPRING_FLYWAY_USER=oks_migrator -e SPRING_FLYWAY_PASSWORD=...`.
