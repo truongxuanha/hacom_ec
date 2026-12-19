@@ -2,9 +2,12 @@ package vn.oks.platform.persistence;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import org.jooq.BatchBindStep;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
 import org.jooq.Field;
@@ -35,11 +38,21 @@ import org.jooq.impl.DSL;
  * desired record carries the key of a row that belongs to another parent, that row is overwritten. Keep the parent
  * column in {@code keyFields}, or use child ids that are unique across parents, so this cannot happen.
  * <p>
- * A desired record replaces the stored row: every non-key column takes the value of the desired record, and a column
- * that is not set on it falls back to its default (or null). Pass complete rows.
+ * <b>What gets written.</b> Only the columns that were <em>touched</em> on a desired record, that is set with
+ * {@code record.set(...)} (or a mapper that does), are written. An untouched column keeps its stored value on update
+ * and takes its database default on insert, so columns the database manages ({@code created_at default now()}, a
+ * sequence-fed number…) survive an update. Setting a column to {@code null} is a touch: it writes {@code null}.
+ * Records fetched from the database are untouched, so build the desired records by setting values. Every key field
+ * must be touched, and no two desired records may share a key.
  * <p>
- * The deletion lists every desired key in one statement and the upserts go out as one JDBC batch, which suits
- * collections of up to a few hundred children.
+ * <b>What is not written.</b> A row whose touched non-key columns already hold the desired values is not rewritten
+ * ({@code DO UPDATE … WHERE ROW(stored) IS DISTINCT FROM ROW(proposed)}), so a save that changed nothing creates no new
+ * row version (no bloat, no index churn) and fires no UPDATE trigger. PostgreSQL still locks the matched row until the
+ * transaction ends, and BEFORE INSERT triggers still run.
+ * <p>
+ * <b>How it is sent.</b> Deletion lists the desired keys in one statement. Upserts are grouped by the set of touched
+ * columns (normally one group); each group is one prepared statement run as a JDBC batch with bind variables for every
+ * value, so values never appear in SQL text, statements are reused and there is no bind-variable limit per row count.
  */
 public final class ChildRowsSynchronizer {
 
@@ -52,11 +65,11 @@ public final class ChildRowsSynchronizer {
      * @param table the child table
      * @param parentScope condition that selects all children of the parent (for example {@code CHILD.PARENT_ID.eq(id)});
      *     must not be empty
-     * @param keyFields columns of the unique constraint that identifies a child; every desired record must have a value
-     *     for each of them
+     * @param keyFields columns of the unique constraint that identifies a child; every desired record must have set a
+     *     value for each of them
      * @param desired the children that must exist after the call; empty deletes all children in scope
-     * @throws IllegalArgumentException when {@code keyFields} or {@code parentScope} is empty, or a desired record lacks
-     *     a key value
+     * @throws IllegalArgumentException when {@code keyFields} or {@code parentScope} is empty, a desired record did not
+     *     set (or set to null) a key field, or two desired records have the same key
      */
     public static <R extends Record> void sync(
             DSLContext dsl,
@@ -77,47 +90,106 @@ public final class ChildRowsSynchronizer {
             return;
         }
 
+        // Validate everything before the first statement runs.
+        Set<List<Object>> seenKeys = new HashSet<>();
         List<RowN> desiredKeys = new ArrayList<>(desired.size());
+        Map<List<Field<?>>, List<R>> byTouchedColumns = new LinkedHashMap<>();
         for (R record : desired) {
-            desiredKeys.add(keyOf(record, keyFields));
+            desiredKeys.add(keyOf(record, keyFields, seenKeys));
+            byTouchedColumns
+                    .computeIfAbsent(touchedColumns(table, record), columns -> new ArrayList<>())
+                    .add(record);
         }
+
         dsl.deleteFrom(table)
                 .where(parentScope)
                 .and(DSL.row(keyFields).notIn(desiredKeys))
                 .execute();
 
-        Map<Field<?>, Field<?>> takeProposedValue = new LinkedHashMap<>();
-        for (Field<?> field : table.fields()) {
-            if (!keyFields.contains(field)) {
-                takeProposedValue.put(field, excluded(field));
-            }
-        }
-        List<Query> upserts = new ArrayList<>(desired.size());
-        for (R record : desired) {
-            var insert = dsl.insertInto(table).set(record).onConflict(keyFields);
-            upserts.add(
-                    takeProposedValue.isEmpty()
-                            ? insert.doNothing()
-                            : insert.doUpdate().set(takeProposedValue));
-        }
-        dsl.batch(upserts).execute();
+        byTouchedColumns.forEach((columns, records) -> upsert(dsl, table, keyFields, columns, records));
     }
 
-    /** The key of a record as a row of typed values; a missing value would make {@code NOT IN} match nothing. */
-    private static RowN keyOf(Record record, List<? extends Field<?>> keyFields) {
+    /** One prepared upsert for records that touched the same columns, executed as a batch of bind-value sets. */
+    private static <R extends Record> void upsert(
+            DSLContext dsl,
+            Table<R> table,
+            List<? extends Field<?>> keyFields,
+            List<Field<?>> columns,
+            List<R> records) {
+        List<Field<?>> placeholders = new ArrayList<>(columns.size());
+        List<Field<?>> updatedColumns = new ArrayList<>(columns.size());
+        List<Field<?>> proposedValues = new ArrayList<>(columns.size());
+        Map<Field<?>, Field<?>> assignments = new LinkedHashMap<>();
+        for (Field<?> column : columns) {
+            placeholders.add(placeholder(column));
+            if (!keyFields.contains(column)) {
+                Field<?> proposed = excluded(column);
+                updatedColumns.add(column);
+                proposedValues.add(proposed);
+                assignments.put(column, proposed);
+            }
+        }
+
+        var insert = dsl.insertInto(table, columns).values(placeholders).onConflict(keyFields);
+        Query upsert = assignments.isEmpty()
+                ? insert.doNothing()
+                : insert.doUpdate()
+                        .set(assignments)
+                        .where(DSL.row(updatedColumns).isDistinctFrom(DSL.row(proposedValues)));
+
+        BatchBindStep batch = dsl.batch(upsert);
+        for (R record : records) {
+            Object[] values = new Object[columns.size()];
+            for (int i = 0; i < values.length; i++) {
+                values[i] = record.get(columns.get(i));
+            }
+            batch = batch.bind(values);
+        }
+        batch.execute();
+    }
+
+    /** The columns the record touched, in table order, so records with the same shape share one statement. */
+    private static List<Field<?>> touchedColumns(Table<?> table, Record record) {
+        List<Field<?>> touched = new ArrayList<>();
+        for (Field<?> field : table.fields()) {
+            if (record.touched(field)) {
+                touched.add(field);
+            }
+        }
+        return touched;
+    }
+
+    /**
+     * The key of a record as a row of typed values. A key field that was not touched would be missing from the INSERT,
+     * and a null key would make {@code NOT IN} match nothing, so both are refused.
+     */
+    private static RowN keyOf(Record record, List<? extends Field<?>> keyFields, Set<List<Object>> seenKeys) {
         List<Field<?>> values = new ArrayList<>(keyFields.size());
+        List<Object> key = new ArrayList<>(keyFields.size());
         for (Field<?> keyField : keyFields) {
-            values.add(valueOf(record, keyField));
+            if (!record.touched(keyField)) {
+                throw new IllegalArgumentException("Desired record did not set key field " + keyField.getName()
+                        + "; only fields set on a record are written, so the key would be missing from the insert");
+            }
+            values.add(valueOf(record, keyField, key));
+        }
+        if (!seenKeys.add(key)) {
+            throw new IllegalArgumentException("Two desired records have the same key (" + keyFields + ")");
         }
         return DSL.row(values);
     }
 
-    private static <T> Field<T> valueOf(Record record, Field<T> keyField) {
+    private static <T> Field<T> valueOf(Record record, Field<T> keyField, List<Object> key) {
         T value = record.get(keyField);
         if (value == null) {
             throw new IllegalArgumentException("Desired record has no value for key field " + keyField.getName());
         }
+        key.add(value);
         return DSL.val(value, keyField);
+    }
+
+    private static <T> Field<T> placeholder(Field<T> field) {
+        return DSL.val(null, field);
     }
 
     private static <T> Field<T> excluded(Field<T> field) {

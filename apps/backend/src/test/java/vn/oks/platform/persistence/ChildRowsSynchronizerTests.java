@@ -4,15 +4,21 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.github.f4b6a3.uuid.UuidCreator;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import org.jooq.DSLContext;
+import org.jooq.ExecuteContext;
+import org.jooq.ExecuteListener;
 import org.jooq.Record;
 import org.jooq.TableField;
 import org.jooq.impl.DSL;
 import org.jooq.impl.SQLDataType;
 import org.jooq.impl.TableImpl;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -40,6 +46,9 @@ class ChildRowsSynchronizerTests {
         final TableField<Record, String> CHILD_KEY =
                 createField(DSL.name("child_key"), SQLDataType.CLOB.nullable(false), this);
         final TableField<Record, String> LABEL = createField(DSL.name("label"), SQLDataType.CLOB, this);
+        // Filled by the database default; no desired record sets it.
+        final TableField<Record, OffsetDateTime> CREATED_AT =
+                createField(DSL.name("created_at"), SQLDataType.TIMESTAMPWITHTIMEZONE, this);
 
         private SyncProbe() {
             super(DSL.name("sync_probe"), DSL.schema(DSL.name("platform")));
@@ -73,7 +82,8 @@ class ChildRowsSynchronizerTests {
     void createFixtureTables() {
         // Not @BeforeAll: the platform schema only exists once the Spring context has run Flyway.
         FixtureTables.execAsMigrator("create table if not exists platform.sync_probe("
-                + "parent_id uuid not null, child_key text not null, label text, primary key (parent_id, child_key))");
+                + "parent_id uuid not null, child_key text not null, label text, "
+                + "created_at timestamptz not null default now(), primary key (parent_id, child_key))");
         FixtureTables.execAsMigrator("create table if not exists platform.sync_probe_single("
                 + "id uuid primary key, parent_id uuid not null, label text)");
         dsl.deleteFrom(PROBE).execute();
@@ -181,13 +191,160 @@ class ChildRowsSynchronizerTests {
     }
 
     @Test
-    void refusesDesiredRecordWithoutKeyValue() {
+    void columnNotSetOnTheRecordSurvivesAnUpdate() {
+        sync(P1, child(P1, "a", "first"));
+        OffsetDateTime createdAt = createdAtOf(P1, "a");
+        assertThat(createdAt).as("database default applied on insert").isNotNull();
+
+        // The desired record never touches created_at, so the update must leave the stored value alone.
+        sync(P1, child(P1, "a", "renamed"));
+
+        assertThat(labelsOf(P1)).containsExactlyEntriesOf(Map.of("a", "renamed"));
+        assertThat(createdAtOf(P1, "a")).isEqualTo(createdAt);
+    }
+
+    @Test
+    void recordWithOnlyItsKeyLeavesStoredColumnsAlone() {
+        sync(P1, child(P1, "a", "first"));
+
+        sync(P1, keyOnly(P1, "a"));
+
+        assertThat(labelsOf(P1)).containsExactlyEntriesOf(Map.of("a", "first"));
+    }
+
+    @Test
+    void explicitNullIsWritten() {
+        sync(P1, child(P1, "a", "first"));
+
+        sync(P1, child(P1, "a", null));
+
+        assertThat(labelsOf(P1)).containsEntry("a", null).hasSize(1);
+    }
+
+    @Test
+    void recordsThatTouchDifferentColumnsCanBeSyncedTogether() {
+        sync(P1, child(P1, "a", "first"), child(P1, "b", "second"));
+
+        sync(P1, child(P1, "a", "renamed"), keyOnly(P1, "b"), keyOnly(P1, "c"));
+
+        assertThat(labelsOf(P1)).containsOnlyKeys("a", "b", "c");
+        assertThat(labelsOf(P1))
+                .containsEntry("a", "renamed")
+                .containsEntry("b", "second")
+                .containsEntry("c", null);
+    }
+
+    @Test
+    void unchangedRowIsNotRewritten() {
+        sync(P1, child(P1, "a", "first"), child(P1, "b", "second"));
+        Map<String, String> before = rowVersionsOf(P1);
+
+        sync(P1, child(P1, "a", "first"), child(P1, "b", "changed"));
+        Map<String, String> after = rowVersionsOf(P1);
+
+        assertThat(after.get("a")).as("same values: no new row version").isEqualTo(before.get("a"));
+        assertThat(after.get("b")).as("changed value: new row version").isNotEqualTo(before.get("b"));
+    }
+
+    @Test
+    void unchangedRowIsNotRewrittenWhenOnlySomeColumnsAreTouched() {
+        sync(P1, child(P1, "a", "first"));
+        Map<String, String> before = rowVersionsOf(P1);
+
+        sync(P1, child(P1, "a", "first"), keyOnly(P1, "b"));
+
+        assertThat(rowVersionsOf(P1).get("a")).isEqualTo(before.get("a"));
+    }
+
+    @Test
+    void rollsBackTheUpsertPath() {
+        sync(P1, child(P1, "a", "first"));
+
+        assertThatThrownBy(() -> tx.executeWithoutResult(status -> {
+                    ChildRowsSynchronizer.sync(
+                            dsl,
+                            PROBE,
+                            PROBE.PARENT_ID.eq(P1),
+                            List.of(PROBE.PARENT_ID, PROBE.CHILD_KEY),
+                            List.of(child(P1, "a", "renamed"), child(P1, "b", "new")));
+                    throw new IllegalStateException("rollback");
+                }))
+                .isInstanceOf(IllegalStateException.class);
+
+        assertThat(labelsOf(P1)).containsExactlyEntriesOf(Map.of("a", "first"));
+    }
+
+    @Test
+    void sendsValuesAsBindVariablesInOnePreparedBatchPerShape() {
+        String awkward = "O'Brien \\ ; -- \"quoted\"";
+        List<String> executed = new ArrayList<>();
+        DSLContext recording = dsl.configuration()
+                .derive(new ExecuteListener() {
+                    @Override
+                    public void executeStart(ExecuteContext ctx) {
+                        executed.add(ctx.sql());
+                    }
+                })
+                .dsl();
+
+        tx.executeWithoutResult(status -> ChildRowsSynchronizer.sync(
+                recording,
+                PROBE,
+                PROBE.PARENT_ID.eq(P1),
+                List.of(PROBE.PARENT_ID, PROBE.CHILD_KEY),
+                List.of(child(P1, "a", awkward), child(P1, "b", awkward), child(P1, "c", awkward))));
+
+        assertThat(labelsOf(P1)).containsOnlyKeys("a", "b", "c").containsEntry("a", awkward);
+        assertThat(executed).isNotEmpty().noneMatch(sql -> sql.contains("Brien"));
+        assertThat(executed.stream().filter(sql -> sql.startsWith("insert")).toList())
+                .as("three records of one shape share one prepared statement")
+                .hasSize(1)
+                .allMatch(sql -> sql.contains("?"));
+    }
+
+    @Test
+    void refusesDesiredRecordWhoseKeyIsNotSet() {
         sync(P1, child(P1, "a", "first"));
         Record withoutKey = dsl.newRecord(PROBE);
         withoutKey.set(PROBE.PARENT_ID, P1);
 
-        // A null key would make NOT IN match nothing, so nothing would be deleted: fail instead of syncing wrongly.
+        // An untouched key would be missing from the INSERT: fail instead of syncing wrongly.
         assertThatThrownBy(() -> sync(P1, withoutKey)).isInstanceOf(IllegalArgumentException.class);
+
+        assertThat(labelsOf(P1)).containsExactlyEntriesOf(Map.of("a", "first"));
+    }
+
+    @Test
+    void refusesDesiredRecordWhoseKeyIsNull() {
+        sync(P1, child(P1, "a", "first"));
+        Record nullKey = dsl.newRecord(PROBE);
+        nullKey.set(PROBE.PARENT_ID, P1);
+        nullKey.set(PROBE.CHILD_KEY, null);
+
+        // A null key would make NOT IN match nothing, so nothing would be deleted.
+        assertThatThrownBy(() -> sync(P1, nullKey)).isInstanceOf(IllegalArgumentException.class);
+
+        assertThat(labelsOf(P1)).containsExactlyEntriesOf(Map.of("a", "first"));
+    }
+
+    @Test
+    void refusesRecordsFetchedFromTheDatabase() {
+        sync(P1, child(P1, "a", "first"));
+        // A fetched record holds its key value but nothing is touched, so the key would be missing from the INSERT.
+        Record fetched = Objects.requireNonNull(
+                dsl.selectFrom(PROBE).where(PROBE.PARENT_ID.eq(P1)).fetchOne());
+
+        assertThatThrownBy(() -> sync(P1, fetched)).isInstanceOf(IllegalArgumentException.class);
+
+        assertThat(labelsOf(P1)).containsExactlyEntriesOf(Map.of("a", "first"));
+    }
+
+    @Test
+    void refusesTwoDesiredRecordsWithTheSameKey() {
+        sync(P1, child(P1, "a", "first"));
+
+        assertThatThrownBy(() -> sync(P1, child(P1, "a", "one"), child(P1, "a", "two")))
+                .isInstanceOf(IllegalArgumentException.class);
 
         assertThat(labelsOf(P1)).containsExactlyEntriesOf(Map.of("a", "first"));
     }
@@ -202,7 +359,7 @@ class ChildRowsSynchronizerTests {
                 dsl, SINGLE, SINGLE.PARENT_ID.eq(parent), List.of(SINGLE.ID), List.of(desired)));
     }
 
-    private Record child(UUID parent, String key, String label) {
+    private Record child(UUID parent, String key, @Nullable String label) {
         Record record = dsl.newRecord(PROBE);
         record.set(PROBE.PARENT_ID, parent);
         record.set(PROBE.CHILD_KEY, key);
@@ -216,6 +373,29 @@ class ChildRowsSynchronizerTests {
         record.set(SINGLE.PARENT_ID, parent);
         record.set(SINGLE.LABEL, label);
         return record;
+    }
+
+    /** A record that sets only its key. */
+    private Record keyOnly(UUID parent, String key) {
+        Record record = dsl.newRecord(PROBE);
+        record.set(PROBE.PARENT_ID, parent);
+        record.set(PROBE.CHILD_KEY, key);
+        return record;
+    }
+
+    private OffsetDateTime createdAtOf(UUID parent, String key) {
+        return Objects.requireNonNull(dsl.select(PROBE.CREATED_AT)
+                .from(PROBE)
+                .where(PROBE.PARENT_ID.eq(parent).and(PROBE.CHILD_KEY.eq(key)))
+                .fetchOne(PROBE.CREATED_AT));
+    }
+
+    /** The system column xmin changes whenever PostgreSQL writes a new version of a row. */
+    private Map<String, String> rowVersionsOf(UUID parent) {
+        return dsl.select(PROBE.CHILD_KEY, DSL.field("xmin::text", String.class))
+                .from(PROBE)
+                .where(PROBE.PARENT_ID.eq(parent))
+                .fetchMap(PROBE.CHILD_KEY, DSL.field("xmin::text", String.class));
     }
 
     private Map<String, String> labelsOf(UUID parent) {

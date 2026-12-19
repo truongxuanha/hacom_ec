@@ -139,8 +139,12 @@ if (updated == 0) {
 **Danh sách con.** Aggregate sở hữu danh sách con (biến thể, ảnh…) thì ghi bằng `ChildRowsSynchronizer.sync(dsl, table, parentScope, keyFields, desired)` trong transaction của use case:
 - Thêm dòng mới, sửa dòng đổi, xóa dòng không còn trong `desired`.
 - Bảng con cần unique constraint đúng trên `keyFields`; `keyFields` nên gồm cột trỏ tới cha.
-- Dòng trong `desired` thay thế hoàn toàn dòng cũ: cột không đặt giá trị sẽ về giá trị mặc định hoặc null, nên truyền đủ cột.
 - `parentScope` bắt buộc (không được rỗng), để không xóa nhầm cả bảng.
+- Chỉ ghi các cột **đã được set** trên record (jOOQ gọi là *touched*): dựng record `desired` bằng `record.set(...)`, đừng dùng record vừa đọc từ DB. Cột không set giữ nguyên giá trị đang lưu khi update và lấy giá trị mặc định khi insert, nên cột do DB quản lý (`created_at default now()`…) không bị ghi đè. Set `null` có chủ ý thì vẫn ghi `null`.
+- Mọi cột khóa phải được set và khác `null`; hai record cùng khóa trong một lần gọi bị từ chối (`IllegalArgumentException`).
+- Dòng không đổi thì không bị ghi lại (`DO UPDATE … WHERE ROW(đang lưu) IS DISTINCT FROM ROW(đề xuất)`): lưu mà không có thay đổi thì không tạo phiên bản dòng mới (không bloat, không đụng index) và không chạy trigger UPDATE. PostgreSQL vẫn khóa dòng khớp đến hết transaction, và trigger BEFORE INSERT vẫn chạy.
+- Mọi giá trị đi qua bind variable. Các record có cùng tập cột đã set được gộp thành một câu lệnh prepared chạy dạng batch JDBC (thường chỉ một nhóm); câu xóa liệt kê khóa mong muốn trong một lệnh. Phù hợp với danh sách vài trăm dòng con.
+- Khóa nên gồm cả cột cha. Nếu khóa chỉ là id riêng của dòng con và record mang id của dòng thuộc cha khác, dòng đó bị ghi đè; dùng id duy nhất toàn bảng (UUIDv7) để tránh.
 
 **Cấm.**
 - SQL dạng chuỗi (`DSL.sql`, `DSL.field("...")`) khi DSL của jOOQ làm được.
