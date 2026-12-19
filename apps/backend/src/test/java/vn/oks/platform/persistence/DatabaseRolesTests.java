@@ -3,10 +3,6 @@ package vn.oks.platform.persistence;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import java.sql.Connection;
-import java.sql.DriverManager;
-import java.sql.SQLException;
-import java.sql.Statement;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -14,7 +10,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import vn.oks.TestcontainersConfiguration;
-import vn.oks.testsupport.TestContainers;
+import vn.oks.testsupport.FixtureTables;
 
 /**
  * The app role may only run DML; the migrator owns the schemas and creates every table.
@@ -35,13 +31,13 @@ class DatabaseRolesTests {
 
     @Test
     void appRoleCanWriteTablesCreatedByMigrator() {
-        asMigrator("create table platform.privilege_probe(id int primary key)");
+        FixtureTables.execAsMigrator("create table platform.privilege_probe(id int primary key)");
         try {
             jdbc.update("insert into platform.privilege_probe values (1)");
             assertThat(jdbc.queryForObject("select count(*) from platform.privilege_probe", Integer.class))
                     .isOne();
         } finally {
-            asMigrator("drop table platform.privilege_probe");
+            FixtureTables.execAsMigrator("drop table platform.privilege_probe");
         }
     }
 
@@ -69,16 +65,5 @@ class DatabaseRolesTests {
         assertThat(jdbc.queryForObject("select similarity('oks', 'oks')", Double.class))
                 .isEqualTo(1.0);
         assertThat(jdbc.queryForObject("select 'oks' % 'oks'", Boolean.class)).isTrue();
-    }
-
-    /** Runs DDL on a separate connection as the migrator, the way a deployment would. */
-    private static void asMigrator(String sql) {
-        try (Connection connection = DriverManager.getConnection(
-                        TestContainers.POSTGRES.getJdbcUrl(), "oks_migrator", "oks_migrator");
-                Statement statement = connection.createStatement()) {
-            statement.execute(sql);
-        } catch (SQLException e) {
-            throw new IllegalStateException("Migrator statement failed: " + sql, e);
-        }
     }
 }

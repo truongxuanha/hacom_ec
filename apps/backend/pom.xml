@@ -20,6 +20,8 @@
 		<java.version>25</java.version>
 		<spring-modulith.version>2.2.0</spring-modulith.version>
 		<springdoc.version>3.3.0</springdoc.version>
+		<uuid-creator.version>6.1.1</uuid-creator.version>
+		<testcontainers-jooq-codegen.version>0.0.5</testcontainers-jooq-codegen.version>
 
 		<!-- Quality gates -->
 		<jspecify.version>1.0.0</jspecify.version>
@@ -56,7 +58,11 @@
 			<artifactId>spring-boot-starter-security</artifactId>
 		</dependency>
 
-		<!-- Persistence -->
+		<!-- Persistence: jOOQ is the only data access technology; code is generated from the migrated schema -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-jooq</artifactId>
+		</dependency>
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-flyway</artifactId>
@@ -69,6 +75,13 @@
 			<groupId>org.postgresql</groupId>
 			<artifactId>postgresql</artifactId>
 			<scope>runtime</scope>
+		</dependency>
+
+		<!-- Time-ordered UUIDv7 identifiers -->
+		<dependency>
+			<groupId>com.github.f4b6a3</groupId>
+			<artifactId>uuid-creator</artifactId>
+			<version>${uuid-creator.version}</version>
 		</dependency>
 
 		<!-- Development only: starts the services in docker-compose.yml when the app runs with the local profile -->
@@ -124,6 +137,11 @@
 		</dependency>
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-jooq-test</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-security-test</artifactId>
 			<scope>test</scope>
 		</dependency>
@@ -171,6 +189,69 @@
 			<plugin>
 				<groupId>org.springframework.boot</groupId>
 				<artifactId>spring-boot-maven-plugin</artifactId>
+			</plugin>
+
+			<!--
+				Generates jOOQ code from the real schema: starts a throwaway PostgreSQL container (needs Docker), applies every
+				migration with Flyway, then reads the result. Output goes to target/generated-sources/jooq and is added to the
+				compile source roots by the plugin; it is never committed.
+				The keys under <flyway> are prefixed with "flyway." by the plugin (defaultSchema -> flyway.defaultSchema).
+			-->
+			<plugin>
+				<groupId>org.testcontainers</groupId>
+				<artifactId>testcontainers-jooq-codegen-maven-plugin</artifactId>
+				<version>${testcontainers-jooq-codegen.version}</version>
+				<executions>
+					<execution>
+						<id>generate-jooq</id>
+						<phase>generate-sources</phase>
+						<goals>
+							<goal>generate</goal>
+						</goals>
+					</execution>
+				</executions>
+				<configuration>
+					<database>
+						<type>POSTGRES</type>
+						<containerImage>postgres:18-alpine</containerImage>
+					</database>
+					<flyway>
+						<locations>filesystem:${project.basedir}/src/main/resources/db/migration</locations>
+						<defaultSchema>platform</defaultSchema>
+						<schemas>platform,identity,jobrunr</schemas>
+						<placeholders.app_role>oks_app</placeholders.app_role>
+						<!--
+							The codegen container has no app role; create it so GRANT statements succeed. It runs on every new connection,
+							hence the duplicate_object guard. The dollar quote is named ($body$) because Maven collapses "$$" to "$" in plugin
+							configuration. Flyway 13 deprecates initSql (an afterConnect callback replaces it); it still works in 13.13.0.
+						-->
+						<initSql>DO $body$ BEGIN CREATE ROLE oks_app; EXCEPTION WHEN duplicate_object THEN NULL; END $body$;</initSql>
+					</flyway>
+					<jooq>
+						<generator>
+							<database>
+								<name>org.jooq.meta.postgres.PostgresDatabase</name>
+								<schemata>
+									<schema>
+										<inputSchema>platform</inputSchema>
+									</schema>
+									<schema>
+										<inputSchema>identity</inputSchema>
+									</schema>
+								</schemata>
+								<excludes>flyway_schema_history</excludes>
+							</database>
+							<generate>
+								<!-- Foundation schemas hold no tables until later tasks add them; still emit Platform and Identity. -->
+								<emptySchemas>true</emptySchemas>
+							</generate>
+							<target>
+								<packageName>vn.oks.jooq</packageName>
+								<directory>target/generated-sources/jooq</directory>
+							</target>
+						</generator>
+					</jooq>
+				</configuration>
 			</plugin>
 
 			<!-- Fail fast on the wrong JDK or Maven; the build needs JDK 25 -->

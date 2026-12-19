@@ -13,7 +13,7 @@ Thiết kế chi tiết: [docs/technical-design.md](../../docs/technical-design.
 
 ## Lệnh build
 
-Yêu cầu: JDK 25 và Docker (Testcontainers dùng Docker để tạo PostgreSQL cho test). Không cần cài Maven: dùng `./mvnw`.
+Yêu cầu: JDK 25 và Docker (Testcontainers tạo PostgreSQL cho test, và bước sinh code jOOQ cũng cần Docker ở mọi lần build). Không cần cài Maven: dùng `./mvnw`.
 
 Cài JDK 25 bằng SDKMAN:
 
@@ -97,8 +97,58 @@ $MVN verify
 - `ModularityTests`: build lỗi khi module phụ thuộc vào phần nội bộ của module khác hoặc có vòng phụ thuộc. Sơ đồ module được ghi ra `target/spring-modulith-docs`.
 - `OksApplicationTests`: khởi động toàn bộ ứng dụng với PostgreSQL thật, kiểm tra Flyway và cấu hình bảo mật nền.
 - `DatabaseRolesTests`, `StatementTimeoutTests`, `FlywayModeTests`: kiểm tra phân quyền hai user DB, timeout theo vai trò và hai chế độ Flyway.
+- `JooqTransactionTests`, `JooqConfigurationTests`, `ChildRowsSynchronizerTests`: jOOQ dùng chung transaction của Spring, dialect PostgreSQL, và helper đồng bộ danh sách con.
 
 Test dùng chung một PostgreSQL và một Valkey cho cả JVM (`vn.oks.testsupport.TestContainers`); `TestcontainersConfiguration` đặt mọi property cần thiết nên test không cần biến môi trường.
+
+## Quy ước jOOQ
+
+jOOQ là cách truy cập dữ liệu duy nhất; không dùng JPA hay ORM khác.
+
+**Sinh code.** Plugin `testcontainers-jooq-codegen-maven-plugin` chạy ở pha `generate-sources`:
+1. Bật một PostgreSQL 18 tạm bằng Docker.
+2. Áp dụng mọi migration trong `src/main/resources/db/migration/` bằng Flyway.
+3. Đọc schema `platform` và `identity` rồi sinh code vào `target/generated-sources/jooq`, package `vn.oks.jooq.<schema>` (ví dụ `vn.oks.jooq.platform.Platform`).
+
+Code sinh ra nằm trong `target/` nên **không commit**; mỗi lần build tự sinh lại từ migration. Thêm hoặc sửa bảng thì viết migration, rồi chạy lại `$MVN generate-sources` (IDE cần nạp lại Maven project để thấy lớp mới). Package `vn.oks.jooq` không có `@NullMarked`, nên NullAway và Error Prone bỏ qua code sinh ra.
+
+**Transaction.** `DSLContext` do Spring Boot tạo, dùng chung transaction của Spring (`@Transactional`, `TransactionTemplate`), dialect `POSTGRES`, luôn ghi tên schema (`"platform"."bang"`). Không tự tạo `DSLContext` từ `Connection`.
+
+**Cấu trúc adapter** (mỗi module, xem mục Cấu trúc module):
+- Adapter ghi đặt ở `adapter/out/persistence`; truy vấn đọc đặt ở `adapter/out/query`.
+- Map record sang domain bằng hàm `toDomain` tĩnh trong adapter. Domain không biết `Record`.
+- Không trả `Record` hay lớp sinh ra khỏi adapter; trả đối tượng domain hoặc DTO của read model.
+
+**Khóa lạc quan.** Mỗi aggregate có cột `version`. Ghi bằng một câu lệnh có điều kiện:
+
+```java
+int updated = dsl.update(PRODUCTS)
+        .set(PRODUCTS.NAME, name)
+        .set(PRODUCTS.VERSION, PRODUCTS.VERSION.plus(1))
+        .where(PRODUCTS.ID.eq(id).and(PRODUCTS.VERSION.eq(expectedVersion)))
+        .execute();
+if (updated == 0) {
+    throw new DomainException(PlatformErrorCode.PRECONDITION_FAILED);
+}
+```
+
+**Đọc dữ liệu.**
+- Dữ liệu lồng nhau lấy bằng `multiset(...)` trong cùng một truy vấn, không gọi N lần.
+- Phân trang bằng keyset: `orderBy(...).seek(...)`, không dùng `offset` cho danh sách lớn.
+
+**Danh sách con.** Aggregate sở hữu danh sách con (biến thể, ảnh…) thì ghi bằng `ChildRowsSynchronizer.sync(dsl, table, parentScope, keyFields, desired)` trong transaction của use case:
+- Thêm dòng mới, sửa dòng đổi, xóa dòng không còn trong `desired`.
+- Bảng con cần unique constraint đúng trên `keyFields`; `keyFields` nên gồm cột trỏ tới cha.
+- Dòng trong `desired` thay thế hoàn toàn dòng cũ: cột không đặt giá trị sẽ về giá trị mặc định hoặc null, nên truyền đủ cột.
+- `parentScope` bắt buộc (không được rỗng), để không xóa nhầm cả bảng.
+
+**Cấm.**
+- SQL dạng chuỗi (`DSL.sql`, `DSL.field("...")`) khi DSL của jOOQ làm được.
+- Truy cập `vn.oks.jooq.<schema khác>`: mỗi module chỉ dùng code sinh ra của schema mình (`ArchitectureTests` kiểm tra khi có).
+- Trả `Record` ra khỏi adapter.
+- Khóa ngoại giữa các schema; module khác tham chiếu nhau bằng id, không bằng ràng buộc DB.
+
+**Bảng chỉ dùng cho test** không đưa vào migration chính: tạo bằng `FixtureTables.execAsMigrator("create table ...")` (quyền `oks_migrator`; user `oks_app` tự có DML nhờ default privileges). Gọi trong `@BeforeEach`, không phải `@BeforeAll`: schema do Flyway tạo khi context Spring khởi động, nên `@BeforeAll` có thể chạy trước schema. Bảng này không nằm trong code sinh ra; viết một lớp `TableImpl` nhỏ trong test, như `ChildRowsSynchronizerTests`.
 
 ## Cấu trúc module
 
