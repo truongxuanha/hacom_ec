@@ -108,6 +108,7 @@ $MVN verify
 - `OksApplicationTests`: khởi động toàn bộ ứng dụng với PostgreSQL thật, kiểm tra Flyway và cấu hình bảo mật nền.
 - `DatabaseRolesTests`, `StatementTimeoutTests`, `FlywayModeTests`: kiểm tra phân quyền hai user DB, timeout theo vai trò và hai chế độ Flyway.
 - `JooqTransactionTests`, `JooqConfigurationTests`, `ChildRowsSynchronizerTests`: jOOQ dùng chung transaction của Spring, dialect PostgreSQL, và helper đồng bộ danh sách con.
+- `ProblemDetailsTests`, `ProblemResponsesTests`, `MoneyJsonTests` và test trong `vn.oks.shared`: hình dạng response lỗi, JSON của tiền và phân trang, quy tắc của cursor và sort.
 
 Test dùng chung một PostgreSQL và một Valkey cho cả JVM (`vn.oks.testsupport.TestContainers`); `TestcontainersConfiguration` đặt mọi property cần thiết nên test không cần biến môi trường.
 
@@ -138,7 +139,7 @@ int updated = dsl.update(PRODUCTS)
         .where(PRODUCTS.ID.eq(id).and(PRODUCTS.VERSION.eq(expectedVersion)))
         .execute();
 if (updated == 0) {
-    throw new DomainException(PlatformErrorCode.PRECONDITION_FAILED);
+    throw new DomainException(PlatformErrorCode.PRECONDITION_FAILED, "The product was changed by someone else.");
 }
 ```
 
@@ -164,6 +165,23 @@ if (updated == 0) {
 
 **Bảng chỉ dùng cho test** không đưa vào migration chính: tạo bằng `FixtureTables.execAsMigrator("create table ...")` (quyền `oks_migrator`; user `oks_app` tự có DML nhờ default privileges). Gọi trong `@BeforeEach`, không phải `@BeforeAll`: schema do Flyway tạo khi context Spring khởi động, nên `@BeforeAll` có thể chạy trước schema. Bảng này không nằm trong code sinh ra; viết một lớp `TableImpl` nhỏ trong test, như `ChildRowsSynchronizerTests`.
 
+## Quy ước web
+
+**Lỗi (RFC 9457).** Mọi lỗi từ controller và từ Spring MVC trả về `application/problem+json`, có `Cache-Control: no-store`, gồm `type` (`urn:oks:error:<code>`), `title`, `status`, `detail`, `instance`, `code`, `traceId` (bỏ qua khi không có) và `errors` (chỉ khi lỗi kiểm tra dữ liệu, mỗi phần tử gồm `field`, `code`, `message`).
+- Code nghiệp vụ ném `DomainException(ErrorCode, detail)`. Mỗi module có enum riêng cài đặt `ErrorCode`, mã dạng `<module>.<tên-kebab>`. `detail` được gửi cho client, nên không chứa secret hay chi tiết nội bộ.
+- Controller không tự bắt exception để dựng response lỗi. Lỗi không lường trước thành `platform.internal-error` với nội dung chung, chi tiết chỉ ghi vào log. `AccessDeniedException` và `AuthenticationException` được để cho security filter chain trả 401/403.
+- Lỗi của Spring MVC không có mã riêng (405, 406, 415, tham số sai kiểu…) giữ nguyên HTTP status và mang mã `platform.malformed-request`.
+- Filter và handler bảo mật (chạy ngoài Spring MVC) ghi lỗi bằng `ProblemResponses.write(...)`.
+- `ProblemDetailsAdvice` bắt `Exception` và có độ ưu tiên thấp nhất: `@RestControllerAdvice` khác muốn xử lý exception riêng phải khai báo `@Order` cao hơn.
+- `detail` và `message` luôn bằng tiếng Anh (`spring.web.locale=en`, bỏ qua `Accept-Language`); frontend dịch theo `code`.
+
+**Phân trang và sắp xếp** (`vn.oks.shared.paging`):
+- Trang công khai: `?page=1&size=24` → `PageRequest` (trang từ 1, `size` 1–100) → `Page` (`items`, `page`, `size`, `totalItems`, `totalPages`).
+- Admin: `?cursor=…&size=50` → `CursorRequest` (`size` 1–100) → `CursorPage` (`items`, `nextCursor`, `hasMore`). `Cursor.encode/decode` gói giá trị sắp xếp và `id`. Cursor do client gửi lên, nên sau khi giải mã vẫn phải kiểm số phần tử và định dạng, sai thì ném `INVALID_CURSOR`.
+- `?sort=-updatedAt,name` → `SortSpec.parse(raw, các trường được phép)`.
+
+**Tiền** (`vn.oks.shared.money.Money`): JSON là `{"amount":"1250000","currency":"VND"}`; `amount` là chuỗi số thập phân (không dấu, không số mũ), client gửi dạng số sẽ bị từ chối.
+
 ## Cấu trúc module
 
 | Package | Trách nhiệm |
@@ -177,8 +195,8 @@ if (updated == 0) {
 | `notification` | Email, Zalo OA, Telegram |
 | `delivery` | Revalidate Next.js, warm-up, purge Cloudflare |
 | `migration` | Import Sapo, mapping, redirect |
-| `shared` | Kiểu dùng chung (vai trò runtime…), không chứa nghiệp vụ |
-| `platform` | Hạ tầng kỹ thuật dùng chung (cấu hình Flyway và jOOQ, helper ghi dữ liệu…), không chứa nghiệp vụ |
+| `shared` | Kiểu dùng chung (vai trò runtime, lỗi, phân trang, tiền), không chứa nghiệp vụ |
+| `platform` | Hạ tầng kỹ thuật dùng chung (cấu hình Flyway và jOOQ, helper ghi dữ liệu, lỗi HTTP, quan sát hệ thống), không chứa nghiệp vụ |
 
 Quy ước: class ở package gốc của module là API công khai của module; phần cài đặt đặt trong package con (ví dụ `internal`). Bean chỉ chạy ở một vai trò thì gắn `@ApiRole` hoặc `@WorkerRole`.
 

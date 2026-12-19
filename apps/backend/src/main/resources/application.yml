@@ -33,9 +33,11 @@ spring:
       # spring-boot-docker-compose is a development convenience and fails when no compose file is found,
       # so only the local profile turns it on (see application-local.yml).
       enabled: false
-  mvc:
-    problemdetails:
-      enabled: true
+  web:
+    # Error messages (validation included) are always English, whatever the client's Accept-Language or the server's
+    # locale: they are for developers, and the frontends translate by error code.
+    locale: en
+    locale-resolver: fixed
 
 oks:
   platform:
