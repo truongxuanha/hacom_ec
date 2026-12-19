@@ -112,6 +112,7 @@ $MVN verify
 - `WebSecurityTests`, `SessionSecurityTests`, `SecurityProfileConfigurationTests`: bốn chain bảo mật, CSRF, session thật trên Valkey, cấu hình cookie và timeout. `SessionSecurityTests` chạy server thật vì MockMvc không phản ánh đúng session filter và cookie.
 - `PublicPostPatternsTests`: ứng dụng không khởi động khi module đăng ký pattern `POST` công khai quá rộng hoặc trỏ vào phần riêng tư.
 - `ContainerErrorTests`: lỗi không tới được Spring MVC (`sendError`, exception trong filter, firewall, connector của Tomcat), cũng chạy server thật.
+- `IdempotencyTests`, `ConcurrentIdempotencyTests`, `RequestFingerprintTests`: chống gửi trùng. Bản đồng thời chạy server thật và dùng `pg_stat_activity` để chứng minh request trùng đang chờ khóa của request đầu.
 
 Test dùng chung một PostgreSQL và một Valkey cho cả JVM (`vn.oks.testsupport.TestContainers`); `TestcontainersConfiguration` đặt mọi property cần thiết nên test không cần biến môi trường.
 
@@ -211,6 +212,34 @@ Với cursor: `@RequestParam(required = false) @Nullable String cursor` và `@Re
 - `GET`/`HEAD` công khai thành công (2xx, 304) mặc định là `public, max-age=60`. Response lỗi của đường dẫn công khai là `no-store`, kể cả lỗi trả về dạng giá trị (`ResponseEntity.status(404)`). Endpoint công khai muốn khác thì tự đặt, ví dụ `ResponseEntity.ok().cacheControl(...)`.
 - Proxy nén response (Nginx `gzip`, Cloudflare) đổi ETag mạnh thành `W/"…"`, khiến `If-Match` bị từ chối. Không bật nén cho `/api/v1/admin/**`.
 
+**Chống gửi trùng (idempotency)** (`vn.oks.platform.idempotency`). Endpoint `POST` mà gửi hai lần thì tạo hai bản ghi (RFQ, đơn hàng…) phải gắn `@Idempotent`:
+
+```java
+@Idempotent
+@PostMapping("/api/v1/quote-requests")
+ResponseEntity<QuoteRequestResponse> submit(@Valid @RequestBody SubmitQuoteRequest request) {
+    UUID id = submitQuoteRequest.execute(request.toCommand());
+    return ResponseEntity.created(URI.create("/api/v1/quote-requests/" + id)).body(new QuoteRequestResponse(id));
+}
+```
+
+Phía client:
+- Mỗi **ý định gửi** sinh một UUID mới, đặt trong header `Idempotency-Key`; gửi lại (bấm hai lần, mất mạng, timeout) thì dùng lại đúng UUID đó. Thiếu header hoặc không phải UUID dạng 36 ký tự: `400 platform.idempotency-key-missing`.
+- Gửi lại cùng key, cùng nội dung: nhận lại đúng status, body và `Location` của lần đầu, kèm `Idempotent-Replayed: true`. Các header khác không được lưu.
+- Cùng key mà nội dung khác (body, path variable hoặc tham số): `422 platform.idempotency-key-reused`.
+- Body được so sánh sau khi đã đọc vào object, viết lại thành JSON với các khóa đã sắp xếp: khác khoảng trắng hay thứ tự khóa vẫn là cùng một request.
+
+Phía server:
+- Method phải là method của controller, không `private`/`final`, trả `ResponseEntity` có body JSON hoặc không có body. Nội dung nhận qua `@RequestBody` hoặc tham số; file upload không nằm trong phần so sánh.
+- Key và việc nghiệp vụ nằm chung **một transaction**. Request trùng đến khi request đầu chưa xong thì chờ ở unique index rồi nhận response đã lưu.
+- **Chỉ exception mới rollback và giải phóng key.** `ResponseEntity` controller trả về, kể cả 4xx, đều được lưu và phát lại. Muốn từ chối mà vẫn cho gửi lại thì ném `DomainException`.
+- Controller không bắt exception của use case `@Transactional` rồi tự trả response: transaction đã bị đánh dấu rollback, kết quả là `500` và key được giải phóng.
+- Việc nằm ngoài transaction (email, gọi dịch vụ ngoài, `REQUIRES_NEW`, luồng khác) không được rollback và sẽ chạy lại ở lần gửi sau. Đưa việc đó vào job tạo trong cùng transaction.
+- Thời gian chờ của request trùng bị giới hạn bởi `statement_timeout` (role `api`: 5 giây): request đầu chạy lâu hơn thì request trùng nhận `500`, không tạo bản ghi thứ hai.
+- `scope` gồm method, mẫu đường dẫn và user (chưa đăng nhập thì IP). Khách đổi mạng giữa hai lần gửi được tính là người gửi khác.
+- Key được giữ `oks.platform.idempotency.ttl` (mặc định `24h`, tối thiểu 1 phút); hết hạn thì coi như chưa dùng, kể cả khi dòng chưa được dọn. Dọn bằng `IdempotencyStore.deleteExpired(...)`; job định kỳ chạy trên `worker` sẽ được thêm cùng JobRunr.
+- Metric `oks.idempotency.replayed` đếm số lần trả lại response cũ.
+
 ## Bảo mật
 
 Mọi request đi qua đúng một trong bốn security filter chain, xét theo thứ tự. Không được liệt kê là bị từ chối.
@@ -261,7 +290,7 @@ Endpoint đó không có session và không có CSRF: không được hành đ�
 | `delivery` | Revalidate Next.js, warm-up, purge Cloudflare |
 | `migration` | Import Sapo, mapping, redirect |
 | `shared` | Kiểu dùng chung (vai trò runtime, lỗi, phân trang, tiền, hợp đồng web), không chứa nghiệp vụ và không phụ thuộc Spring |
-| `platform` | Hạ tầng kỹ thuật dùng chung (cấu hình Flyway và jOOQ, helper ghi dữ liệu, lỗi HTTP, bảo mật công khai, quan sát hệ thống), không chứa nghiệp vụ |
+| `platform` | Hạ tầng kỹ thuật dùng chung (cấu hình Flyway và jOOQ, helper ghi dữ liệu, lỗi HTTP, bảo mật công khai, chống gửi trùng, quan sát hệ thống), không chứa nghiệp vụ |
 
 Quy ước: class ở package gốc của module là API công khai của module; phần cài đặt đặt trong package con (ví dụ `internal`). Bean chỉ chạy ở một vai trò thì gắn `@ApiRole` hoặc `@WorkerRole`.
 
