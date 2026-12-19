@@ -19,6 +19,8 @@
 	<properties>
 		<java.version>25</java.version>
 		<spring-modulith.version>2.2.0</spring-modulith.version>
+		<jmolecules-bom.version>2026.0.0</jmolecules-bom.version>
+		<archunit.version>1.5.1</archunit.version>
 		<springdoc.version>3.3.0</springdoc.version>
 		<uuid-creator.version>6.1.1</uuid-creator.version>
 		<testcontainers-jooq-codegen.version>0.0.5</testcontainers-jooq-codegen.version>
@@ -106,6 +108,16 @@
 			<scope>runtime</scope>
 		</dependency>
 
+		<!-- jMolecules: annotations only (no runtime behaviour). package-info.java files carry them; ArchitectureTests verifies them -->
+		<dependency>
+			<groupId>org.jmolecules</groupId>
+			<artifactId>jmolecules-ddd</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.jmolecules</groupId>
+			<artifactId>jmolecules-hexagonal-architecture</artifactId>
+		</dependency>
+
 		<!-- Observability -->
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
@@ -160,6 +172,21 @@
 			<artifactId>spring-modulith-starter-test</artifactId>
 			<scope>test</scope>
 		</dependency>
+		<!--
+			Architecture tests: ArchUnit plus the jMolecules rule library. The jMolecules version comes from the BOM (0.34.0, built
+			for ArchUnit 1.5 and jMolecules 2.1). Do not pin 1.6.0: that is a 2022 artifact built against ArchUnit 0.23 and Spring 5.
+		-->
+		<dependency>
+			<groupId>com.tngtech.archunit</groupId>
+			<artifactId>archunit-junit5</artifactId>
+			<version>${archunit.version}</version>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.jmolecules.integrations</groupId>
+			<artifactId>jmolecules-archunit</artifactId>
+			<scope>test</scope>
+		</dependency>
 		<dependency>
 			<groupId>org.testcontainers</groupId>
 			<artifactId>testcontainers-junit-jupiter</artifactId>
@@ -180,6 +207,19 @@
 				<version>${spring-modulith.version}</version>
 				<type>pom</type>
 				<scope>import</scope>
+			</dependency>
+			<dependency>
+				<groupId>org.jmolecules</groupId>
+				<artifactId>jmolecules-bom</artifactId>
+				<version>${jmolecules-bom.version}</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
+			<!-- Modulith, jMolecules and the JUnit 5 engine all pull ArchUnit; pin the core library so they cannot drift apart -->
+			<dependency>
+				<groupId>com.tngtech.archunit</groupId>
+				<artifactId>archunit</artifactId>
+				<version>${archunit.version}</version>
 			</dependency>
 		</dependencies>
 	</dependencyManagement>

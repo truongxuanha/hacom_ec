@@ -49,7 +49,7 @@ $MVN spotless:apply   # tự sửa định dạng code (palantir-java-format)
 | JaCoCo | Độ phủ dòng của các package `domain` và `application` dưới 80% |
 
 Quy ước:
-- Mọi `package-info.java` có `@NullMarked`. Package mới cần file `package-info.java` riêng, vì `@NullMarked` không áp dụng cho package con.
+- Mọi `package-info.java` có `@NullMarked`. Package mới cần file `package-info.java` riêng, vì `@NullMarked` không áp dụng cho package con. `ArchitectureTests` (rule `PACKAGES_ARE_NULL_MARKED`) báo lỗi package có class mà thiếu `@NullMarked`, vì NullAway chạy chế độ `OnlyNullMarked` và sẽ bỏ qua package đó mà không báo gì. Chỉ `vn.oks.jooq` (code sinh ra) được miễn.
 - `.mvn/jvm.config` chứa các cờ `--add-exports`/`--add-opens` của `jdk.compiler` mà Error Prone và Spotless cần trên JDK 25. Không xóa file này.
 
 ## Chạy ở máy dev
@@ -94,7 +94,9 @@ Không muốn dùng docker compose: chạy `TestOksApplication` (trong `src/test
 $MVN verify
 ```
 
-- `ModularityTests`: build lỗi khi module phụ thuộc vào phần nội bộ của module khác hoặc có vòng phụ thuộc. Sơ đồ module được ghi ra `target/spring-modulith-docs`.
+- `ModularityTests`: build lỗi khi module phụ thuộc vào phần nội bộ của module khác hoặc có vòng phụ thuộc. Sơ đồ module được ghi ra `target/spring-modulith-docs`. Test cũng kiểm tra Modulith không coi class trong `src/test` là module.
+- `ArchitectureTests`: build lỗi khi code vi phạm quy tắc kiến trúc (xem mục [Cấu trúc module](#cấu-trúc-module)).
+- `ArchitectureRulesSelfTests`: chứng minh từng quy tắc thật sự **fail** khi gặp code vi phạm (fixture trong `src/test/java/vn/oks/archfixture/`), vì quy tắc không bao giờ fail thì vô dụng.
 - `OksApplicationTests`: khởi động toàn bộ ứng dụng với PostgreSQL thật, kiểm tra Flyway và cấu hình bảo mật nền.
 - `DatabaseRolesTests`, `StatementTimeoutTests`, `FlywayModeTests`: kiểm tra phân quyền hai user DB, timeout theo vai trò và hai chế độ Flyway.
 - `JooqTransactionTests`, `JooqConfigurationTests`, `ChildRowsSynchronizerTests`: jOOQ dùng chung transaction của Spring, dialect PostgreSQL, và helper đồng bộ danh sách con.
@@ -148,7 +150,7 @@ if (updated == 0) {
 
 **Cấm.**
 - SQL dạng chuỗi (`DSL.sql`, `DSL.field("...")`) khi DSL của jOOQ làm được.
-- Truy cập `vn.oks.jooq.<schema khác>`: mỗi module chỉ dùng code sinh ra của schema mình (`ArchitectureTests` kiểm tra khi có).
+- Truy cập `vn.oks.jooq.<schema khác>`: mỗi module chỉ dùng code sinh ra của schema mình, và chỉ từ `adapter/out` (`ArchitectureTests` kiểm tra).
 - Trả `Record` ra khỏi adapter.
 - Khóa ngoại giữa các schema; module khác tham chiếu nhau bằng id, không bằng ràng buộc DB.
 
@@ -168,8 +170,81 @@ if (updated == 0) {
 | `delivery` | Revalidate Next.js, warm-up, purge Cloudflare |
 | `migration` | Import Sapo, mapping, redirect |
 | `shared` | Kiểu dùng chung (vai trò runtime…), không chứa nghiệp vụ |
+| `platform` | Hạ tầng kỹ thuật dùng chung (cấu hình Flyway và jOOQ, helper ghi dữ liệu…), không chứa nghiệp vụ |
 
 Quy ước: class ở package gốc của module là API công khai của module; phần cài đặt đặt trong package con (ví dụ `internal`). Bean chỉ chạy ở một vai trò thì gắn `@ApiRole` hoặc `@WorkerRole`.
+
+### Cấu trúc bên trong một module
+
+Module nghiệp vụ theo kiến trúc hexagonal (ports & adapters). `identity` là module mẫu:
+
+```text
+vn.oks.identity
+├── IdentityApi.java                 # API công khai của module cho module khác (interface + record)
+├── package-info.java                # @ApplicationModule, @NullMarked
+├── events/                          # Event công khai (@NamedInterface("events"))
+├── domain/                          # Thuần Java: aggregate, value object, event, quy tắc nghiệp vụ
+├── application/
+│   ├── command/                     # Use case ghi: @Transactional, @PreAuthorize, audit, phát event
+│   ├── query/                       # Use case đọc: transaction chỉ đọc, trả record
+│   └── port/out/                    # Interface: repository, truy vấn đọc, dịch vụ ngoài
+└── adapter/
+    ├── in/web/                      # Controller, DTO request/response, mapper MapStruct
+    ├── in/job/                      # Bộ xử lý job JobRunr (JobRequestHandler)
+    ├── out/persistence/             # jOOQ: cài đặt repository, map record ↔ domain
+    └── out/query/                   # jOOQ: truy vấn đọc trả thẳng record
+```
+
+Đường ghi đi qua domain: controller → `application/command` → domain → port `out` (repository). Đường đọc không qua domain: controller → `application/query` → port `out` (truy vấn jOOQ trả record) → DTO.
+
+### Đánh dấu kiến trúc bằng jMolecules
+
+Mỗi tầng có `package-info.java` mang annotation `org.jmolecules.architecture.hexagonal.*`. `ArchitectureTests` đọc các annotation này để kiểm tra hướng phụ thuộc (rule `HEXAGONAL`):
+
+| Package | Annotation |
+|---|---|
+| `domain` | không đánh dấu |
+| `application` (package gốc) | không đánh dấu |
+| `application.command`, `application.query` | `@PrimaryPort` |
+| `application.port.out` | `@SecondaryPort` |
+| `adapter.in.*` | `@PrimaryAdapter` |
+| `adapter.out.*` | `@SecondaryAdapter` |
+
+```java
+/** Use case ghi của module identity. */
+@NullMarked
+@PrimaryPort
+package vn.oks.identity.application.command;
+
+import org.jmolecules.architecture.hexagonal.PrimaryPort;
+import org.jspecify.annotations.NullMarked;
+```
+
+Hướng phụ thuộc được phép: `adapter.in` → `command`/`query` → `port.out` ← `adapter.out`; mọi tầng dùng được `domain`.
+
+Không đánh dấu `domain` và `application` gốc bằng `@Application`: jMolecules coi `@Application` là phần cài đặt nằm sau các port, nên port và adapter không được dùng class đó (port không trả được object domain). Hệ quả cho cách đặt type:
+- Type mà port và adapter cùng dùng (object domain, record kết quả đọc) đặt ở `domain` hoặc `application` gốc.
+- Không đặt chúng trong `application.command` hay `application.query`: `port.out` và `adapter.out` không được phụ thuộc vào hai package này, `ArchitectureTests` sẽ báo lỗi.
+- Aggregate chỉ tham chiếu aggregate khác bằng ID (rule `DDD`). Có thể dùng thêm annotation DDD của jMolecules (`@AggregateRoot`, `@ValueObject`, `@Identity`…) trên class.
+
+### Quy tắc kiến trúc
+
+Build kiểm tra các quy tắc dưới đây; vi phạm thì `verify` dừng. Định nghĩa nằm ở `src/test/java/vn/oks/ArchitectureRules.java`.
+
+| Rule | Nội dung |
+|---|---|
+| `DOMAIN_IS_FRAMEWORK_FREE` | `domain` không dùng Spring, Jakarta, jOOQ, Jackson, hay code jOOQ sinh ra |
+| `APPLICATION_IS_ADAPTER_AND_FRAMEWORK_FREE` | `application` không dùng `adapter`, jOOQ, kiểu web (`org.springframework.web`, `jakarta.servlet`), JobRunr |
+| `WEB_ADAPTERS_DO_NOT_USE_OUTBOUND_ADAPTERS` | `adapter.in` không gọi `adapter.out`: controller chỉ gọi `application` |
+| `GENERATED_JOOQ_ONLY_IN_OWN_MODULE_OUTBOUND_ADAPTERS` | `vn.oks.jooq.<schema>` chỉ được dùng từ `vn.oks.<schema>.adapter.out.*` (riêng schema `platform`: từ `vn.oks.platform.*`) |
+| `NO_FIELD_INJECTION` | Inject qua constructor, không dùng `@Autowired` trên field |
+| `PACKAGES_ARE_NULL_MARKED` | Package có class phải có `package-info.java` với `@NullMarked` |
+| `HEXAGONAL` | Hướng phụ thuộc giữa port, adapter và application theo annotation jMolecules (`ensureHexagonal()`) |
+| `DDD` | Rule DDD của jMolecules (`JMoleculesDddRules.all()`): aggregate tham chiếu aggregate khác bằng ID hoặc `Association`, entity chỉ dùng trong aggregate của nó, value object không giữ entity hay aggregate |
+
+Spring Modulith (`ModularityTests`) kiểm tra thêm: module khác chỉ được dùng type ở package gốc của module (API công khai) và package `events`.
+
+Mọi rule cho phép "không có gì để kiểm" (module chưa có tầng đó thì rule chưa có tác dụng). Vì vậy `ArchitectureRulesSelfTests` chạy từng rule trên code vi phạm có chủ ý trong `src/test/java/vn/oks/archfixture/`, và kiểm tra thông báo lỗi nêu đúng class vi phạm. Fixture không bị `ArchitectureTests` và Modulith quét (cả hai bỏ qua `src/test`). Sửa hoặc thêm rule: thêm fixture vi phạm và fixture đúng, rồi viết self-test tương ứng.
 
 ## Cấu hình
 
