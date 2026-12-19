@@ -173,6 +173,7 @@ if (updated == 0) {
 
 **Lỗi (RFC 9457).** Mọi lỗi từ controller và từ Spring MVC trả về `application/problem+json`, có `Cache-Control: no-store`, gồm `type` (`urn:oks:error:<code>`), `title`, `status`, `detail`, `instance`, `code`, `traceId` (bỏ qua khi không có) và `errors` (chỉ khi lỗi kiểm tra dữ liệu, mỗi phần tử gồm `field`, `code`, `message`).
 - Code nghiệp vụ ném `DomainException(ErrorCode, detail)`. Mỗi module có enum riêng cài đặt `ErrorCode`, mã dạng `<module>.<tên-kebab>`. `detail` được gửi cho client, nên không chứa secret hay chi tiết nội bộ.
+- Lỗi tự hết sau một lúc thì ném `RetryableDomainException(code, detail, retryAfter)`: response có thêm header `Retry-After`.
 - Controller không tự bắt exception để dựng response lỗi. Lỗi không lường trước thành `platform.internal-error` với nội dung chung, chi tiết chỉ ghi vào log. `AccessDeniedException` và `AuthenticationException` được để cho security filter chain trả 401/403.
 - Lỗi của Spring MVC không có mã riêng (405, 406, 415, tham số sai kiểu…) giữ nguyên HTTP status và mang mã `platform.malformed-request`. Tham số hoặc header sai kiểu thì `detail` chỉ nêu tên, không lặp lại giá trị client gửi (có thể là token hay dữ liệu cá nhân).
 - `ResponseStatusException` với status 4xx: `reason` **được gửi cho client** trong `detail`, nên viết bằng tiếng Anh và không chứa secret hay chi tiết nội bộ. Status 5xx luôn trả nội dung chung.
@@ -227,6 +228,7 @@ Phía client:
 - Mỗi **ý định gửi** sinh một UUID mới, đặt trong header `Idempotency-Key`; gửi lại (bấm hai lần, mất mạng, timeout) thì dùng lại đúng UUID đó. Thiếu header hoặc không phải UUID dạng 36 ký tự: `400 platform.idempotency-key-missing`.
 - Gửi lại cùng key, cùng nội dung: nhận lại đúng status, body và `Location` của lần đầu, kèm `Idempotent-Replayed: true`. Các header khác không được lưu.
 - Cùng key mà nội dung khác (body, path variable hoặc tham số): `422 platform.idempotency-key-reused`.
+- `409 platform.idempotency-request-in-progress` kèm `Retry-After`: request đầu **vẫn đang chạy**, không phải đã lỗi. Đợi rồi gửi lại **cùng key**. Sinh key mới ở đây có thể tạo bản ghi thứ hai.
 - Body được so sánh sau khi đã đọc vào object, viết lại thành JSON với các khóa đã sắp xếp: khác khoảng trắng hay thứ tự khóa vẫn là cùng một request.
 
 Phía server:
@@ -235,7 +237,7 @@ Phía server:
 - **Chỉ exception mới rollback và giải phóng key.** `ResponseEntity` controller trả về, kể cả 4xx, đều được lưu và phát lại. Muốn từ chối mà vẫn cho gửi lại thì ném `DomainException`.
 - Controller không bắt exception của use case `@Transactional` rồi tự trả response: transaction đã bị đánh dấu rollback, kết quả là `500` và key được giải phóng.
 - Việc nằm ngoài transaction (email, gọi dịch vụ ngoài, `REQUIRES_NEW`, luồng khác) không được rollback và sẽ chạy lại ở lần gửi sau. Đưa việc đó vào job tạo trong cùng transaction.
-- Thời gian chờ của request trùng bị giới hạn bởi `statement_timeout` (role `api`: 5 giây): request đầu chạy lâu hơn thì request trùng nhận `500`, không tạo bản ghi thứ hai.
+- Thời gian chờ của request trùng bị giới hạn bởi `statement_timeout` (role `api`: 5 giây): request đầu chạy lâu hơn thì request trùng nhận `409` ở trên, không chạy và không tạo bản ghi thứ hai.
 - `scope` gồm method, mẫu đường dẫn và user (chưa đăng nhập thì IP). Khách đổi mạng giữa hai lần gửi được tính là người gửi khác.
 - Key được giữ `oks.platform.idempotency.ttl` (mặc định `24h`, tối thiểu 1 phút); hết hạn thì coi như chưa dùng, kể cả khi dòng chưa được dọn. Dọn bằng `IdempotencyStore.deleteExpired(...)`; job định kỳ chạy trên `worker` sẽ được thêm cùng JobRunr.
 - Metric `oks.idempotency.replayed` đếm số lần trả lại response cũ.

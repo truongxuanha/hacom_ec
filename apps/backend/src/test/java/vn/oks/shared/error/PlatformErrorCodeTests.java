@@ -26,6 +26,7 @@ class PlatformErrorCodeTests {
                         "IDEMPOTENCY_KEY_REUSED platform.idempotency-key-reused 422",
                         "PRECONDITION_REQUIRED platform.precondition-required 428",
                         "IDEMPOTENCY_KEY_MISSING platform.idempotency-key-missing 400",
+                        "IDEMPOTENCY_REQUEST_IN_PROGRESS platform.idempotency-request-in-progress 409",
                         "RATE_LIMITED platform.rate-limited 429",
                         "INTERNAL_ERROR platform.internal-error 500",
                         "SERVICE_UNAVAILABLE platform.service-unavailable 503");

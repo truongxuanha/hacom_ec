@@ -19,7 +19,9 @@ import java.lang.annotation.Target;
  *   <li>Only an exception rolls everything back and releases the key, so that the request can be sent again. A request
  *       that may be retried is therefore refused by throwing, not by returning an error response.</li>
  *   <li>A duplicate that arrives while the first request is running waits for it, then gets its response, or is processed
- *       itself if the first one failed. The wait is one SQL statement, so the statement timeout of the role bounds it.</li>
+ *       itself if the first one failed. The wait is one SQL statement, so the statement timeout of the role bounds it: a
+ *       duplicate that gives up gets {@code 409 platform.idempotency-request-in-progress} with {@code Retry-After}. The
+ *       client then sends the same request with the same key again; a new key could create a second record.</li>
  *   <li>The same key with other content is refused ({@code 422}). The content is the {@code @RequestBody} argument as
  *       the {@code JsonMapper} writes it, the path variables and the request parameters. Uploaded files are not part of
  *       it, nor is a property the mapper reads but does not write (ignored or write-only).</li>

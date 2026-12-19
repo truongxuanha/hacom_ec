@@ -36,7 +36,13 @@ import vn.oks.testsupport.FixtureTables;
  * Duplicates that arrive while the first request is still being processed, the double click on a submit button. A real
  * server and database: what makes the duplicate wait is the lock on the unique index.
  */
-@SpringBootTest(webEnvironment = RANDOM_PORT, properties = "fixtures.echo.delay=500ms")
+// A shorter statement timeout than the api role's 5s, so that a duplicate can be seen giving up without a long test.
+@SpringBootTest(
+        webEnvironment = RANDOM_PORT,
+        properties = {
+            "fixtures.echo.delay=500ms",
+            "spring.datasource.hikari.data-source-properties.options=-c statement_timeout=2s"
+        })
 @ActiveProfiles({"api", "fixtures"})
 @Import(TestcontainersConfiguration.class)
 class ConcurrentIdempotencyTests {
@@ -44,7 +50,11 @@ class ConcurrentIdempotencyTests {
     private static final String ECHO = "/api/v1/_fixtures/idempotent-echo";
     private static final String BODY = "{\"name\":\"a\"}";
 
-    private record Reply(int status, String body, @Nullable String replayed) {
+    private record Reply(
+            int status,
+            String body,
+            @Nullable String replayed,
+            @Nullable String retryAfter) {
         String id() {
             return JsonPath.read(body, "$.id");
         }
@@ -147,6 +157,31 @@ class ConcurrentIdempotencyTests {
         assertThat(probeCount()).isOne();
     }
 
+    /**
+     * The first request outlasts the statement timeout. The duplicate must not be told that something failed: the user
+     * would send the form again under a new key, while the first request can still succeed.
+     */
+    @Test
+    void duplicateThatGivesUpWaitingIsToldToSendTheSameKeyAgain() throws Exception {
+        Future<Reply> first = sendAndHold(() -> {});
+
+        Reply duplicate = clients.submit(() -> send(BODY)).get(10, SECONDS);
+
+        assertThat(duplicate.status()).isEqualTo(409);
+        assertThat(JsonPath.<String>read(duplicate.body(), "$.code"))
+                .isEqualTo("platform.idempotency-request-in-progress");
+        assertThat(duplicate.retryAfter()).isEqualTo("1");
+        assertThat(first.isDone()).isFalse();
+        release.countDown();
+
+        assertThat(first.get(10, SECONDS).status()).isEqualTo(201);
+        Reply again = send(BODY);
+        assertThat(again.replayed()).isEqualTo("true");
+        assertThat(again.id()).isEqualTo(first.get().id());
+        assertThat(gate.executions()).isOne();
+        assertThat(probeCount()).isOne();
+    }
+
     /** Sends a request that stays inside its transaction until {@link #release}, then runs {@code outcome}. */
     private Future<Reply> sendAndHold(Runnable outcome) throws InterruptedException {
         gate.onNextExecution(() -> {
@@ -199,7 +234,8 @@ class ConcurrentIdempotencyTests {
                 .exchange((request, response) -> new Reply(
                         response.getStatusCode().value(),
                         String.valueOf(response.bodyTo(String.class)),
-                        response.getHeaders().getFirst("Idempotent-Replayed")));
+                        response.getHeaders().getFirst("Idempotent-Replayed"),
+                        response.getHeaders().getFirst("Retry-After")));
     }
 
     private int probeCount() {

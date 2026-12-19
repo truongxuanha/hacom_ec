@@ -15,6 +15,7 @@ public enum PlatformErrorCode implements ErrorCode {
     IDEMPOTENCY_KEY_REUSED("platform.idempotency-key-reused", 422, "Idempotency key reused"),
     PRECONDITION_REQUIRED("platform.precondition-required", 428, "Precondition required"),
     IDEMPOTENCY_KEY_MISSING("platform.idempotency-key-missing", 400, "Idempotency key missing"),
+    IDEMPOTENCY_REQUEST_IN_PROGRESS("platform.idempotency-request-in-progress", 409, "Request still in progress"),
     RATE_LIMITED("platform.rate-limited", 429, "Too many requests"),
     INTERNAL_ERROR("platform.internal-error", 500, "Internal server error"),
     SERVICE_UNAVAILABLE("platform.service-unavailable", 503, "Service unavailable");

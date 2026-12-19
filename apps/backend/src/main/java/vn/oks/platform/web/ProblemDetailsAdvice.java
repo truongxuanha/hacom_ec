@@ -44,6 +44,7 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
 import vn.oks.shared.error.DomainException;
 import vn.oks.shared.error.ErrorCode;
 import vn.oks.shared.error.PlatformErrorCode;
+import vn.oks.shared.error.RetryableDomainException;
 
 /**
  * Turns every exception that leaves a controller, or Spring MVC itself, into an RFC 9457 problem response.
@@ -82,7 +83,13 @@ class ProblemDetailsAdvice extends ResponseEntityExceptionHandler {
     ResponseEntity<Object> handleDomainException(DomainException ex, WebRequest request) {
         ErrorCode code = ex.errorCode();
         String detail = Objects.requireNonNullElse(ex.getMessage(), code.title());
-        return respond(ex, code, HttpStatusCode.valueOf(code.httpStatus()), detail, new HttpHeaders(), request);
+        HttpHeaders headers = new HttpHeaders();
+        if (ex instanceof RetryableDomainException retryable) {
+            headers.set(
+                    HttpHeaders.RETRY_AFTER,
+                    Long.toString(retryable.retryAfter().toSeconds()));
+        }
+        return respond(ex, code, HttpStatusCode.valueOf(code.httpStatus()), detail, headers, request);
     }
 
     /**
