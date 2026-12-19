@@ -1,0 +1,12 @@
+# Production overrides. Activate with SPRING_PROFILES_ACTIVE=prod,api or prod,worker.
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
+logging:
+  structured:
+    format:
+      # JSON logs for Loki.
+      console: ecs

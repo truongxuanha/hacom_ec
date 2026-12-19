@@ -1,0 +1,6 @@
+# Local development only. Matches the database in docker-compose.yml at the repository root.
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5434/oks
+    username: oks
+    password: oks

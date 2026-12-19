@@ -1,0 +1,48 @@
+# Common settings for every environment and role.
+# Secrets and environment-specific values come from environment variables, never from this file.
+spring:
+  application:
+    name: oks-backend
+  autoconfigure:
+    # No generated in-memory user; admin login is provided by the identity module.
+    exclude: org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration
+  profiles:
+    # Used when SPRING_PROFILES_ACTIVE is not set: local development runs both roles in one process.
+    default: local,api,worker
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+    hikari:
+      # Keep the pool small: virtual threads do not raise the number of DB connections available.
+      maximum-pool-size: ${DB_POOL_SIZE:10}
+  jpa:
+    open-in-view: false
+    hibernate:
+      # Flyway owns the schema; Hibernate only validates it.
+      ddl-auto: validate
+  flyway:
+    locations: classpath:db/migration
+  mvc:
+    problemdetails:
+      enabled: true
+
+server:
+  port: ${SERVER_PORT:8080}
+  shutdown: graceful
+
+management:
+  server:
+    # Internal port for health checks and metrics; never routed through Nginx.
+    port: ${MANAGEMENT_PORT:8081}
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
