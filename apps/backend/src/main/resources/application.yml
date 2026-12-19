@@ -79,6 +79,8 @@ management:
   tracing:
     sampling:
       # Share of requests that are exported as traces; the trace id is generated and logged for every request regardless.
-      # The OTLP endpoints are not set here: application-local.yml and application-prod.yml own them, so profiles that
-      # never export (tests, tools) do not need the OTEL_* variables.
+      # The OTLP endpoints are not set here: application-local.yml and application-prod.yml own them, so other profiles
+      # (tests, tools) do not need the OTEL_* variables. That only silences traces, which are not exported without an
+      # endpoint. OTLP metrics stay on in every profile (default collector http://localhost:4318/v1/metrics) unless
+      # management.otlp.metrics.export.enabled=false.
       probability: 0.1

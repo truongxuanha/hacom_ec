@@ -10,8 +10,8 @@ import org.springframework.stereotype.Component;
  * Reads the trace id of the current request or job, so error responses, audit records and logs can quote the same id
  * that the tracing backend shows.
  * <p>
- * The tracer is looked up lazily: when tracing is turned off ({@code management.tracing.enabled=false}) there is no
- * trace id and {@link #current()} is empty instead of the application failing to start.
+ * The tracer is looked up lazily: when there is no {@code Tracer} bean, or the tracer is a no-op, there is no trace id
+ * and {@link #current()} is empty instead of the application failing to start.
  */
 @Component
 public class TraceIds {
@@ -34,7 +34,7 @@ public class TraceIds {
         if (span == null) {
             return Optional.empty();
         }
-        // The no-op tracer (tracing switched off) reports an active span with an empty trace id.
+        // The no-op tracer reports an active span with an empty trace id.
         String traceId = span.context().traceId();
         return traceId.isBlank() ? Optional.empty() : Optional.of(traceId);
     }

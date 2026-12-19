@@ -88,6 +88,14 @@ Hai profile `api` và `worker` cùng đặt `statement_timeout` (5 giây và 5 p
 
 Không muốn dùng docker compose: chạy `TestOksApplication` (trong `src/test`), ứng dụng tự tạo PostgreSQL và Valkey bằng Testcontainers và chạy profile `api,worker`.
 
+`TestOksApplication` chạy với classpath của test, nên nó cũng đọc `src/test/resources/config/application.yml` và tắt export OpenTelemetry. Muốn xem trace và metric trên Grafana thì bật lại, đồng thời chỉ địa chỉ nhận trace (profile `api,worker` không đặt sẵn):
+
+```text
+--management.tracing.export.enabled=true
+--management.otlp.metrics.export.enabled=true
+--management.opentelemetry.tracing.export.otlp.endpoint=http://localhost:4318/v1/traces
+```
+
 ## Test
 
 ```bash

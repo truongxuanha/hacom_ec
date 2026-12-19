@@ -32,7 +32,14 @@ import vn.oks.TestcontainersConfiguration;
  * Observability wiring of a running api instance: trace ids in structured logs, health groups and the Prometheus
  * endpoint, all served from the management port.
  */
-@SpringBootTest(webEnvironment = RANDOM_PORT, properties = "logging.structured.format.console=ecs")
+@SpringBootTest(
+        webEnvironment = RANDOM_PORT,
+        properties = {
+            "logging.structured.format.console=ecs",
+            // Only the local and prod profiles set a traces endpoint, and without one no span exporter is ever built.
+            // With it, telemetryIsNotExportedInTests can tell whether the export switch-off really works.
+            "management.opentelemetry.tracing.export.otlp.endpoint=http://localhost:4318/v1/traces"
+        })
 // @SpringBootTest switches metrics export off; the Prometheus endpoint needs it on.
 @AutoConfigureMetrics
 @ActiveProfiles({"api", "fixtures"})
