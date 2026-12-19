@@ -8,6 +8,7 @@ import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.BeanInstantiationException;
 import org.springframework.context.MessageSourceResolvable;
 import org.springframework.core.MethodParameter;
 import org.springframework.core.Ordered;
@@ -81,6 +82,19 @@ class ProblemDetailsAdvice extends ResponseEntityExceptionHandler {
         ErrorCode code = ex.errorCode();
         String detail = Objects.requireNonNullElse(ex.getMessage(), code.title());
         return respond(ex, code, HttpStatusCode.valueOf(code.httpStatus()), detail, new HttpHeaders(), request);
+    }
+
+    /**
+     * Spring builds a record parameter, such as {@code PageRequest}, through reflection and wraps what its constructor
+     * throws. Without this the catch-all below matches the wrapper before Spring looks at the cause, and bad input from
+     * the client becomes a 500.
+     */
+    @ExceptionHandler(BeanInstantiationException.class)
+    @Nullable
+    ResponseEntity<Object> handleBeanInstantiation(BeanInstantiationException ex, WebRequest request) {
+        return ex.getCause() instanceof DomainException refusal
+                ? handleDomainException(refusal, request)
+                : handleUnexpected(ex, request);
     }
 
     /**

@@ -180,6 +180,19 @@ if (updated == 0) {
 - Admin: `?cursor=…&size=50` → `CursorRequest` (`size` 1–100) → `CursorPage` (`items`, `nextCursor`, `hasMore`). `Cursor.encode/decode` gói giá trị sắp xếp và `id`. Cursor do client gửi lên, nên sau khi giải mã vẫn phải kiểm số phần tử và định dạng, sai thì ném `INVALID_CURSOR`.
 - `?sort=-updatedAt,name` → `SortSpec.parse(raw, các trường được phép)`.
 
+Controller nên nhận từng `@RequestParam` kèm giá trị mặc định rồi tự dựng record:
+
+```java
+@GetMapping
+Page<ProductSummary> list(
+        @RequestParam(defaultValue = "1") int page,
+        @RequestParam(defaultValue = "24") int size) {
+    return listProducts.execute(new PageRequest(page, size));
+}
+```
+
+Với cursor: `@RequestParam(required = false) @Nullable String cursor` và `@RequestParam(defaultValue = "50") int size`. Không nên khai báo thẳng `PageRequest`/`CursorRequest` làm tham số: cách đó không có giá trị mặc định, thiếu `page` hoặc `size` sẽ trả `platform.validation-failed` (`typeMismatch`). Nếu vẫn bind thẳng thì giá trị ngoài khoảng vẫn trả `400 platform.invalid-paging`.
+
 **Tiền** (`vn.oks.shared.money.Money`): JSON là `{"amount":"1250000","currency":"VND"}`; `amount` là chuỗi số thập phân (không dấu, không số mũ), client gửi dạng số sẽ bị từ chối.
 
 ## Cấu trúc module

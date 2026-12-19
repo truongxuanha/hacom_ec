@@ -16,6 +16,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -104,6 +106,44 @@ class ProblemDetailsTests {
                 .andExpect(jsonPath("$.errors[0].code").value("typeMismatch"))
                 .andExpect(jsonPath("$.errors[0].message").value("Invalid value"))
                 .andExpect(content().string(not(containsString("java."))));
+    }
+
+    /**
+     * Spring builds a record parameter through reflection and wraps what its constructor throws; the client still has
+     * to get the error the constructor raised.
+     */
+    @ParameterizedTest
+    @CsvSource({
+        "page?page=0&size=24, page must be 1 or greater.",
+        "page?page=1&size=500, size must be between 1 and 100.",
+        "cursor?size=500, size must be between 1 and 100.",
+        "cursor?cursor=abc&size=0, size must be between 1 and 100."
+    })
+    void boundPagingRecordsRefuseBadValuesAsAClientError(String query, String detail) throws Exception {
+        expectProblem(mvc.perform(get("/api/v1/_fixtures/errors/" + query)), 400, "platform.invalid-paging")
+                .andExpect(jsonPath("$.detail").value(detail));
+    }
+
+    @Test
+    void pagingRecordsBindFromTheQueryString() throws Exception {
+        mvc.perform(get("/api/v1/_fixtures/errors/page?page=2&size=100")).andExpect(status().isOk());
+        mvc.perform(get("/api/v1/_fixtures/errors/cursor?size=50")).andExpect(status().isOk());
+    }
+
+    /** Why the README tells controllers to take the parameters themselves: binding has no default values. */
+    @Test
+    void aBoundPagingRecordHasNoDefaults() throws Exception {
+        expectProblem(mvc.perform(get("/api/v1/_fixtures/errors/page?size=24")), 400, "platform.validation-failed")
+                .andExpect(jsonPath("$.errors[0].field").value("page"))
+                .andExpect(jsonPath("$.errors[0].code").value("typeMismatch"));
+    }
+
+    @Test
+    void anyOtherFailureInAConstructorStaysAnInternalError(CapturedOutput out) throws Exception {
+        expectProblem(mvc.perform(get("/api/v1/_fixtures/errors/broken?value=-1")), 500, "platform.internal-error")
+                .andExpect(jsonPath("$.detail").value("An unexpected error occurred."))
+                .andExpect(content().string(not(containsString("secret"))));
+        assertThat(out.getOut()).contains("secret constructor internals");
     }
 
     @Test

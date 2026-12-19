@@ -17,6 +17,8 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 import vn.oks.shared.error.DomainException;
 import vn.oks.shared.error.PlatformErrorCode;
+import vn.oks.shared.paging.CursorRequest;
+import vn.oks.shared.paging.PageRequest;
 
 /**
  * One endpoint per way a request can fail, so tests can check the error response of each. The endpoints that take a body
@@ -30,6 +32,15 @@ public class ErrorFixtureController {
     public record Named(@NotBlank String name) {}
 
     public record Filter(int count) {}
+
+    /** A constructor that fails for a reason that is our bug, not the client's. */
+    public record Broken(int value) {
+        public Broken {
+            if (value < 0) {
+                throw new IllegalStateException("secret constructor internals");
+            }
+        }
+    }
 
     @GetMapping("/api/v1/_fixtures/errors/domain")
     void domain() {
@@ -60,6 +71,16 @@ public class ErrorFixtureController {
     /** Query parameters bound to an object: a value of the wrong type is a field error, not a type mismatch. */
     @GetMapping("/api/v1/_fixtures/errors/filter")
     void filter(@Valid Filter filter) {}
+
+    /** The shared paging records bound straight from the query string. */
+    @GetMapping("/api/v1/_fixtures/errors/page")
+    void page(PageRequest request) {}
+
+    @GetMapping("/api/v1/_fixtures/errors/cursor")
+    void cursor(CursorRequest request) {}
+
+    @GetMapping("/api/v1/_fixtures/errors/broken")
+    void broken(Broken request) {}
 
     /** Elements of a list body are validated by method validation too. */
     @PostMapping("/api/v1/admin/_fixtures/errors/validate-list")
