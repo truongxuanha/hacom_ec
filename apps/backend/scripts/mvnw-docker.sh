@@ -4,6 +4,7 @@
 #
 # - The container runs as the host user, so files written to target/ and ~/.m2 are not root-owned.
 # - The Docker socket is mounted so Testcontainers can start sibling containers.
+# - The container home is a writable tmpfs (tools that write under ~ would otherwise fail); only ~/.m2 persists.
 set -euo pipefail
 
 repo_root="$(git rev-parse --show-toplevel)"
@@ -28,6 +29,7 @@ exec docker run --rm ${tty_flags[@]+"${tty_flags[@]}"} \
   -e TESTCONTAINERS_HOST_OVERRIDE=localhost \
   -v "${docker_sock}:${docker_sock}" \
   -v "${repo_root}:/workspace" \
+  --tmpfs "${container_home}:mode=1777" \
   -v "${HOME}/.m2:${container_home}/.m2" \
   -w /workspace/apps/backend \
   eclipse-temurin:25-jdk \

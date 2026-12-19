@@ -12,3 +12,6 @@ indent_size = 4
 [*.{yml,yaml,json,ts,md,xml}]
 indent_style = space
 indent_size = 2
+
+[pom.xml]
+indent_style = tab

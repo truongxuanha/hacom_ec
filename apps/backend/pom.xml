@@ -29,6 +29,9 @@
 		<palantir-java-format.version>2.103.0</palantir-java-format.version>
 		<jacoco.version>0.8.16</jacoco.version>
 		<maven-enforcer-plugin.version>3.7.0</maven-enforcer-plugin.version>
+
+		<!-- Filled in by the JaCoCo agent; surefire's argLine below appends to it, so it must exist even when JaCoCo is skipped -->
+		<argLine></argLine>
 	</properties>
 
 	<dependencies>
@@ -214,6 +217,35 @@
 						<arg>--should-stop=ifError=FLOW</arg>
 						<arg>-Xplugin:ErrorProne -XepDisableWarningsInGeneratedCode -XepExcludedPaths:.*/target/generated-sources/.* -Xep:NullAway:ERROR -XepOpt:NullAway:OnlyNullMarked=true -XepOpt:NullAway:JSpecifyMode=true</arg>
 					</compilerArgs>
+				</configuration>
+			</plugin>
+
+			<!-- Exposes the resolved jar paths as properties (${org.mockito:mockito-core:jar}) for the test JVM agent below -->
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-dependency-plugin</artifactId>
+				<executions>
+					<execution>
+						<id>resolve-test-agent-paths</id>
+						<goals>
+							<goal>properties</goal>
+						</goals>
+					</execution>
+				</executions>
+			</plugin>
+
+			<!--
+				Quiet the JDK 25 test JVM:
+				- Mockito as an explicit agent (no dynamic self-attach, no dynamic agent loading warnings)
+				- native access for JNA (used by Testcontainers)
+				- CDS off: Mockito appends its dispatcher to the bootstrap classpath, which makes the JVM warn about class data sharing
+				@{argLine} keeps the JaCoCo agent.
+			-->
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-surefire-plugin</artifactId>
+				<configuration>
+					<argLine>@{argLine} -Xshare:off --enable-native-access=ALL-UNNAMED -javaagent:${org.mockito:mockito-core:jar}</argLine>
 				</configuration>
 			</plugin>
 
