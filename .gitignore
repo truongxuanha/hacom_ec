@@ -3,7 +3,9 @@ target/
 build/
 dist/
 .next/
-out/
+# Anchored: an unanchored out/ also matches every hexagonal adapter/out and port/out package under src
+/out/
+/apps/*/out/
 node_modules/
 
 # Environment and secrets
