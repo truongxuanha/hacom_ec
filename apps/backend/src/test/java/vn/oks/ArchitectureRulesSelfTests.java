@@ -7,14 +7,18 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.lang.ArchRule;
+import com.tngtech.archunit.lang.syntax.ArchRuleDefinition;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.stereotype.Component;
 import vn.oks.archfixture.ddd.domain.IdRefInvoice;
 import vn.oks.archfixture.demo.adapter.in.web.GoodController;
 import vn.oks.archfixture.demo.application.GoodUseCase;
 import vn.oks.archfixture.demo.domain.CleanAggregate;
+import vn.oks.archfixture.hex.adapter.in.web.BypassingController;
 import vn.oks.archfixture.hex.application.command.PortOnlyCommand;
+import vn.oks.archfixture.hex.application.port.out.MisplacedViewPort;
 import vn.oks.archfixture.identity.adapter.out.persistence.OwnSchemaAccess;
 
 /**
@@ -33,6 +37,17 @@ class ArchitectureRulesSelfTests {
     @Test
     void domainRuleRejectsSpringInDomain() {
         assertRuleFails(ArchitectureRules.DOMAIN_IS_FRAMEWORK_FREE, "BadDomainService", "CleanAggregate");
+    }
+
+    @Test
+    void domainRuleRejectsDependencyOnAdapter() {
+        assertRuleFails(ArchitectureRules.DOMAIN_DOES_NOT_DEPEND_ON_OUTER_LAYERS, "BadDomainLeak", "CleanAggregate");
+    }
+
+    @Test
+    void domainRuleRejectsDependencyOnApplication() {
+        assertRuleFails(
+                ArchitectureRules.DOMAIN_DOES_NOT_DEPEND_ON_OUTER_LAYERS, "BadDomainUsesUseCase", "CleanAggregate");
     }
 
     @Test
@@ -77,13 +92,90 @@ class ArchitectureRulesSelfTests {
     }
 
     @Test
+    void hexagonalRuleRejectsPrimaryAdapterUsingSecondaryPort() {
+        JavaClasses hexagon = new ClassFileImporter().importPackages("vn.oks.archfixture.hex");
+
+        assertRuleFails(hexagon, ArchitectureRules.HEXAGONAL, "BypassingController", "HexController");
+    }
+
+    @Test
+    void hexagonalRuleRejectsSecondaryPortUsingPrimaryPortPackage() {
+        JavaClasses hexagon = new ClassFileImporter().importPackages("vn.oks.archfixture.hex");
+
+        assertRuleFails(hexagon, ArchitectureRules.HEXAGONAL, "MisplacedViewPort", "HexReadPort");
+    }
+
+    /**
+     * {@code HEXAGONAL} is the only rule that knows these two layering mistakes; without this test the other rules could
+     * be doing the work and the jMolecules rule might never be exercised.
+     */
+    @Test
+    void onlyHexagonalRuleCatchesBypassingAdapterAndMisplacedType() {
+        // The whole hex package, not just the two classes: jMolecules reads layers from package-info, which a
+        // class-only
+        // import leaves out. LeakyCommand is dropped because the application rule catches it too.
+        JavaClasses violating = new ClassFileImporter()
+                .withImportOption(location -> !location.contains("LeakyCommand"))
+                .importPackages("vn.oks.archfixture.hex");
+
+        assertThat(violating.contain(BypassingController.class)).isTrue();
+        assertThat(violating.contain(MisplacedViewPort.class)).isTrue();
+
+        for (ArchRule rule : new ArchRule[] {
+            ArchitectureRules.DOMAIN_IS_FRAMEWORK_FREE,
+            ArchitectureRules.DOMAIN_DOES_NOT_DEPEND_ON_OUTER_LAYERS,
+            ArchitectureRules.APPLICATION_IS_ADAPTER_AND_FRAMEWORK_FREE,
+            ArchitectureRules.WEB_ADAPTERS_DO_NOT_USE_OUTBOUND_ADAPTERS,
+            ArchitectureRules.GENERATED_JOOQ_ONLY_IN_OWN_MODULE_OUTBOUND_ADAPTERS,
+            ArchitectureRules.NO_FIELD_INJECTION
+        }) {
+            assertThatCode(() -> rule.check(violating))
+                    .as(rule.getDescription())
+                    .doesNotThrowAnyException();
+        }
+        assertThatThrownBy(() -> ArchitectureRules.HEXAGONAL.check(violating)).isInstanceOf(AssertionError.class);
+    }
+
+    @Test
     void hexagonalRuleAcceptsConventionalLayout() {
         JavaClasses hexagon = new ClassFileImporter()
-                .withImportOption(location -> !location.contains("LeakyCommand"))
+                .withImportOption(location -> !location.contains("LeakyCommand")
+                        && !location.contains("BypassingController")
+                        && !location.contains("Misplaced"))
                 .importPackages("vn.oks.archfixture.hex");
 
         assertThat(hexagon.contain(PortOnlyCommand.class)).isTrue();
         assertThatCode(() -> ArchitectureRules.HEXAGONAL.check(hexagon)).doesNotThrowAnyException();
+    }
+
+    /**
+     * jMolecules reads its layers from {@code package-info} annotations; a package without one silently falls into the
+     * "unannotated" layer, which is not constrained at all. This rule is what makes a missing annotation a build error.
+     */
+    @Test
+    void layerAnnotationRuleRejectsUnannotatedLayerPackages() {
+        assertThatThrownBy(() -> ArchitectureRules.HEXAGONAL_LAYER_PACKAGES_ARE_ANNOTATED.check(FIXTURES))
+                .isInstanceOf(AssertionError.class)
+                .hasMessageContaining("vn.oks.archfixture.demo.adapter.in.web")
+                .hasMessageContaining("@PrimaryAdapter")
+                .hasMessageContaining("vn.oks.archfixture.demo.adapter.out.persistence")
+                .hasMessageContaining("@SecondaryAdapter")
+                .hasMessageContaining("vn.oks.archfixture.demo.application.command")
+                .hasMessageContaining("vn.oks.archfixture.demo.application.query")
+                .hasMessageContaining("@PrimaryPort")
+                .hasMessageContaining("vn.oks.archfixture.demo.application.port.out")
+                .hasMessageContaining("@SecondaryPort")
+                .message()
+                .doesNotContain("vn.oks.archfixture.hex");
+    }
+
+    @Test
+    void layerAnnotationRuleAcceptsAnnotatedLayerPackages() {
+        JavaClasses hexagon = new ClassFileImporter().importPackages("vn.oks.archfixture.hex");
+
+        assertThat(hexagon).isNotEmpty();
+        assertThatCode(() -> ArchitectureRules.HEXAGONAL_LAYER_PACKAGES_ARE_ANNOTATED.check(hexagon))
+                .doesNotThrowAnyException();
     }
 
     @Test
@@ -107,6 +199,7 @@ class ArchitectureRulesSelfTests {
 
         for (ArchRule rule : new ArchRule[] {
             ArchitectureRules.DOMAIN_IS_FRAMEWORK_FREE,
+            ArchitectureRules.DOMAIN_DOES_NOT_DEPEND_ON_OUTER_LAYERS,
             ArchitectureRules.APPLICATION_IS_ADAPTER_AND_FRAMEWORK_FREE,
             ArchitectureRules.WEB_ADAPTERS_DO_NOT_USE_OUTBOUND_ADAPTERS,
             ArchitectureRules.GENERATED_JOOQ_ONLY_IN_OWN_MODULE_OUTBOUND_ADAPTERS,
@@ -125,6 +218,23 @@ class ArchitectureRulesSelfTests {
         assertThat(marked).isNotEmpty();
         assertThatCode(() -> ArchitectureRules.PACKAGES_ARE_NULL_MARKED.check(marked))
                 .doesNotThrowAnyException();
+    }
+
+    /**
+     * {@code @SpringBootApplication} scans {@code vn.oks} and test classes are on the test classpath, so a fixture with a
+     * stereotype would become a bean in every {@code @SpringBootTest}. Fixtures carry their framework dependency without
+     * one (for example by calling a Spring utility).
+     */
+    @Test
+    void fixturesAreNotSpringComponents() {
+        ArchRuleDefinition.noClasses()
+                .that()
+                .resideInAPackage("vn.oks.archfixture..")
+                .should()
+                .beAnnotatedWith(Component.class)
+                .orShould()
+                .beMetaAnnotatedWith(Component.class)
+                .check(FIXTURES);
     }
 
     /**

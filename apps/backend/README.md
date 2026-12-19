@@ -222,9 +222,11 @@ import org.jspecify.annotations.NullMarked;
 
 Hướng phụ thuộc được phép: `adapter.in` → `command`/`query` → `port.out` ← `adapter.out`; mọi tầng dùng được `domain`.
 
-Không đánh dấu `domain` và `application` gốc bằng `@Application`: jMolecules coi `@Application` là phần cài đặt nằm sau các port, nên port và adapter không được dùng class đó (port không trả được object domain). Hệ quả cho cách đặt type:
+Không đánh dấu `domain` và `application` gốc bằng `@Application`: ở mức kiểm tra mặc định (STRICT), jMolecules coi `@Application` là phần cài đặt nằm sau các port, nên port và adapter không được dùng class đó (port không trả được object domain). Đã thử cả ba mức: LENIENT chấp nhận cách đánh dấu này nhưng cũng cho phép adapter `in` dùng thẳng port `out`; SEMI_STRICT vẫn từ chối như STRICT. Hệ quả cho cách đặt type:
 - Type mà port và adapter cùng dùng (object domain, record kết quả đọc) đặt ở `domain` hoặc `application` gốc.
 - Không đặt chúng trong `application.command` hay `application.query`: `port.out` và `adapter.out` không được phụ thuộc vào hai package này, `ArchitectureTests` sẽ báo lỗi.
+- `domain` không được đánh dấu nên jMolecules không kiểm tra nó; rule `DOMAIN_DOES_NOT_DEPEND_ON_OUTER_LAYERS` giữ cho `domain` không phụ thuộc `application` hay `adapter`.
+- Package thiếu annotation sẽ bị jMolecules coi là "chưa đánh dấu" và không bị ràng buộc gì. Rule `HEXAGONAL_LAYER_PACKAGES_ARE_ANNOTATED` biến việc thiếu annotation thành lỗi build: mọi package dưới `adapter.in`, `adapter.out`, `application.command`, `application.query`, `application.port.out` phải có `package-info.java` mang đúng annotation ở bảng trên (mỗi package con cần file riêng).
 - Aggregate chỉ tham chiếu aggregate khác bằng ID (rule `DDD`). Có thể dùng thêm annotation DDD của jMolecules (`@AggregateRoot`, `@ValueObject`, `@Identity`…) trên class.
 
 ### Quy tắc kiến trúc
@@ -234,17 +236,19 @@ Build kiểm tra các quy tắc dưới đây; vi phạm thì `verify` dừng. �
 | Rule | Nội dung |
 |---|---|
 | `DOMAIN_IS_FRAMEWORK_FREE` | `domain` không dùng Spring, Jakarta, jOOQ, Jackson, hay code jOOQ sinh ra |
+| `DOMAIN_DOES_NOT_DEPEND_ON_OUTER_LAYERS` | `domain` không dùng `application` hay `adapter` |
 | `APPLICATION_IS_ADAPTER_AND_FRAMEWORK_FREE` | `application` không dùng `adapter`, jOOQ, kiểu web (`org.springframework.web`, `jakarta.servlet`), JobRunr |
 | `WEB_ADAPTERS_DO_NOT_USE_OUTBOUND_ADAPTERS` | `adapter.in` không gọi `adapter.out`: controller chỉ gọi `application` |
 | `GENERATED_JOOQ_ONLY_IN_OWN_MODULE_OUTBOUND_ADAPTERS` | `vn.oks.jooq.<schema>` chỉ được dùng từ `vn.oks.<schema>.adapter.out.*` (riêng schema `platform`: từ `vn.oks.platform.*`) |
 | `NO_FIELD_INJECTION` | Inject qua constructor, không dùng `@Autowired` trên field |
 | `PACKAGES_ARE_NULL_MARKED` | Package có class phải có `package-info.java` với `@NullMarked` |
+| `HEXAGONAL_LAYER_PACKAGES_ARE_ANNOTATED` | Package của từng tầng hexagonal phải có đúng annotation jMolecules ở `package-info.java` |
 | `HEXAGONAL` | Hướng phụ thuộc giữa port, adapter và application theo annotation jMolecules (`ensureHexagonal()`) |
 | `DDD` | Rule DDD của jMolecules (`JMoleculesDddRules.all()`): aggregate tham chiếu aggregate khác bằng ID hoặc `Association`, entity chỉ dùng trong aggregate của nó, value object không giữ entity hay aggregate |
 
 Spring Modulith (`ModularityTests`) kiểm tra thêm: module khác chỉ được dùng type ở package gốc của module (API công khai) và package `events`.
 
-Mọi rule cho phép "không có gì để kiểm" (module chưa có tầng đó thì rule chưa có tác dụng). Vì vậy `ArchitectureRulesSelfTests` chạy từng rule trên code vi phạm có chủ ý trong `src/test/java/vn/oks/archfixture/`, và kiểm tra thông báo lỗi nêu đúng class vi phạm. Fixture không bị `ArchitectureTests` và Modulith quét (cả hai bỏ qua `src/test`). Sửa hoặc thêm rule: thêm fixture vi phạm và fixture đúng, rồi viết self-test tương ứng.
+Mọi rule cho phép "không có gì để kiểm" (module chưa có tầng đó thì rule chưa có tác dụng). Vì vậy `ArchitectureRulesSelfTests` chạy từng rule trên code vi phạm có chủ ý trong `src/test/java/vn/oks/archfixture/`, và kiểm tra thông báo lỗi nêu đúng class vi phạm. Fixture không bị `ArchitectureTests` và Modulith quét (cả hai bỏ qua `src/test`), và không được gắn stereotype Spring (`@Service`, `@Component`…): `@SpringBootApplication` quét `vn.oks` nên class test sẽ thành bean trong mọi `@SpringBootTest`. Fixture vi phạm rule `domain` chỉ gọi một tiện ích Spring (ví dụ `Assert`); một self-test kiểm tra không fixture nào là component. Sửa hoặc thêm rule: thêm fixture vi phạm và fixture đúng, rồi viết self-test tương ứng.
 
 ## Cấu hình
 

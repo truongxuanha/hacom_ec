@@ -19,6 +19,9 @@ class ArchitectureTests {
     static final ArchRule domainIsFrameworkFree = ArchitectureRules.DOMAIN_IS_FRAMEWORK_FREE;
 
     @ArchTest
+    static final ArchRule domainDoesNotDependOnOuterLayers = ArchitectureRules.DOMAIN_DOES_NOT_DEPEND_ON_OUTER_LAYERS;
+
+    @ArchTest
     static final ArchRule applicationIsAdapterAndFrameworkFree =
             ArchitectureRules.APPLICATION_IS_ADAPTER_AND_FRAMEWORK_FREE;
 
@@ -35,6 +38,9 @@ class ArchitectureTests {
 
     @ArchTest
     static final ArchRule packagesAreNullMarked = ArchitectureRules.PACKAGES_ARE_NULL_MARKED;
+
+    @ArchTest
+    static final ArchRule hexagonalLayerPackagesAreAnnotated = ArchitectureRules.HEXAGONAL_LAYER_PACKAGES_ARE_ANNOTATED;
 
     @ArchTest
     static final ArchRule hexagonal = ArchitectureRules.HEXAGONAL;
