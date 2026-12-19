@@ -1,0 +1,10 @@
+# Settings for tests that run with the "fixtures" profile (test-only controllers under vn.oks.fixtures).
+management:
+  server:
+    # Random management port: tests look it up with @LocalManagementPort instead of competing for 8081.
+    port: 0
+  endpoint:
+    health:
+      # Readiness and liveness report only a status by default; list the components so tests can see which ones
+      # a health group contains.
+      show-components: always

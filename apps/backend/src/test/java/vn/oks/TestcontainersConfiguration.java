@@ -10,6 +10,10 @@ import vn.oks.testsupport.TestContainers;
  * requires from the environment, so tests run without any environment variables.
  * <p>
  * The app connects as {@code oks_app} (DML only) and Flyway as {@code oks_migrator}, like in production.
+ * <p>
+ * Settings that switch auto-configuration on or off do not belong here: this registrar runs after {@code @ConditionalOnProperty}
+ * is evaluated, so they would have no effect. Those go in {@code src/test/resources/config/application.yml}
+ * (OTLP export is turned off there).
  */
 @TestConfiguration(proxyBeanMethods = false)
 public class TestcontainersConfiguration {
@@ -28,9 +32,6 @@ public class TestcontainersConfiguration {
                             .formatted(TestContainers.VALKEY.getHost(), TestContainers.VALKEY.getMappedPort(6379)));
             // Tests apply the schema themselves; production api/worker only validate.
             registry.add("oks.platform.flyway.mode", () -> "migrate");
-            // No collector in tests: keep exporters quiet instead of retrying a connection that never succeeds.
-            registry.add("management.tracing.export.enabled", () -> "false");
-            registry.add("management.otlp.metrics.export.enabled", () -> "false");
             // Required by the JobRunr dashboard (worker role); the values are irrelevant in tests.
             registry.add("jobrunr.dashboard.username", () -> "test");
             registry.add("jobrunr.dashboard.password", () -> "test");

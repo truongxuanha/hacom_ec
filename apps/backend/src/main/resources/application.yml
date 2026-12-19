@@ -48,6 +48,15 @@ server:
   port: ${SERVER_PORT:8080}
   shutdown: graceful
 
+logging:
+  structured:
+    json:
+      # Spring Boot's ECS format writes the tracing MDC entries under their MDC names; ECS (and so Loki and Elastic
+      # dashboards) correlate on trace.id and span.id. Only applies when a structured format is on (ecs in prod).
+      rename:
+        traceId: trace.id
+        spanId: span.id
+
 management:
   server:
     # Internal port for health checks and metrics; never routed through Nginx.
@@ -60,3 +69,16 @@ management:
     health:
       probes:
         enabled: true
+      group:
+        # Readiness gates traffic: the instance only takes requests while it can reach its database.
+        readiness:
+          include: readinessState,db
+        # Liveness decides restarts, so it must not depend on any external service.
+        liveness:
+          include: livenessState
+  tracing:
+    sampling:
+      # Share of requests that are exported as traces; the trace id is generated and logged for every request regardless.
+      # The OTLP endpoints are not set here: application-local.yml and application-prod.yml own them, so profiles that
+      # never export (tests, tools) do not need the OTEL_* variables.
+      probability: 0.1

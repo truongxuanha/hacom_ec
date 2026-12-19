@@ -1,0 +1,14 @@
+# Test-wide settings, loaded on top of the main application.yml (classpath:/config/ takes precedence over classpath:/).
+# Do not add src/test/resources/application.yml: it would shadow the main file.
+#
+# These switch auto-configuration off, so they must be static properties. Values added by a DynamicPropertyRegistrar are
+# not visible to @ConditionalOnProperty, which is evaluated before that registrar runs.
+management:
+  tracing:
+    export:
+      # No collector in tests: do not build an OTLP span exporter that retries a connection that never succeeds.
+      enabled: false
+  otlp:
+    metrics:
+      export:
+        enabled: false

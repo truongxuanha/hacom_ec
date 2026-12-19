@@ -10,3 +10,15 @@ logging:
     format:
       # JSON logs for Loki.
       console: ecs
+
+management:
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          # No defaults: the app refuses to start when the collector endpoints are not provided.
+          endpoint: ${OTEL_TRACES_URL}
+  otlp:
+    metrics:
+      export:
+        url: ${OTEL_METRICS_URL}

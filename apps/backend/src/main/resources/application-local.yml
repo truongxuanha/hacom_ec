@@ -22,3 +22,20 @@ oks:
   platform:
     flyway:
       mode: migrate
+
+# Logs stay in plain text locally: logging.structured.format.console is deliberately not set (prod switches it to ecs).
+management:
+  tracing:
+    sampling:
+      # Trace every request while developing.
+      probability: 1.0
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          # The OTLP receiver of the grafana/otel-lgtm service in docker-compose.yml.
+          endpoint: ${OTEL_TRACES_URL:http://localhost:4318/v1/traces}
+  otlp:
+    metrics:
+      export:
+        url: ${OTEL_METRICS_URL:http://localhost:4318/v1/metrics}
