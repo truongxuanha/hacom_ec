@@ -34,7 +34,6 @@ import org.springframework.session.Session;
 import org.springframework.session.SessionRepository;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
@@ -173,16 +172,6 @@ class WebSecurityTests {
         mvc.perform(head(PUBLIC))
                 .andExpect(status().isOk())
                 .andExpect(header().stringValues("Cache-Control", "public, max-age=60"));
-    }
-
-    @Test
-    void publicChainCreatesNoSession() throws Exception {
-        MvcResult result = mvc.perform(get(PUBLIC))
-                .andExpect(status().isOk())
-                .andExpect(header().doesNotExist("Set-Cookie"))
-                .andReturn();
-
-        assertThat(result.getRequest().getSession(false)).isNull();
     }
 
     /** Whatever is not the API, the actuator or the docs is refused. */

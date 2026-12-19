@@ -42,6 +42,7 @@ class SessionSecurityTests {
 
     private static final String VERSIONED = "/api/v1/admin/_fixtures/versioned/1";
     private static final String PUBLIC = "/api/v1/_fixtures/public-versioned";
+    private static final String PUBLIC_SUBMIT = "/api/v1/_fixtures/public-submit";
 
     @LocalServerPort
     private int port;
@@ -148,6 +149,27 @@ class SessionSecurityTests {
         send(HttpMethod.POST, "/api/v1/nothing", null);
 
         assertThat(before).containsAll(keys());
+    }
+
+    /**
+     * A session started on a public path gets no cookie, so no response would show it: it would sit in Valkey as an
+     * orphan until it expires. Only the keys tell.
+     */
+    @Test
+    void allowedPublicRequestsStartNoSession() {
+        String adminCookie = cookie(signedInSession(sessions(), "erin"));
+        Set<String> before = keys();
+
+        assertThat(statusOf(HttpMethod.GET, PUBLIC, null)).isEqualTo(200);
+        assertThat(statusOf(HttpMethod.GET, PUBLIC, adminCookie)).isEqualTo(200);
+        assertThat(statusOf(HttpMethod.POST, PUBLIC_SUBMIT, null)).isEqualTo(204);
+        assertThat(statusOf(HttpMethod.POST, PUBLIC_SUBMIT, adminCookie)).isEqualTo(204);
+
+        assertThat(before).containsAll(keys());
+    }
+
+    private int statusOf(HttpMethod method, String path, @Nullable String cookies) {
+        return send(method, path, cookies).getStatusCode().value();
     }
 
     private static List<String> sessionCookies(ResponseEntity<String> response) {
