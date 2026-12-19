@@ -207,6 +207,23 @@ class ProblemDetailsTests {
         assertThat(out.getOut()).contains("ResponseStatusException");
     }
 
+    /** The value of a parameter or header can be a secret, so the client is only told which one is wrong. */
+    @Test
+    void typeMismatchNamesTheParameterButNotItsValue() throws Exception {
+        expectProblem(
+                        mvc.perform(get("/api/v1/_fixtures/errors/status?code=sk_live_abc123")),
+                        400,
+                        "platform.malformed-request")
+                .andExpect(jsonPath("$.detail").value("The value of 'code' has the wrong type."))
+                .andExpect(content().string(not(containsString("sk_live"))));
+        expectProblem(
+                        mvc.perform(get("/api/v1/_fixtures/errors/header").header("X-Api-Token", "sk_live_abc123")),
+                        400,
+                        "platform.malformed-request")
+                .andExpect(jsonPath("$.detail").value("The value of 'X-Api-Token' has the wrong type."))
+                .andExpect(content().string(not(containsString("sk_live"))));
+    }
+
     /** A catch-all handler must not turn a refused access into a 500. */
     @Test
     void securityExceptionsReachTheSecurityFilterChain() throws Exception {

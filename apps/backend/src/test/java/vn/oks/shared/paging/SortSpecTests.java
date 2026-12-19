@@ -40,6 +40,24 @@ class SortSpecTests {
                 .isEqualTo(PlatformErrorCode.INVALID_SORT);
     }
 
+    /** The detail goes to the client and into its logs, so it repeats only the start of a long field name. */
+    @Test
+    void repeatsOnlyTheStartOfALongFieldName() {
+        String sent = "x".repeat(10_000);
+
+        assertThatThrownBy(() -> SortSpec.parse(sent, Set.of("name")))
+                .hasMessage("Cannot sort by '" + "x".repeat(40) + "...'. Use each of these at most once: name.");
+    }
+
+    /** Cutting a surrogate pair in half would leave text that cannot be written as JSON. */
+    @Test
+    void cutsALongFieldNameBetweenCharacters() {
+        String sent = "x".repeat(39) + "\uD83D\uDE00".repeat(3);
+
+        assertThatThrownBy(() -> SortSpec.parse(sent, Set.of("name")))
+                .hasMessageContaining("'" + "x".repeat(39) + "\uD83D\uDE00...'");
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"-", "name,", ",name", "name,,price", "name,name", "name,-name", "--name", "NAME"})
     void rejectsMalformedOrRepeatedFields(String raw) {

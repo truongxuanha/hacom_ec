@@ -17,6 +17,9 @@ import vn.oks.shared.error.PlatformErrorCode;
  */
 public final class SortSpec {
 
+    /** How much of a refused field name the error repeats: enough to recognize it. */
+    private static final int MAX_ECHOED_CHARACTERS = 40;
+
     private SortSpec() {}
 
     /**
@@ -40,11 +43,19 @@ public final class SortSpec {
             if (!allowed.contains(property) || !seen.add(property)) {
                 throw new DomainException(
                         PlatformErrorCode.INVALID_SORT,
-                        "Cannot sort by '" + property + "'. Use each of these at most once: "
+                        "Cannot sort by '" + abbreviate(property) + "'. Use each of these at most once: "
                                 + String.join(", ", new TreeSet<>(allowed)) + ".");
             }
             orders.add(new SortOrder(property, descending ? SortOrder.Direction.DESC : SortOrder.Direction.ASC));
         }
         return List.copyOf(orders);
+    }
+
+    /** Counts code points, so a surrogate pair is never cut in half. */
+    private static String abbreviate(String text) {
+        if (text.codePointCount(0, text.length()) <= MAX_ECHOED_CHARACTERS) {
+            return text;
+        }
+        return text.substring(0, text.offsetByCodePoints(0, MAX_ECHOED_CHARACTERS)) + "...";
     }
 }

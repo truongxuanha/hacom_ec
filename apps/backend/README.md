@@ -170,14 +170,15 @@ if (updated == 0) {
 **Lỗi (RFC 9457).** Mọi lỗi từ controller và từ Spring MVC trả về `application/problem+json`, có `Cache-Control: no-store`, gồm `type` (`urn:oks:error:<code>`), `title`, `status`, `detail`, `instance`, `code`, `traceId` (bỏ qua khi không có) và `errors` (chỉ khi lỗi kiểm tra dữ liệu, mỗi phần tử gồm `field`, `code`, `message`).
 - Code nghiệp vụ ném `DomainException(ErrorCode, detail)`. Mỗi module có enum riêng cài đặt `ErrorCode`, mã dạng `<module>.<tên-kebab>`. `detail` được gửi cho client, nên không chứa secret hay chi tiết nội bộ.
 - Controller không tự bắt exception để dựng response lỗi. Lỗi không lường trước thành `platform.internal-error` với nội dung chung, chi tiết chỉ ghi vào log. `AccessDeniedException` và `AuthenticationException` được để cho security filter chain trả 401/403.
-- Lỗi của Spring MVC không có mã riêng (405, 406, 415, tham số sai kiểu…) giữ nguyên HTTP status và mang mã `platform.malformed-request`.
+- Lỗi của Spring MVC không có mã riêng (405, 406, 415, tham số sai kiểu…) giữ nguyên HTTP status và mang mã `platform.malformed-request`. Tham số hoặc header sai kiểu thì `detail` chỉ nêu tên, không lặp lại giá trị client gửi (có thể là token hay dữ liệu cá nhân).
+- `ResponseStatusException` với status 4xx: `reason` **được gửi cho client** trong `detail`, nên viết bằng tiếng Anh và không chứa secret hay chi tiết nội bộ. Status 5xx luôn trả nội dung chung.
 - Filter và handler bảo mật (chạy ngoài Spring MVC) ghi lỗi bằng `ProblemResponses.write(...)`.
 - `ProblemDetailsAdvice` bắt `Exception` và có độ ưu tiên thấp nhất: `@RestControllerAdvice` khác muốn xử lý exception riêng phải khai báo `@Order` cao hơn.
 - `detail` và `message` luôn bằng tiếng Anh (`spring.web.locale=en`, bỏ qua `Accept-Language`); frontend dịch theo `code`.
 
 **Phân trang và sắp xếp** (`vn.oks.shared.paging`):
 - Trang công khai: `?page=1&size=24` → `PageRequest` (trang từ 1, `size` 1–100) → `Page` (`items`, `page`, `size`, `totalItems`, `totalPages`).
-- Admin: `?cursor=…&size=50` → `CursorRequest` (`size` 1–100) → `CursorPage` (`items`, `nextCursor`, `hasMore`). `Cursor.encode/decode` gói giá trị sắp xếp và `id`. Cursor do client gửi lên, nên sau khi giải mã vẫn phải kiểm số phần tử và định dạng, sai thì ném `INVALID_CURSOR`.
+- Admin: `?cursor=…&size=50` → `CursorRequest` (`size` 1–100) → `CursorPage` (`items`, `nextCursor`, `hasMore`). `Cursor.encode/decode` gói giá trị sắp xếp và `id`. Cursor do client gửi lên, nên sau khi giải mã vẫn phải kiểm số phần tử và định dạng, sai thì ném `INVALID_CURSOR`. `?cursor=` rỗng cũng là cursor không hợp lệ (`400`): lấy trang đầu thì bỏ hẳn tham số.
 - `?sort=-updatedAt,name` → `SortSpec.parse(raw, các trường được phép)`.
 
 Controller nên nhận từng `@RequestParam` kèm giá trị mặc định rồi tự dựng record:

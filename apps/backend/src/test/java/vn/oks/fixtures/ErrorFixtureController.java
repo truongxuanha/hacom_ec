@@ -12,6 +12,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
@@ -62,6 +63,9 @@ public class ErrorFixtureController {
     void status(@RequestParam int code) {
         throw new ResponseStatusException(HttpStatus.valueOf(code), "secret status reason");
     }
+
+    @GetMapping("/api/v1/_fixtures/errors/header")
+    void header(@RequestHeader("X-Api-Token") int token) {}
 
     @PostMapping("/api/v1/admin/_fixtures/errors/validate")
     ResponseEntity<Void> validate(@Valid @RequestBody Named body) {

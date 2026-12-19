@@ -9,6 +9,7 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.BeanInstantiationException;
+import org.springframework.beans.TypeMismatchException;
 import org.springframework.context.MessageSourceResolvable;
 import org.springframework.core.MethodParameter;
 import org.springframework.core.Ordered;
@@ -36,6 +37,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.ServletWebRequest;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 import vn.oks.shared.error.DomainException;
@@ -157,6 +159,19 @@ class ProblemDetailsAdvice extends ResponseEntityExceptionHandler {
             HttpMessageNotReadableException ex, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
         // The exception message quotes parser internals and Java types, so it is not passed on.
         String detail = "The request body is missing or cannot be read.";
+        return respond(ex, PlatformErrorCode.MALFORMED_REQUEST, status, detail, headers, request);
+    }
+
+    /**
+     * Spring's own detail quotes the value that could not be converted, which can be a token or personal data, so only
+     * the name of the parameter or header is passed on.
+     */
+    @Override
+    protected @Nullable ResponseEntity<Object> handleTypeMismatch(
+            TypeMismatchException ex, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
+        String detail = ex instanceof MethodArgumentTypeMismatchException mismatch
+                ? "The value of '" + mismatch.getName() + "' has the wrong type."
+                : "A value of the request has the wrong type.";
         return respond(ex, PlatformErrorCode.MALFORMED_REQUEST, status, detail, headers, request);
     }
 
