@@ -278,6 +278,27 @@ Endpoint đó không có session và không có CSRF: không được hành đ�
 
 **Valkey.** `timeout` 2 giây và `connect-timeout` 1 giây, để lỗi Valkey lộ ra nhanh. Readiness gồm `db` và `redis`: khi Valkey ngừng, instance báo chưa sẵn sàng.
 
+## Rate limit
+
+Bucket4j với bucket lưu trên Valkey (key `oks:rl:<nhóm>:<ip|user>`), cấu hình ở `oks.platform.rate-limit.groups` trong `application.yml`. Request tính vào **nhóm đầu tiên** có pattern `"<METHOD|*> <path>"` khớp (pattern `GET` tính cả `HEAD`), và chỉ nhóm đó.
+
+| Nhóm | Hạn mức | Khóa | Áp cho | Valkey lỗi |
+|---|---|---|---|---|
+| `login` | 20 / 15 phút | IP | `POST /api/v1/auth/login` | chặn (`503`) |
+| `search-suggest` | 60 / phút | IP | `GET /api/v1/search/suggest` | cho qua |
+| `public-submit` | 5 / 10 phút | IP | biểu mẫu công khai (module tự thêm) | cho qua |
+| `admin` | 600 / phút | user | `/api/v1/admin/**` | cho qua |
+| `public-read` | 300 / phút | IP | `GET /api/v1/**` còn lại | cho qua |
+
+- Response được đếm có header `RateLimit-Policy` và `RateLimit`; hết hạn mức thì `429` (`platform.rate-limited`) kèm `Retry-After`.
+- Bucket nạp lại đều trong chu kỳ: sau khi dùng hết 20 lượt của `login`, mỗi 45 giây có thêm 1 lượt.
+- Đổi hạn mức: bucket đang có trên Valkey giữ hạn mức cũ cho tới khi hết hạn. Cần áp ngay thì xóa các key `oks:rl:<nhóm>:*`.
+- Module thêm biểu mẫu công khai: ghi pattern vào giá trị mặc định của `patterns` ở nhóm `public-submit`, ví dụ `${oks.platform.rate-limit.public-submit.patterns:POST /api/v1/quote-requests}` (nhiều pattern cách nhau bằng dấu phẩy).
+- Theo dõi: counter `oks.ratelimit.rejected` và `oks.ratelimit.backend-errors` (tag `group`).
+- Test tắt limiter (`oks.platform.rate-limit.enabled=false`); test nào cần thì tự bật.
+
+**IP khách** (`ClientIp`): `X-Forwarded-For` và `X-Forwarded-Proto` chỉ được tin khi request đến từ proxy khai trong `server.tomcat.remoteip.internal-proxies`. Mặc định của Tomcat gồm loopback và mọi dải mạng private, nên khi deploy phải thu hẹp theo mạng của Nginx và không để cổng 8080 lộ ra ngoài mạng đó.
+
 ## Cấu trúc module
 
 | Package | Trách nhiệm |

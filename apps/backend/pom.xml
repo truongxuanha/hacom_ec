@@ -23,6 +23,7 @@
 		<archunit.version>1.5.1</archunit.version>
 		<springdoc.version>3.3.0</springdoc.version>
 		<uuid-creator.version>6.1.1</uuid-creator.version>
+		<bucket4j.version>8.23.0</bucket4j.version>
 		<jobrunr.version>9.1.1</jobrunr.version>
 		<testcontainers-jooq-codegen.version>0.0.5</testcontainers-jooq-codegen.version>
 
@@ -136,6 +137,13 @@
 		<dependency>
 			<groupId>org.springframework.modulith</groupId>
 			<artifactId>spring-modulith-events-jobrunr</artifactId>
+		</dependency>
+
+		<!-- Rate limiting: token buckets whose state is kept in Valkey, through Lettuce (version from the Boot BOM) -->
+		<dependency>
+			<groupId>com.bucket4j</groupId>
+			<artifactId>bucket4j_jdk17-lettuce</artifactId>
+			<version>${bucket4j.version}</version>
 		</dependency>
 
 		<!-- jMolecules: annotations only (no runtime behaviour). package-info.java files carry them; ArchitectureTests verifies them -->

@@ -20,6 +20,9 @@ public class TestOksApplication {
     /** Other tests run without a job server (see config/application-worker.yml); the running application needs it. */
     private static final String BACKGROUND_JOBS = "--oks.test.background-jobs=true";
 
+    /** Off in tests (see config/application.yml), on for the running application. */
+    private static final String RATE_LIMIT = "--oks.platform.rate-limit.enabled=true";
+
     private static final String DEFAULT_PROFILES = PROFILES_OPTION + "=api,worker";
 
     public static void main(String[] args) {
@@ -27,7 +30,7 @@ public class TestOksApplication {
                 args, System.getenv("SPRING_PROFILES_ACTIVE"), System.getProperty("spring.profiles.active"));
         SpringApplication.from(OksApplication::main)
                 .with(TestcontainersConfiguration.class)
-                .run(Stream.concat(Stream.of(BACKGROUND_JOBS), Arrays.stream(effectiveArgs))
+                .run(Stream.concat(Stream.of(BACKGROUND_JOBS, RATE_LIMIT), Arrays.stream(effectiveArgs))
                         .toArray(String[]::new));
     }
 

@@ -86,10 +86,51 @@ oks:
       # validate: api and worker refuse to start when the schema is behind the code.
       # migrate: the migrate role and local development apply pending migrations.
       mode: validate
+    # Token buckets per client, kept in Valkey. A request counts against the first group with a matching pattern
+    # ("<METHOD|*> <path>"), and against no other. When Valkey cannot be asked, fail-open decides.
+    rate-limit:
+      enabled: true
+      groups:
+        # Every attempt counts, before the password is looked at; failed passwords are limited separately by identity.
+        - name: login
+          capacity: 20
+          period: 15m
+          key: ip
+          patterns: ["POST /api/v1/auth/login"]
+          fail-open: false
+        - name: search-suggest
+          capacity: 60
+          period: 1m
+          key: ip
+          patterns: ["GET /api/v1/search/suggest"]
+          fail-open: true
+        # Public forms. A module adds its endpoint here, as the default of the patterns placeholder. The placeholders are
+        # there because a list cannot be overridden element by element: this is how a profile changes this one group.
+        - name: public-submit
+          capacity: ${oks.platform.rate-limit.public-submit.capacity:5}
+          period: ${oks.platform.rate-limit.public-submit.period:10m}
+          key: ip
+          patterns: ${oks.platform.rate-limit.public-submit.patterns:}
+          fail-open: true
+        - name: admin
+          capacity: 600
+          period: 1m
+          key: user
+          patterns: ["* /api/v1/admin/**"]
+          fail-open: true
+        - name: public-read
+          capacity: 300
+          period: 1m
+          key: ip
+          patterns: ["GET /api/v1/**"]
+          fail-open: true
 
 server:
   port: ${SERVER_PORT:8080}
   shutdown: graceful
+  # X-Forwarded-For and X-Forwarded-Proto replace the client address and scheme, but only when the request comes from a
+  # trusted proxy (server.tomcat.remoteip.internal-proxies; by default loopback and private network addresses).
+  forward-headers-strategy: native
   servlet:
     session:
       cookie:

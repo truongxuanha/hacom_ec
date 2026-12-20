@@ -11,8 +11,9 @@ spring:
     password: ${DB_MIGRATOR_PASSWORD}
   data:
     redis:
-      # Never connected to; it only replaces ${VALKEY_URL} of application.yml, which this role does not have.
-      url: redis://localhost:6379
+      # Never connected to; it only replaces ${VALKEY_URL} of application.yml, which this role does not have. Nothing
+      # listens on port 1, so an accidental use fails instead of reaching a real server.
+      url: redis://localhost:1
   session:
     data:
       redis:

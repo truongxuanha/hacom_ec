@@ -8,3 +8,10 @@ management:
       # Readiness and liveness report only a status by default; list the components so tests can see which ones
       # a health group contains.
       show-components: always
+
+oks:
+  platform:
+    rate-limit:
+      public-submit:
+        # The fixture stands for the public forms; see application.yml.
+        patterns: POST /api/v1/_fixtures/public-submit
