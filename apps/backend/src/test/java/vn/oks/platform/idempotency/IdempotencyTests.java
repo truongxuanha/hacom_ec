@@ -1,8 +1,10 @@
 package vn.oks.platform.idempotency;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 import com.jayway.jsonpath.JsonPath;
@@ -22,8 +24,10 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.RequestBuilder;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.transaction.IllegalTransactionStateException;
@@ -211,6 +215,30 @@ class IdempotencyTests {
         assertThat(keyCount()).isZero();
     }
 
+    /** Such a body is not part of the fingerprint, so two different requests would look like one. */
+    @ParameterizedTest
+    @ValueSource(strings = {"-entity", "-request-entity"})
+    void bodyTakenAsAnHttpEntityIsRefusedAndNothingIsWritten(String endpoint) throws Exception {
+        MockHttpServletResponse response = send(ECHO + endpoint, key, "{\"name\":\"a\"}");
+
+        expectProblem(response, 500, "platform.internal-error");
+        assertThat(probeCount()).isZero();
+        assertThat(keyCount()).isZero();
+    }
+
+    @Test
+    void bodyTakenAsARequestPartIsRefusedAndNothingIsWritten() throws Exception {
+        var part = new MockMultipartFile(
+                "request", "", MediaType.APPLICATION_JSON_VALUE, "{\"name\":\"a\"}".getBytes(UTF_8));
+
+        MockHttpServletResponse response =
+                perform(multipart(ECHO + "-part").file(part).header("Idempotency-Key", key));
+
+        expectProblem(response, 500, "platform.internal-error");
+        assertThat(probeCount()).isZero();
+        assertThat(keyCount()).isZero();
+    }
+
     @Test
     void keysAreScopedPerCaller() throws Exception {
         MockHttpServletResponse first = send(key, "{\"name\":\"a\"}", from("10.0.0.1"));
@@ -367,7 +395,7 @@ class IdempotencyTests {
                 .content(body));
     }
 
-    private MockHttpServletResponse perform(MockHttpServletRequestBuilder request) throws Exception {
+    private MockHttpServletResponse perform(RequestBuilder request) throws Exception {
         return mvc.perform(request).andReturn().getResponse();
     }
 

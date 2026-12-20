@@ -17,12 +17,15 @@ import org.jooq.impl.SQLDataType;
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
+import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.RequestEntity;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
 import vn.oks.platform.idempotency.Idempotent;
 import vn.oks.shared.error.DomainException;
@@ -120,6 +123,25 @@ public class IdempotentEchoFixtureController {
     @PostMapping("/api/v1/_fixtures/idempotent-echo-unsupported")
     Echo unsupported(@RequestBody EchoRequest request) {
         return write(request.name());
+    }
+
+    /** Misuse: only an {@code @RequestBody} argument tells two requests apart, not a body taken in another way. */
+    @Idempotent
+    @PostMapping("/api/v1/_fixtures/idempotent-echo-entity")
+    ResponseEntity<Echo> entity(HttpEntity<EchoRequest> request) {
+        return ResponseEntity.ok(write("entity"));
+    }
+
+    @Idempotent
+    @PostMapping("/api/v1/_fixtures/idempotent-echo-request-entity")
+    ResponseEntity<Echo> requestEntity(RequestEntity<EchoRequest> request) {
+        return ResponseEntity.ok(write("request-entity"));
+    }
+
+    @Idempotent
+    @PostMapping("/api/v1/_fixtures/idempotent-echo-part")
+    ResponseEntity<Echo> part(@RequestPart("request") EchoRequest request) {
+        return ResponseEntity.ok(write(request.name()));
     }
 
     private Echo write(String name) {

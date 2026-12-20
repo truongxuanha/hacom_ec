@@ -21,6 +21,7 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.core.MethodParameter;
 import org.springframework.core.io.Resource;
+import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -28,6 +29,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.method.HandlerMethod;
@@ -42,7 +44,10 @@ import vn.oks.shared.error.PlatformErrorCode;
  * Carries out {@link Idempotent}: claims the key, runs the controller method and stores its response, all in one
  * transaction, or answers with the stored response of an earlier request.
  * <p>
- * It has the lowest precedence, so method security has already allowed the call: a replay is not a way around it.
+ * It has the lowest precedence, so method security on the controller method has already allowed the call when this runs.
+ * A replay does not call that method, though, and so nothing it would call: a {@code @PreAuthorize} on the use case is
+ * skipped on replay. The permission check of such an endpoint has to sit on the controller method or in the security
+ * filter chain.
  */
 @Aspect
 @Component
@@ -148,16 +153,24 @@ class IdempotencyAspect {
         return canonicalJson(Arrays.asList(body, pathVariables, parameters));
     }
 
+    /** The {@code @RequestBody} argument. Refuses a method that takes a body the fingerprint would not see. */
     private static @Nullable Object requestBody(ProceedingJoinPoint call) {
         MethodSignature signature = (MethodSignature) call.getSignature();
+        Object body = null;
         // HandlerMethod also finds an annotation that is declared on an interface of the controller.
         for (MethodParameter parameter :
                 new HandlerMethod(call.getTarget(), signature.getMethod()).getMethodParameters()) {
+            if (HttpEntity.class.isAssignableFrom(parameter.getParameterType())
+                    || parameter.hasParameterAnnotation(RequestPart.class)) {
+                // RequestEntity is an HttpEntity too.
+                throw new IllegalStateException("An @Idempotent method must take its body as @RequestBody, not as an "
+                        + "HttpEntity or @RequestPart: " + signature.toShortString());
+            }
             if (parameter.hasParameterAnnotation(RequestBody.class)) {
-                return call.getArgs()[parameter.getParameterIndex()];
+                body = call.getArgs()[parameter.getParameterIndex()];
             }
         }
-        return null;
+        return body;
     }
 
     private byte[] canonicalJson(Object value) {

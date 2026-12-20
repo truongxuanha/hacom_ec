@@ -24,7 +24,12 @@ import java.lang.annotation.Target;
  *       client then sends the same request with the same key again; a new key could create a second record.</li>
  *   <li>The same key with other content is refused ({@code 422}). The content is the {@code @RequestBody} argument as
  *       the {@code JsonMapper} writes it, the path variables and the request parameters. Uploaded files are not part of
- *       it, nor is a property the mapper reads but does not write (ignored or write-only).</li>
+ *       it, nor is a property the mapper reads but does not write (ignored or write-only). A method that takes its body
+ *       as an {@code HttpEntity}, {@code RequestEntity} or {@code @RequestPart} is refused, as it would not be part of
+ *       the content either.</li>
+ *   <li>A replay is answered without calling the method, so nothing behind it runs. A permission check has to sit on
+ *       the controller method or in the security filter chain: a {@code @PreAuthorize} on the use case is skipped on
+ *       replay, also when the caller has lost the permission since the first request.</li>
  *   <li>A key is remembered for {@code oks.platform.idempotency.ttl} and is free again after that.</li>
  * </ul>
  * <p>
