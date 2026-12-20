@@ -23,6 +23,7 @@
 		<archunit.version>1.5.1</archunit.version>
 		<springdoc.version>3.3.0</springdoc.version>
 		<uuid-creator.version>6.1.1</uuid-creator.version>
+		<bouncycastle.version>1.87</bouncycastle.version>
 		<bucket4j.version>8.23.0</bucket4j.version>
 		<jobrunr.version>9.1.1</jobrunr.version>
 		<testcontainers-jooq-codegen.version>0.0.5</testcontainers-jooq-codegen.version>
@@ -65,6 +66,13 @@
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-security</artifactId>
+		</dependency>
+
+		<!-- Argon2id password hashing: Spring Security's encoder computes it with BouncyCastle -->
+		<dependency>
+			<groupId>org.bouncycastle</groupId>
+			<artifactId>bcprov-jdk18on</artifactId>
+			<version>${bouncycastle.version}</version>
 		</dependency>
 
 		<!-- Valkey (Redis protocol, Lettuce client) holds the admin sessions; see identity/adapter/in/web/security -->
