@@ -6,6 +6,8 @@ import static org.springframework.boot.test.context.SpringBootTest.WebEnvironmen
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -13,19 +15,72 @@ import org.springframework.context.annotation.Import;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.web.client.RestClient;
 import vn.oks.TestcontainersConfiguration;
 
 /**
- * What a proxy says about the client ({@code X-Forwarded-For}, {@code X-Forwarded-Proto}) counts only when a trusted
- * proxy says it. A real server, because Tomcat is what reads those headers. The test client connects from 127.0.0.1.
+ * Who a request is counted under. What a proxy says about the client ({@code X-Forwarded-For},
+ * {@code X-Forwarded-Proto}) counts only when a trusted proxy says it: a real server is used for that, because Tomcat is
+ * what reads those headers, and the test client connects from 127.0.0.1. Grouping of addresses needs no server.
  */
 class ClientIpTests {
 
     private static final String SUBMIT = "/api/v1/_fixtures/public-submit";
     private static final String CSRF = "/api/v1/auth/csrf";
+
+    /** One IPv6 subscriber holds a whole /64 and picks addresses in it at will. */
+    @Nested
+    class AddressGrouping {
+
+        @ParameterizedTest
+        @ValueSource(
+                strings = {
+                    "2001:db8:1:2::1",
+                    "2001:db8:1:2:ffff:ffff:ffff:ffff",
+                    "2001:0DB8:0001:0002:0000:0000:0000:0001"
+                })
+        void ipv6AddressesOfOneSlash64AreOneClient(String address) {
+            assertThat(countedAs(address)).isEqualTo("2001:db8:1:2:0:0:0:0/64");
+        }
+
+        @Test
+        void anotherSlash64IsAnotherClient() {
+            assertThat(countedAs("2001:db8:1:3::1")).isNotEqualTo(countedAs("2001:db8:1:2::1"));
+        }
+
+        /** The zone names an interface of this machine, not the client's network. */
+        @Test
+        void zoneOfALinkLocalAddressIsLeftOut() {
+            assertThat(countedAs("fe80::1%eth0")).isEqualTo("fe80:0:0:0:0:0:0:0/64");
+        }
+
+        @Test
+        void ipv4AddressIsKeptWhole() {
+            assertThat(countedAs("203.0.113.7")).isEqualTo("203.0.113.7");
+        }
+
+        /** Otherwise all of IPv4, written this way, would fall into one /64. */
+        @ParameterizedTest
+        @ValueSource(strings = {"::ffff:203.0.113.7", "0:0:0:0:0:ffff:cb00:7107"})
+        void ipv4MappedAddressIsTheIpv4Address(String address) {
+            assertThat(countedAs(address)).isEqualTo("203.0.113.7");
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"unknown", "client.example:443", "2001:db8::zz", "[2001:db8::1]:443"})
+        void whatIsNotAnAddressIsUsedAsIs(String address) {
+            assertThat(countedAs(address)).isEqualTo(address);
+        }
+
+        private String countedAs(String remoteAddress) {
+            MockHttpServletRequest request = new MockHttpServletRequest();
+            request.setRemoteAddr(remoteAddress);
+            return ClientIp.of(request);
+        }
+    }
 
     /** By default Tomcat trusts loopback and private network addresses, so the test client is a trusted proxy. */
     @Nested

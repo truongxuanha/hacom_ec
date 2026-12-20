@@ -98,6 +98,20 @@ class RateLimitTests {
                 .containsExactlyInAnyOrder("oks:rl:public-submit:198.51.100.1", "oks:rl:public-submit:198.51.100.2");
     }
 
+    /** A /64 is one subscriber: moving to another address inside it must not bring a fresh bucket. */
+    @Test
+    void ipv6ClientsAreKeyedBySlash64() throws Exception {
+        submit("2001:db8:1:2::1").andExpect(status().isNoContent());
+        submit("2001:db8:1:2::2").andExpect(status().isNoContent());
+        submit("2001:db8:1:2:ffff::3").andExpect(status().isTooManyRequests());
+
+        submit("2001:db8:1:3::1").andExpect(status().isNoContent());
+
+        assertThat(bucketKeys())
+                .containsExactlyInAnyOrder(
+                        "oks:rl:public-submit:2001:db8:1:2:0:0:0:0/64", "oks:rl:public-submit:2001:db8:1:3:0:0:0:0/64");
+    }
+
     @Test
     void rejectionsAreCounted() throws Exception {
         double before = rejected();

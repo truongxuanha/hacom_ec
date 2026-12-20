@@ -11,9 +11,10 @@ import io.lettuce.core.TimeoutOptions;
 import io.lettuce.core.resource.ClientResources;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Duration;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication.Type;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -33,6 +34,8 @@ import vn.oks.platform.web.ProblemResponses;
 @ConditionalOnWebApplication(type = Type.SERVLET)
 @EnableConfigurationProperties(RateLimitProperties.class)
 class RateLimitConfiguration {
+
+    private static final Logger log = LoggerFactory.getLogger(RateLimitConfiguration.class);
 
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(1);
     private static final Duration COMMAND_TIMEOUT = Duration.ofMillis(500);
@@ -68,13 +71,17 @@ class RateLimitConfiguration {
     }
 
     @Bean
-    @ConditionalOnBooleanProperty(name = "oks.platform.rate-limit.enabled", matchIfMissing = true)
     FilterRegistrationBean<RateLimitFilter> rateLimitFilter(
             RateLimitProperties properties,
             ObjectProvider<LettuceBasedProxyManager<byte[]>> proxyManager,
             ProblemResponses problems,
             MeterRegistry meters) {
+        if (!properties.limiting()) {
+            log.warn("Rate limiting is switched off (oks.platform.rate-limit.enabled=false): no request is counted or"
+                    + " refused, login attempts included");
+        }
         FilterRegistrationBean<RateLimitFilter> registration = new FilterRegistrationBean<>(new RateLimitFilter(
+                properties.limiting(),
                 new RateLimitRoutes(properties.groups()),
                 new RateLimitBuckets(proxyManager::getObject),
                 problems,

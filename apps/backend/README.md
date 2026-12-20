@@ -280,7 +280,7 @@ Endpoint đó không có session và không có CSRF: không được hành đ�
 
 ## Rate limit
 
-Bucket4j với bucket lưu trên Valkey (key `oks:rl:<nhóm>:<ip|user>`), cấu hình ở `oks.platform.rate-limit.groups` trong `application.yml`. Request tính vào **nhóm đầu tiên** có pattern `"<METHOD|*> <path>"` khớp (pattern `GET` tính cả `HEAD`), và chỉ nhóm đó.
+Bucket4j với bucket lưu trên Valkey (key `oks:rl:<nhóm>:<ip|user>`, phần `ip` theo mục **IP khách** bên dưới), cấu hình ở `oks.platform.rate-limit.groups` trong `application.yml`. Request tính vào **nhóm đầu tiên** có pattern `"<METHOD|*> <path>"` khớp (pattern `GET` tính cả `HEAD`), và chỉ nhóm đó.
 
 | Nhóm | Hạn mức | Khóa | Áp cho | Valkey lỗi |
 |---|---|---|---|---|
@@ -295,9 +295,10 @@ Bucket4j với bucket lưu trên Valkey (key `oks:rl:<nhóm>:<ip|user>`), cấu 
 - Đổi hạn mức: bucket đang có trên Valkey giữ hạn mức cũ cho tới khi hết hạn. Cần áp ngay thì xóa các key `oks:rl:<nhóm>:*`.
 - Module thêm biểu mẫu công khai: ghi pattern vào giá trị mặc định của `patterns` ở nhóm `public-submit`, ví dụ `${oks.platform.rate-limit.public-submit.patterns:POST /api/v1/quote-requests}` (nhiều pattern cách nhau bằng dấu phẩy).
 - Theo dõi: counter `oks.ratelimit.rejected` và `oks.ratelimit.backend-errors` (tag `group`).
+- Công tắc khẩn `oks.platform.rate-limit.enabled` (mặc định `true`): chỉ `false` mới tắt limiter, kể cả giới hạn đăng nhập, và lúc khởi động có log `WARN`. Giá trị khác `true`/`false` (rỗng, `yes`, `off`, `0`, gõ sai) làm ứng dụng không khởi động được. Riêng trong file YAML, `off`/`no`/`on`/`yes` không đặt trong nháy được YAML đọc thành `false`/`true` trước khi tới ứng dụng.
 - Test tắt limiter (`oks.platform.rate-limit.enabled=false`); test nào cần thì tự bật.
 
-**IP khách** (`ClientIp`): `X-Forwarded-For` và `X-Forwarded-Proto` chỉ được tin khi request đến từ proxy khai trong `server.tomcat.remoteip.internal-proxies`. Mặc định của Tomcat gồm loopback và mọi dải mạng private, nên khi deploy phải thu hẹp theo mạng của Nginx và không để cổng 8080 lộ ra ngoài mạng đó.
+**IP khách** (`ClientIp`): IPv4 tính nguyên địa chỉ. IPv6 gộp theo mạng /64 (ví dụ `2001:db8:1:2:0:0:0:0/64`), vì một thuê bao thường được cấp cả /64 và đổi địa chỉ tùy ý trong đó. IPv4-mapped (`::ffff:a.b.c.d`) tính như IPv4. `X-Forwarded-For` và `X-Forwarded-Proto` chỉ được tin khi request đến từ proxy khai trong `server.tomcat.remoteip.internal-proxies`. Mặc định của Tomcat gồm loopback và mọi dải mạng private, nên khi deploy phải thu hẹp theo mạng của Nginx và không để cổng 8080 lộ ra ngoài mạng đó.
 
 ## Cấu trúc module
 

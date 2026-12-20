@@ -89,6 +89,7 @@ oks:
     # Token buckets per client, kept in Valkey. A request counts against the first group with a matching pattern
     # ("<METHOD|*> <path>"), and against no other. When Valkey cannot be asked, fail-open decides.
     rate-limit:
+      # The kill switch. Only false switches limiting off; a value that is neither true nor false stops the application.
       enabled: true
       groups:
         # Every attempt counts, before the password is looked at; failed passwords are limited separately by identity.

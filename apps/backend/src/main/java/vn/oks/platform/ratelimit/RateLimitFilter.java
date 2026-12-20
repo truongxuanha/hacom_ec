@@ -28,16 +28,29 @@ class RateLimitFilter extends OncePerRequestFilter {
     private static final String STATE_HEADER = "RateLimit";
     private static final long NANOS_PER_SECOND = 1_000_000_000L;
 
+    private final boolean limiting;
     private final RateLimitRoutes routes;
     private final RateLimitBuckets buckets;
     private final ProblemResponses problems;
     private final MeterRegistry meters;
 
-    RateLimitFilter(RateLimitRoutes routes, RateLimitBuckets buckets, ProblemResponses problems, MeterRegistry meters) {
+    RateLimitFilter(
+            boolean limiting,
+            RateLimitRoutes routes,
+            RateLimitBuckets buckets,
+            ProblemResponses problems,
+            MeterRegistry meters) {
+        this.limiting = limiting;
         this.routes = routes;
         this.buckets = buckets;
         this.problems = problems;
         this.meters = meters;
+    }
+
+    /** The kill switch. Asked here, not by leaving the filter out, so that it is read from the validated properties. */
+    @Override
+    protected boolean shouldNotFilter(HttpServletRequest request) {
+        return !limiting;
     }
 
     @Override
