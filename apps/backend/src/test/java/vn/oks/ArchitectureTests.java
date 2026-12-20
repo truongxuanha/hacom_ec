@@ -47,4 +47,7 @@ class ArchitectureTests {
 
     @ArchTest
     static final ArchRule ddd = ArchitectureRules.DDD;
+
+    @ArchTest
+    static final ArchRule cachesAreFilledThroughTheLoader = ArchitectureRules.CACHES_ARE_FILLED_THROUGH_THE_LOADER;
 }

@@ -6,7 +6,9 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 
 import com.tngtech.archunit.core.domain.Dependency;
 import com.tngtech.archunit.core.domain.JavaClass;
+import com.tngtech.archunit.core.domain.JavaMethod;
 import com.tngtech.archunit.core.domain.JavaPackage;
+import com.tngtech.archunit.core.domain.properties.HasAnnotations;
 import com.tngtech.archunit.lang.ArchCondition;
 import com.tngtech.archunit.lang.ArchRule;
 import com.tngtech.archunit.lang.ConditionEvents;
@@ -14,6 +16,7 @@ import com.tngtech.archunit.library.GeneralCodingRules;
 import java.lang.annotation.Annotation;
 import java.util.Comparator;
 import java.util.List;
+import java.util.stream.Stream;
 import org.jmolecules.architecture.hexagonal.PrimaryAdapter;
 import org.jmolecules.architecture.hexagonal.PrimaryPort;
 import org.jmolecules.architecture.hexagonal.SecondaryAdapter;
@@ -21,6 +24,8 @@ import org.jmolecules.architecture.hexagonal.SecondaryPort;
 import org.jmolecules.archunit.JMoleculesArchitectureRules;
 import org.jmolecules.archunit.JMoleculesDddRules;
 import org.jspecify.annotations.NullMarked;
+import org.springframework.cache.annotation.Cacheable;
+import org.springframework.cache.annotation.Caching;
 
 /**
  * Architecture rules every module must follow (module layout: {@code domain}, {@code application{command,query,port.out}},
@@ -154,6 +159,16 @@ final class ArchitectureRules {
             .allowEmptyShould(true);
 
     /**
+     * Spring fills a cache from a {@code @Cacheable} method through the loader of {@code Cache.get} only when
+     * {@code sync = true}; otherwise it calls {@code put} once the method has returned. That path has no single flight,
+     * and cannot tell that the data changed while the method ran, so it can put old data back.
+     */
+    static final ArchRule CACHES_ARE_FILLED_THROUGH_THE_LOADER = classes()
+            .should(fillCachesThroughTheLoader())
+            .as("@Cacheable should always set sync = true")
+            .allowEmptyShould(true);
+
+    /**
      * jMolecules hexagonal layering, read from the annotations required by
      * {@link #HEXAGONAL_LAYER_PACKAGES_ARE_ANNOTATED}.
      * <p>
@@ -267,6 +282,29 @@ final class ArchitectureRules {
                 }
             }
         };
+    }
+
+    private static ArchCondition<JavaClass> fillCachesThroughTheLoader() {
+        return new ArchCondition<>("fill caches only through the loader") {
+            @Override
+            public void check(JavaClass item, ConditionEvents events) {
+                Stream.<HasAnnotations<?>>concat(Stream.of(item), item.getMethods().stream())
+                        .filter(ArchitectureRules::fillsWithoutLoader)
+                        .forEach(annotated -> {
+                            String name =
+                                    annotated instanceof JavaMethod method ? method.getFullName() : item.getName();
+                            events.add(violated(item, name + " fills a cache without sync = true"));
+                        });
+            }
+        };
+    }
+
+    /** {@code @Caching} has no sync, so it must not fill a cache at all. */
+    private static boolean fillsWithoutLoader(HasAnnotations<?> element) {
+        return (element.isAnnotatedWith(Cacheable.class)
+                        && !element.getAnnotationOfType(Cacheable.class).sync())
+                || (element.isAnnotatedWith(Caching.class)
+                        && element.getAnnotationOfType(Caching.class).cacheable().length > 0);
     }
 
     /** Picks one class per package (the first by name) so a package is reported once, not once per class. */

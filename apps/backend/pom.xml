@@ -77,6 +77,16 @@
 			<artifactId>spring-boot-starter-session-data-redis</artifactId>
 		</dependency>
 
+		<!-- Two-level cache (platform/cache): Caffeine in each process, Valkey shared by all of them -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-cache</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>com.github.ben-manes.caffeine</groupId>
+			<artifactId>caffeine</artifactId>
+		</dependency>
+
 		<!-- Persistence: jOOQ is the only data access technology; code is generated from the migrated schema -->
 		<dependency>
 			<groupId>org.springframework.boot</groupId>

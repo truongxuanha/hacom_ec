@@ -3,8 +3,6 @@ package vn.oks.platform.runtime;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
@@ -18,21 +16,18 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.exception.FlywayValidateException;
-import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.builder.SpringApplicationBuilder;
-import org.springframework.boot.context.TypeExcludeFilter;
 import org.springframework.boot.web.server.context.WebServerApplicationContext;
 import org.springframework.context.ConfigurableApplicationContext;
-import org.springframework.core.type.classreading.MetadataReader;
-import org.springframework.core.type.classreading.MetadataReaderFactory;
 import vn.oks.OksApplication;
 import vn.oks.testsupport.TestContainers;
 import vn.oks.testsupport.TestLogging;
+import vn.oks.testsupport.WithoutTestClasses;
 
 /**
  * Starts the whole application the way a deployment does, each time against its own empty database: the
@@ -193,28 +188,5 @@ class MigrateRoleTests {
     private static String jdbcUrl(String database) {
         return "jdbc:postgresql://" + TestContainers.POSTGRES.getHost() + ":"
                 + TestContainers.POSTGRES.getMappedPort(5432) + "/" + database;
-    }
-
-    /** {@code @SpringBootTest} does this itself; a plain {@code SpringApplication} would scan the test classes too. */
-    private static final class WithoutTestClasses extends TypeExcludeFilter {
-
-        @Override
-        public boolean match(MetadataReader reader, MetadataReaderFactory factory) {
-            try {
-                return reader.getResource().getURL().getPath().contains("/test-classes/");
-            } catch (IOException e) {
-                throw new UncheckedIOException(e);
-            }
-        }
-
-        @Override
-        public boolean equals(@Nullable Object other) {
-            return other instanceof WithoutTestClasses;
-        }
-
-        @Override
-        public int hashCode() {
-            return WithoutTestClasses.class.hashCode();
-        }
     }
 }

@@ -74,6 +74,18 @@ class ArchitectureRulesSelfTests {
     }
 
     @Test
+    void cacheFillRuleRejectsCacheableWithoutSync() {
+        assertRuleFails(
+                ArchitectureRules.CACHES_ARE_FILLED_THROUGH_THE_LOADER,
+                "UnsynchronizedLookup.plain",
+                "SynchronizedLookup");
+        assertRuleFails(
+                ArchitectureRules.CACHES_ARE_FILLED_THROUGH_THE_LOADER,
+                "UnsynchronizedLookup.composite",
+                "SynchronizedLookup");
+    }
+
+    @Test
     void nullMarkedRuleRejectsPackageWithoutNullMarked() {
         JavaClasses nullChecks = new ClassFileImporter().importPackages("vn.oks.archfixture.nullcheck");
 
