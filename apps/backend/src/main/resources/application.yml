@@ -4,8 +4,17 @@ spring:
   application:
     name: oks-backend
   autoconfigure:
-    # No generated in-memory user; admin login is provided by the identity module.
-    exclude: org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration
+    exclude:
+      # No generated in-memory user; admin login is provided by the identity module.
+      - org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration
+      # spring-modulith-events-jobrunr is here for its JobRunr storage provider only. It brings the event modules of
+      # Spring Modulith with it; without this the application would expect an Event Publication Registry, which we do
+      # not use: work is enqueued as a job in the business transaction instead.
+      - org.springframework.modulith.events.config.EventPublicationAutoConfiguration
+  modulith:
+    events:
+      externalization:
+        enabled: false
   profiles:
     # Used when SPRING_PROFILES_ACTIVE is not set: local development runs both roles in one process.
     default: local,api,worker
@@ -54,6 +63,18 @@ spring:
     # locale: they are for developers, and the frontends translate by error code.
     locale: en
     locale-resolver: fixed
+
+# Background jobs. Every role can enqueue them; only the worker role runs them (application-worker.yml).
+jobrunr:
+  database:
+    # The tables come from our Flyway migration (db/migration/jobrunr), run by the migrator user.
+    skip-create: true
+    table-prefix: jobrunr.
+  jobs:
+    metrics:
+      enabled: true
+  miscellaneous:
+    allow-anonymous-data-usage: false
 
 oks:
   identity:

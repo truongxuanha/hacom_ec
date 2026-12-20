@@ -23,6 +23,7 @@
 		<archunit.version>1.5.1</archunit.version>
 		<springdoc.version>3.3.0</springdoc.version>
 		<uuid-creator.version>6.1.1</uuid-creator.version>
+		<jobrunr.version>9.1.1</jobrunr.version>
 		<testcontainers-jooq-codegen.version>0.0.5</testcontainers-jooq-codegen.version>
 
 		<!-- Quality gates -->
@@ -123,6 +124,20 @@
 			<scope>runtime</scope>
 		</dependency>
 
+		<!--
+			Background jobs: JobRunr. spring-modulith-events-jobrunr is here only for its storage provider, which lets the insert of
+			a job take part in the running Spring transaction; its event externalization is not switched on.
+		-->
+		<dependency>
+			<groupId>org.jobrunr</groupId>
+			<artifactId>jobrunr-spring-boot-4-starter</artifactId>
+			<version>${jobrunr.version}</version>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.modulith</groupId>
+			<artifactId>spring-modulith-events-jobrunr</artifactId>
+		</dependency>
+
 		<!-- jMolecules: annotations only (no runtime behaviour). package-info.java files carry them; ArchitectureTests verifies them -->
 		<dependency>
 			<groupId>org.jmolecules</groupId>
@@ -218,10 +233,22 @@
 			<artifactId>testcontainers-postgresql</artifactId>
 			<scope>test</scope>
 		</dependency>
+		<!-- Background jobs finish on another thread: tests wait for their effect -->
+		<dependency>
+			<groupId>org.awaitility</groupId>
+			<artifactId>awaitility</artifactId>
+			<scope>test</scope>
+		</dependency>
 	</dependencies>
 
 	<dependencyManagement>
 		<dependencies>
+			<!-- Modulith is compiled against an older JobRunr; this pins the one version everything runs on -->
+			<dependency>
+				<groupId>org.jobrunr</groupId>
+				<artifactId>jobrunr</artifactId>
+				<version>${jobrunr.version}</version>
+			</dependency>
 			<dependency>
 				<groupId>org.springframework.modulith</groupId>
 				<artifactId>spring-modulith-bom</artifactId>

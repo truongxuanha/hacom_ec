@@ -1,0 +1,10 @@
+# Added on top of the main application-worker.yml (classpath:/config/ takes precedence over classpath:/).
+#
+# Every Spring test context uses the same database, and cached contexts stay alive: a running job server would take the
+# jobs of other test classes, and two dashboards cannot share port 8000. A test that needs them switches them on itself.
+# TestOksApplication, which runs the application for a developer, sets oks.test.background-jobs=true.
+jobrunr:
+  background-job-server:
+    enabled: ${oks.test.background-jobs:false}
+  dashboard:
+    enabled: ${oks.test.background-jobs:false}

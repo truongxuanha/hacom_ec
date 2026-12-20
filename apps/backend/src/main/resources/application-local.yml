@@ -18,6 +18,11 @@ spring:
       file: ../../docker-compose.yml
       lifecycle-management: start-only
 
+# JobRunr dashboard login (http://localhost:8000). These are the variables application-worker.yml reads: setting
+# jobrunr.dashboard.* here would not work, because worker is listed after local and its file wins.
+JOBRUNR_DASHBOARD_USERNAME: admin
+JOBRUNR_DASHBOARD_PASSWORD: admin
+
 oks:
   platform:
     flyway:

@@ -17,6 +17,9 @@ public class TestOksApplication {
 
     private static final String PROFILES_OPTION = "--spring.profiles.active";
 
+    /** Other tests run without a job server (see config/application-worker.yml); the running application needs it. */
+    private static final String BACKGROUND_JOBS = "--oks.test.background-jobs=true";
+
     private static final String DEFAULT_PROFILES = PROFILES_OPTION + "=api,worker";
 
     public static void main(String[] args) {
@@ -24,7 +27,8 @@ public class TestOksApplication {
                 args, System.getenv("SPRING_PROFILES_ACTIVE"), System.getProperty("spring.profiles.active"));
         SpringApplication.from(OksApplication::main)
                 .with(TestcontainersConfiguration.class)
-                .run(effectiveArgs);
+                .run(Stream.concat(Stream.of(BACKGROUND_JOBS), Arrays.stream(effectiveArgs))
+                        .toArray(String[]::new));
     }
 
     /**
