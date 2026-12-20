@@ -8,6 +8,7 @@ import org.springframework.security.crypto.password.DelegatingPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import vn.oks.identity.application.port.out.PasswordHasher;
+import vn.oks.identity.domain.PasswordPolicy;
 
 /**
  * Argon2id with OWASP's minimum parameters: 19 MiB, two iterations, one lane. A hash carries its algorithm and parameters
@@ -31,17 +32,17 @@ class Argon2PasswordHasher implements PasswordHasher {
 
     @Override
     public String hash(String raw) {
-        return encode(raw);
+        return encode(PasswordPolicy.normalize(raw));
     }
 
     @Override
     public boolean matches(String raw, String hash) {
-        return encoder.matches(raw, hash);
+        return encoder.matches(PasswordPolicy.normalize(raw), hash);
     }
 
     @Override
     public void burnTimeForUnknownUser(String raw) {
-        encoder.matches(raw, unknownUserHash);
+        encoder.matches(PasswordPolicy.normalize(raw), unknownUserHash);
     }
 
     private String encode(String raw) {

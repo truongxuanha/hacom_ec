@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.text.Normalizer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -15,6 +16,26 @@ class PasswordPolicyTests {
 
     /** One character, two Java chars. */
     private static final String EMOJI = "\uD83D\uDE00";
+
+    @Test
+    void countsLettersAsOneHoweverTheyWereTyped() {
+        // Each of these letters is one code point composed and three decomposed.
+        assertWeak(decomposed("ệ".repeat(8)));
+        assertAccepted(decomposed("ệ".repeat(200)));
+    }
+
+    /** Composing a long run of marks takes quadratic time, so what no password can be is left as it is. */
+    @Test
+    void doesNotComposeWhatIsFarTooLong() {
+        String huge = decomposed("ệ".repeat(2000));
+
+        assertThat(PasswordPolicy.normalize(huge)).isSameAs(huge);
+        assertWeak(huge);
+    }
+
+    private static String decomposed(String text) {
+        return Normalizer.normalize(Normalizer.normalize(text, Normalizer.Form.NFC), Normalizer.Form.NFD);
+    }
 
     @Test
     void rejectsShorterThan12CodePoints() {

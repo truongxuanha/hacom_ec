@@ -8,6 +8,7 @@ import java.time.Clock;
 import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.jooq.DSLContext;
 import org.jooq.JSONB;
 import org.jspecify.annotations.Nullable;
@@ -27,6 +28,13 @@ class JooqAuditRecorder implements AuditRecorder {
 
     /** How much of the User-Agent header is kept: the client chooses what is in it. */
     private static final int MAX_USER_AGENT = 512;
+
+    /**
+     * U+0000 as JSON writes it: a backslash, {@code u0000}, and no other escaping backslash in front. Neither {@code text}
+     * nor {@code jsonb} can hold the character, so it is stored as U+FFFD: an audit record must not fail because of what a
+     * client sent.
+     */
+    private static final Pattern ESCAPED_NUL = Pattern.compile("(?<!\\\\)((?:\\\\\\\\)*)\\\\u0000");
 
     private final DSLContext dsl;
     private final Clock clock;
@@ -62,13 +70,22 @@ class JooqAuditRecorder implements AuditRecorder {
                 .set(AUDIT_LOG.ACTOR_TYPE, actorId == null ? "SYSTEM" : "USER")
                 .set(AUDIT_LOG.ACTION, entry.action())
                 .set(AUDIT_LOG.ENTITY_TYPE, entry.entityType())
-                .set(AUDIT_LOG.ENTITY_ID, entry.entityId())
-                .set(AUDIT_LOG.CHANGES, changes == null ? null : JSONB.valueOf(json.writeValueAsString(changes)))
+                .set(AUDIT_LOG.ENTITY_ID, storable(entry.entityId()))
+                .set(AUDIT_LOG.CHANGES, changes == null ? null : toJson(changes))
                 // Behind the proxy this is the client's address: Tomcat takes it from a trusted X-Forwarded-For.
                 .set(AUDIT_LOG.IP, request == null ? null : request.getRemoteAddr())
                 .set(AUDIT_LOG.USER_AGENT, request == null ? null : userAgent(request))
                 .set(AUDIT_LOG.TRACE_ID, traces.current().orElse(null))
                 .execute();
+    }
+
+    private JSONB toJson(Map<String, @Nullable Object> changes) {
+        String written = json.writeValueAsString(changes);
+        return JSONB.valueOf(ESCAPED_NUL.matcher(written).replaceAll("$1\\\\ufffd"));
+    }
+
+    private static @Nullable String storable(@Nullable String text) {
+        return text == null ? null : text.replace('\0', '\uFFFD');
     }
 
     private static @Nullable HttpServletRequest currentRequest() {

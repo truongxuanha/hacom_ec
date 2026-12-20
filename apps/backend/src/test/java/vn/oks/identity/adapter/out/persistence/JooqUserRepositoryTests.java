@@ -19,6 +19,7 @@ import org.jooq.DSLContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -248,6 +249,36 @@ class JooqUserRepositoryTests {
                         user.id().value(), user.email().value(), "Admin"));
         assertThat(queries.summary(UserId.newId())).isEmpty();
         assertThat(queries.currentUser(UserId.newId())).isEmpty();
+    }
+
+    /** With one user in the table, a query that forgot whose roles it reads would still be right. */
+    @Test
+    void eachUserGetsOnlyTheirOwnRolesAndPermissions() {
+        User administrator = admin();
+        users.insert(administrator);
+        User seller = admin();
+        seller.assignRoles(Set.of(RoleCode.SALES));
+        users.insert(seller);
+
+        CurrentUserView view = queries.currentUser(seller.id()).orElseThrow();
+
+        assertThat(view.roles()).containsExactly("SALES");
+        assertThat(view.permissions()).isEmpty();
+        assertThat(users.findById(seller.id()).orElseThrow().roles()).containsExactly(RoleCode.SALES);
+    }
+
+    /** The unique constraint compares text as it is, so a row written by hand has to be normalised too. */
+    @Test
+    void refusesAnAddressThatIsNotLowerCase() {
+        User user = admin();
+        users.insert(user);
+
+        assertThatThrownBy(() -> dsl.update(USERS)
+                        .set(USERS.EMAIL, "Someone@OKS.vn")
+                        .where(USERS.ID.eq(user.id().value()))
+                        .execute())
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("ck_users_email_lower_case");
     }
 
     private static User admin() {

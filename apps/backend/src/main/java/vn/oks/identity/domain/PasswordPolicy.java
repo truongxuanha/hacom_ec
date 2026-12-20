@@ -1,5 +1,6 @@
 package vn.oks.identity.domain;
 
+import java.text.Normalizer;
 import vn.oks.shared.error.DomainException;
 
 /**
@@ -13,7 +14,21 @@ public final class PasswordPolicy {
     /** Far above any passphrase, and a bound on what a request can make the server hash. */
     private static final int MAX_LENGTH = 256;
 
+    /** No password of an allowed length takes this many Java chars, composed or not. */
+    private static final int MAX_CHARS_TO_COMPOSE = 4096;
+
     private PasswordPolicy() {}
+
+    /**
+     * The one form a password is counted and hashed in (Unicode NFC, as NIST SP 800-63B says). Keyboards and input methods
+     * send the same letters composed or as a letter and its marks, Vietnamese ones included, and both must be one password.
+     */
+    public static String normalize(String password) {
+        // Composing a long run of marks takes quadratic time, and this runs on whatever a sign-in request sends.
+        return password.length() > MAX_CHARS_TO_COMPOSE
+                ? password
+                : Normalizer.normalize(password, Normalizer.Form.NFC);
+    }
 
     /**
      * Refuses a password that breaks these rules.
@@ -21,12 +36,14 @@ public final class PasswordPolicy {
      * @throws DomainException {@link IdentityErrorCode#WEAK_PASSWORD}
      */
     public static void check(String password, Email email) {
+        String composed = normalize(password);
         // Characters as a person counts them, not the two halves Java makes of an emoji.
-        int length = password.codePointCount(0, password.length());
+        int length = composed.codePointCount(0, composed.length());
         if (length < MIN_LENGTH || length > MAX_LENGTH) {
             throw weak("Use between " + MIN_LENGTH + " and " + MAX_LENGTH + " characters.");
         }
-        if (password.equalsIgnoreCase(email.value()) || password.equalsIgnoreCase(email.localPart())) {
+        if (composed.equalsIgnoreCase(normalize(email.value()))
+                || composed.equalsIgnoreCase(normalize(email.localPart()))) {
             throw weak("The password must not be the email address or the part before the @.");
         }
     }

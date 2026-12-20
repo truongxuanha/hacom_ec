@@ -2,6 +2,7 @@ package vn.oks.identity.adapter.out.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.text.Normalizer;
 import org.junit.jupiter.api.Test;
 
 class Argon2PasswordHasherTests {
@@ -25,6 +26,17 @@ class Argon2PasswordHasherTests {
     @Test
     void saltsEveryHash() {
         assertThat(hasher.hash("correct horse battery")).isNotEqualTo(hasher.hash("correct horse battery"));
+    }
+
+    /** The same letters arrive composed or as letter and marks, depending on the keyboard and the input method. */
+    @Test
+    void aPasswordMatchesHoweverItsLettersWereTyped() {
+        String composed = Normalizer.normalize("mật khẩu rất dài", Normalizer.Form.NFC);
+        String decomposed = Normalizer.normalize(composed, Normalizer.Form.NFD);
+        assertThat(decomposed).isNotEqualTo(composed);
+
+        assertThat(hasher.matches(decomposed, hasher.hash(composed))).isTrue();
+        assertThat(hasher.matches(composed, hasher.hash(decomposed))).isTrue();
     }
 
     /** Signing in with an unknown address must not be answered faster than with a wrong password. */

@@ -16,7 +16,8 @@ CREATE TABLE identity.users (
     created_by               uuid,
     updated_by               uuid,
     PRIMARY KEY (id),
-    CONSTRAINT uq_users_email UNIQUE (email)
+    CONSTRAINT uq_users_email UNIQUE (email),
+    CONSTRAINT ck_users_email_lower_case CHECK (email = lower(email))
 );
 
 CREATE TABLE identity.roles (

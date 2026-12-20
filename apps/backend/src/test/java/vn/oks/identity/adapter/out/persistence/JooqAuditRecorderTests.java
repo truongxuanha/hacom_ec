@@ -173,6 +173,22 @@ class JooqAuditRecorderTests {
         assertThatThrownBy(() -> dsl.deleteFrom(AUDIT_LOG).execute()).hasMessageContaining("permission denied");
     }
 
+    /** A client can put U+0000 in what gets audited, and neither text nor jsonb can hold it. */
+    @Test
+    void aNulCharacterDoesNotStopTheRecord() {
+        Map<String, @Nullable Object> changes = new LinkedHashMap<>();
+        // A NUL in a key and in a nested value, the six characters that only look like one, and a backslash before one.
+        changes.put("na\0me", List.of("a\0b", "\\u0000", "\\\0"));
+
+        audit.record(new AuditEntry("user.sign-in-failed", "user", entityId + "\0", changes));
+
+        AuditLogRecord row = dsl.selectFrom(AUDIT_LOG)
+                .where(AUDIT_LOG.ENTITY_ID.eq(entityId + "\uFFFD"))
+                .fetchSingle();
+        assertThat(json.readValue(row.getChanges().data(), Map.class))
+                .isEqualTo(Map.of("na\uFFFDme", List.of("a\uFFFDb", "\\u0000", "\\\uFFFD")));
+    }
+
     private AuditEntry entry() {
         return new AuditEntry("user.signed-in", "user", entityId, null);
     }
