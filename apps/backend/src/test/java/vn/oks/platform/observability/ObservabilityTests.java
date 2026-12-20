@@ -77,6 +77,11 @@ class ObservabilityTests {
     @LocalManagementPort
     private int managementPort;
 
+    @AfterAll
+    static void handLoggingBack() {
+        TestLogging.reset();
+    }
+
     @Test
     void requestLogsCarryTraceId(CapturedOutput out) {
         RestClient.create("http://localhost:" + port)

@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 import java.io.IOException;
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadMXBean;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -15,6 +17,7 @@ import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import vn.oks.OksApplication;
 import vn.oks.testsupport.TestContainers;
 import vn.oks.testsupport.WithoutTestClasses;
@@ -69,7 +72,7 @@ class CrossProcessInvalidationTests {
     }
 
     @Test
-    void putInOneProcessIsSeenByTheOtherAndKeptByTheWriter() throws InterruptedException {
+    void putInOneProcessIsSeenByTheOther() {
         Cache here = cacheOf(first);
         Cache there = cacheOf(second);
         there.get(key, () -> "old");
@@ -78,9 +81,25 @@ class CrossProcessInvalidationTests {
 
         await().atMost(1, SECONDS)
                 .untilAsserted(() -> assertThat(there.get(key, () -> "old")).isEqualTo("new"));
-        // Its own message has had time to arrive as well, and is ignored.
-        Thread.sleep(200);
-        assertThat(l1(here).asMap()).containsKey(key);
+    }
+
+    /** A bulk import evicts thousands of entries: hearing about them must not cost a thread each. */
+    @Test
+    void aBurstOfInvalidationsStartsNoThreadEach() {
+        Cache there = cacheOf(second);
+        there.get(key, () -> "v");
+        StringRedisTemplate redis = first.getBean(StringRedisTemplate.class);
+        ThreadMXBean threads = ManagementFactory.getThreadMXBean();
+        long started = threads.getTotalStartedThreadCount();
+
+        for (int message = 0; message < 500; message++) {
+            redis.convertAndSend(CacheInvalidation.CHANNEL, "another|" + NAME + "|" + message);
+        }
+        redis.convertAndSend(CacheInvalidation.CHANNEL, "another|" + NAME + "|" + key);
+
+        await().atMost(5, SECONDS)
+                .untilAsserted(() -> assertThat(l1(there).asMap()).doesNotContainKey(key));
+        assertThat(threads.getTotalStartedThreadCount() - started).isLessThan(100);
     }
 
     /** Messages published while the subscription was down are lost, so L1 cannot be trusted afterwards. */

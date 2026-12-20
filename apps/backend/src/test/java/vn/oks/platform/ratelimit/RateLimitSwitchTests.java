@@ -73,7 +73,8 @@ class RateLimitSwitchTests {
             assertThat(loginIsLimited(context)).isFalse();
         });
 
-        assertThat(output).containsPattern("WARN .*" + SWITCHED_OFF);
+        // One line, as text or as JSON: the layout depends on which classes ran before in this JVM.
+        assertThat(output).containsPattern("WARN.*" + SWITCHED_OFF);
     }
 
     @ParameterizedTest

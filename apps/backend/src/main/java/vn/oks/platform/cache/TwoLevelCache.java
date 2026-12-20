@@ -14,9 +14,12 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  * One cache: Caffeine (L1) in front of {@link ValkeyCacheStore} (L2). A read goes to L1, then L2, then the loader.
  * <p>
  * L1 holds futures, so that concurrent misses of a key load it once, and an eviction drops a load that is still running
- * without waiting for it. Keys are their texts, in both levels and in invalidation messages.
+ * without waiting for it. Keys are their {@linkplain CacheKeys texts}, in both levels and in invalidation messages.
  */
 final class TwoLevelCache extends AbstractValueAdaptingCache {
+
+    /** How many loads of others a caller waits for, one after the other, before it gives up sharing. */
+    private static final int ROUNDS = 2;
 
     private final String name;
     private final AsyncCache<String, Object> local;
@@ -54,7 +57,7 @@ final class TwoLevelCache extends AbstractValueAdaptingCache {
     @Override
     protected @Nullable Object lookup(Object key) {
         try {
-            return find(text(key), null);
+            return find(CacheKeys.text(key), null);
         } catch (Exception e) {
             // Only a loader throws a checked exception, and there is none.
             throw new IllegalStateException(e);
@@ -64,7 +67,7 @@ final class TwoLevelCache extends AbstractValueAdaptingCache {
     @Override
     @SuppressWarnings("unchecked")
     public <T> @Nullable T get(Object key, Callable<T> loader) {
-        String text = text(key);
+        String text = CacheKeys.text(key);
         try {
             Object stored = find(text, loader);
             return (T) fromStoreValue(stored);
@@ -75,29 +78,35 @@ final class TwoLevelCache extends AbstractValueAdaptingCache {
 
     @Override
     public void put(Object key, @Nullable Object value) {
-        String text = text(key);
-        shared.put(name, text, value);
-        local.synchronous().put(text, toStoreValue(value));
+        String text = CacheKeys.text(key);
+        if (shared.put(name, text, value)) {
+            // Left for the next read: a copy made here could outlive a later write whose message came in before it.
+            dropLocal(text);
+        } else {
+            local.synchronous().put(text, toStoreValue(value));
+        }
     }
 
     @Override
     public @Nullable ValueWrapper putIfAbsent(Object key, @Nullable Object value) {
-        String text = text(key);
+        String text = CacheKeys.text(key);
         Object mine = local.synchronous().getIfPresent(text);
         if (mine != null) {
             return toValueWrapper(mine);
         }
         ValkeyCacheStore.Lookup existing = shared.putIfAbsent(name, text, value);
-        if (existing != null) {
+        if (existing.found()) {
             return toValueWrapper(toStoreValue(existing.value()));
         }
-        local.synchronous().put(text, toStoreValue(value));
+        if (existing.stamp() == null) {
+            local.synchronous().put(text, toStoreValue(value));
+        }
         return null;
     }
 
     @Override
     public void evict(Object key) {
-        String text = text(key);
+        String text = CacheKeys.text(key);
         // Valkey first: otherwise a concurrent read could refill L1 with the old value from there.
         shared.evict(name, text);
         dropLocal(text);
@@ -135,21 +144,37 @@ final class TwoLevelCache extends AbstractValueAdaptingCache {
             return toStoreValue(lookup.found() ? lookup.value() : loader.call());
         }
 
-        Flight own = new Flight();
-        CompletableFuture<Object> flight = local.get(key, (ignored, executor) -> own);
-        if (flight != own) {
-            boolean ownCall =
-                    flight instanceof Flight other && !other.isDone() && other.owner == Thread.currentThread();
+        for (int round = 1; round <= ROUNDS; round++) {
+            Flight own = new Flight();
+            CompletableFuture<Object> flight = local.get(key, (ignored, executor) -> own);
+            if (flight == own) {
+                return lead(key, loader, own);
+            }
+            Flight other = flight instanceof Flight inProgress ? inProgress : null;
             // A loader asking for its own key cannot wait for itself.
-            Object value = ownCall ? null : flight.join();
+            if (other != null && !other.isDone() && other.owner == Thread.currentThread()) {
+                break;
+            }
+            Object value = flight.join();
             if (value != null) {
                 return value;
             }
-            // Its owner had nothing to share (it failed): load for this caller alone.
-            return loader == null ? null : toStoreValue(loader.call());
+            // Its owner had nothing to share. Go round again, so that one of those waiting takes over and the others
+            // wait for it; when that one fails too, its failure is theirs, rather than a load from each of them.
+            if (round == ROUNDS && loader != null && other != null && other.failure != null) {
+                throw other.failure;
+            }
         }
+        return loader == null ? null : toStoreValue(loader.call());
+    }
+
+    /** Loads for this caller and for those waiting on its flight. */
+    private @Nullable Object lead(String key, @Nullable Callable<?> loader, Flight own) throws Exception {
         try {
             return load(key, loader, own);
+        } catch (Exception e) {
+            own.failure = e;
+            throw e;
         } finally {
             if (!own.isDone()) {
                 local.asMap().remove(key, own);
@@ -194,24 +219,11 @@ final class TwoLevelCache extends AbstractValueAdaptingCache {
                 && !TransactionSynchronizationManager.isCurrentTransactionReadOnly();
     }
 
-    /** A key without a text of its own would differ between processes, and between restarts. */
-    private static String text(Object key) {
-        if (key instanceof String text) {
-            return text;
-        }
-        try {
-            if (key.getClass().getMethod("toString").getDeclaringClass() == Object.class) {
-                throw new IllegalArgumentException("Cache key of type "
-                        + key.getClass().getName() + " has no toString of its own: give the cache an explicit key");
-            }
-        } catch (NoSuchMethodException e) {
-            throw new IllegalStateException(e);
-        }
-        return key.toString();
-    }
-
     /** A load in progress and the thread doing it. */
     private static final class Flight extends CompletableFuture<Object> {
         private final Thread owner = Thread.currentThread();
+
+        /** Why the owner has nothing to share; set before the flight completes. */
+        private @Nullable Exception failure;
     }
 }

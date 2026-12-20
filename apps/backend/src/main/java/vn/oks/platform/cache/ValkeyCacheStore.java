@@ -9,6 +9,8 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
@@ -23,6 +25,7 @@ import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.data.redis.serializer.GenericJacksonJsonRedisSerializer;
 import org.springframework.data.redis.serializer.RedisSerializer;
 import tools.jackson.databind.DatabindContext;
+import tools.jackson.databind.cfg.DateTimeFeature;
 import tools.jackson.databind.jsontype.BasicPolymorphicTypeValidator;
 import tools.jackson.databind.jsontype.PolymorphicTypeValidator;
 
@@ -72,11 +75,10 @@ final class ValkeyCacheStore {
 
     // KEYS: value, generation, epoch. ARGV: new generation, its TTL, value, value TTL, epoch seen, channel, message.
     private static final RedisScript<Long> PUT = script("""
+            redis.call('DEL', KEYS[1])
             redis.call('SET', KEYS[2], ARGV[1], 'PX', ARGV[2])
             if redis.call('GET', KEYS[3]) == ARGV[5] then
               redis.call('SET', KEYS[1], ARGV[3], 'PX', ARGV[4])
-            else
-              redis.call('DEL', KEYS[1])
             end
             redis.call('PUBLISH', ARGV[6], ARGV[7])
             return 1
@@ -96,15 +98,19 @@ final class ValkeyCacheStore {
             """, Long.class);
 
     // KEYS: value, generation. ARGV: new generation, its TTL, channel, message.
+    // The deletion comes first, here and in PUT and CLEAR: a full Valkey refuses the writes of a script, unless the
+    // script
+    // has written already. An eviction must get through, or the old value stays readable.
     private static final RedisScript<Long> EVICT = script("""
-            redis.call('SET', KEYS[2], ARGV[1], 'PX', ARGV[2])
             redis.call('DEL', KEYS[1])
+            redis.call('SET', KEYS[2], ARGV[1], 'PX', ARGV[2])
             redis.call('PUBLISH', ARGV[3], ARGV[4])
             return 1
             """, Long.class);
 
     // KEYS: epoch. ARGV: new epoch, channel, message.
     private static final RedisScript<Long> CLEAR = script("""
+            redis.call('DEL', KEYS[1])
             redis.call('SET', KEYS[1], ARGV[1])
             redis.call('PUBLISH', ARGV[2], ARGV[3])
             return 1
@@ -135,6 +141,9 @@ final class ValkeyCacheStore {
     private final RedisTemplate<String, byte[]> valkey = new RedisTemplate<>();
     private final GenericJacksonJsonRedisSerializer json = GenericJacksonJsonRedisSerializer.builder()
             .enableDefaultTyping(cacheableTypes())
+            // A date-time keeps the offset and zone it was written with, instead of coming back in UTC.
+            .customize(mapper -> mapper.enable(DateTimeFeature.WRITE_DATES_WITH_ZONE_ID)
+                    .disable(DateTimeFeature.ADJUST_DATES_TO_CONTEXT_TIME_ZONE))
             .build();
     private final CacheProperties properties;
     private final MeterRegistry meters;
@@ -142,6 +151,9 @@ final class ValkeyCacheStore {
 
     /** The number tells a later failure of the same eviction from the one being replayed. */
     private final ConcurrentMap<Unsent, Long> unsent = new ConcurrentHashMap<>();
+
+    /** Caches and reasons already warned about: a value Valkey cannot hold comes back with every miss. */
+    private final Set<String> warned = ConcurrentHashMap.newKeySet();
 
     private final AtomicLong failures = new AtomicLong();
     private volatile long retryAt = System.nanoTime();
@@ -206,13 +218,14 @@ final class ValkeyCacheStore {
         return stored == null || stored == 1;
     }
 
-    void put(String cache, String key, @Nullable Object value) {
+    /** Whether Valkey took the value; when not, the caller is the only one to have it. */
+    boolean put(String cache, String key, @Nullable Object value) {
         Stamp stamp = read(cache, key).stamp();
         byte[] encoded = stamp == null ? null : encode(cache, value, stamp);
         if (stamp == null || encoded == null) {
             // The new value cannot be stored; the old one must go all the same.
             evict(cache, key);
-            return;
+            return false;
         }
         Long done = unlessPaused(
                 cache,
@@ -229,11 +242,12 @@ final class ValkeyCacheStore {
                         message(cache, key)));
         if (done == null) {
             remember(cache, key);
+            return false;
         }
+        return true;
     }
 
-    /** What is there already, or null when the value was stored (or Valkey cannot be asked). */
-    @Nullable
+    /** What is there already; otherwise nothing found, with a stamp if Valkey now holds the value and without if not. */
     Lookup putIfAbsent(String cache, String key, @Nullable Object value) {
         while (true) {
             Lookup current = read(cache, key);
@@ -243,7 +257,7 @@ final class ValkeyCacheStore {
             Stamp stamp = current.stamp();
             byte[] encoded = stamp == null ? null : encode(cache, value, stamp);
             if (stamp == null || encoded == null) {
-                return null;
+                return UNAVAILABLE;
             }
             Long stored = unlessPaused(
                     cache,
@@ -260,8 +274,11 @@ final class ValkeyCacheStore {
                             message(cache, key),
                             stamp.generation(),
                             stamp.value()));
-            if (stored == null || stored == 1) {
-                return null;
+            if (stored == null) {
+                return UNAVAILABLE;
+            }
+            if (stored == 1) {
+                return current;
             }
             // Someone else wrote in between: look again.
         }
@@ -351,14 +368,34 @@ final class ValkeyCacheStore {
         }
     }
 
+    /** Null when Valkey must not hold the value: it cannot be written as JSON, or would come back as something else. */
     private byte @Nullable [] encode(String cache, @Nullable Object value, Stamp stamp) {
+        byte[] encoded;
         try {
-            return json.serialize(new CachedValue(text(stamp.epoch()), value));
+            encoded = json.serialize(new CachedValue(text(stamp.epoch()), value));
         } catch (RuntimeException e) {
-            count(cache, "serialize");
-            log.warn(
-                    "A value of cache {} cannot be written as JSON and stays in this process: {}", cache, e.toString());
+            keptLocal(cache, "serialize", e.toString());
             return null;
+        }
+        // Read back before it is stored: what JSON changes without a word (the keys of a map become strings) would
+        // otherwise be served to whoever reads it from here.
+        try {
+            if (json.deserialize(encoded) instanceof CachedValue read && Objects.deepEquals(read.value(), value)) {
+                return encoded;
+            }
+            keptLocal(cache, "round-trip", "it reads back as something that is not equal to it");
+        } catch (RuntimeException e) {
+            keptLocal(cache, "round-trip", e.toString());
+        }
+        return null;
+    }
+
+    private void keptLocal(String cache, String operation, String reason) {
+        count(cache, operation);
+        if (warned.add(cache + ' ' + operation)) {
+            log.warn("A value of cache {} stays in this process, Valkey cannot hold it: {}", cache, reason);
+        } else {
+            log.debug("A value of cache {} stays in this process, Valkey cannot hold it: {}", cache, reason);
         }
     }
 

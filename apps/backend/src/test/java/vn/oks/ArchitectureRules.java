@@ -24,6 +24,7 @@ import org.jmolecules.architecture.hexagonal.SecondaryPort;
 import org.jmolecules.archunit.JMoleculesArchitectureRules;
 import org.jmolecules.archunit.JMoleculesDddRules;
 import org.jspecify.annotations.NullMarked;
+import org.springframework.cache.annotation.CachePut;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.cache.annotation.Caching;
 
@@ -160,12 +161,12 @@ final class ArchitectureRules {
 
     /**
      * Spring fills a cache from a {@code @Cacheable} method through the loader of {@code Cache.get} only when
-     * {@code sync = true}; otherwise it calls {@code put} once the method has returned. That path has no single flight,
-     * and cannot tell that the data changed while the method ran, so it can put old data back.
+     * {@code sync = true}; otherwise, and for {@code @CachePut}, it calls {@code put} once the method has returned. That
+     * path has no single flight, and cannot tell that the data changed while the method ran, so it can put old data back.
      */
     static final ArchRule CACHES_ARE_FILLED_THROUGH_THE_LOADER = classes()
             .should(fillCachesThroughTheLoader())
-            .as("@Cacheable should always set sync = true")
+            .as("caches should be filled only by @Cacheable(sync = true) and emptied by eviction")
             .allowEmptyShould(true);
 
     /**
@@ -293,18 +294,22 @@ final class ArchitectureRules {
                         .forEach(annotated -> {
                             String name =
                                     annotated instanceof JavaMethod method ? method.getFullName() : item.getName();
-                            events.add(violated(item, name + " fills a cache without sync = true"));
+                            events.add(violated(item, name + " fills a cache without going through its loader"));
                         });
             }
         };
     }
 
-    /** {@code @Caching} has no sync, so it must not fill a cache at all. */
+    /** {@code @Caching} has no sync, and an annotation of one's own would hide all of this from the check. */
     private static boolean fillsWithoutLoader(HasAnnotations<?> element) {
         return (element.isAnnotatedWith(Cacheable.class)
                         && !element.getAnnotationOfType(Cacheable.class).sync())
+                || element.isAnnotatedWith(CachePut.class)
                 || (element.isAnnotatedWith(Caching.class)
-                        && element.getAnnotationOfType(Caching.class).cacheable().length > 0);
+                        && (element.getAnnotationOfType(Caching.class).cacheable().length > 0
+                                || element.getAnnotationOfType(Caching.class).put().length > 0))
+                || Stream.of(Cacheable.class, CachePut.class, Caching.class)
+                        .anyMatch(type -> element.isMetaAnnotatedWith(type) && !element.isAnnotatedWith(type));
     }
 
     /** Picks one class per package (the first by name) so a package is reported once, not once per class. */

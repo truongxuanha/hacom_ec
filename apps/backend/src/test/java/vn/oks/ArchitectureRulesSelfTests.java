@@ -11,6 +11,7 @@ import com.tngtech.archunit.lang.syntax.ArchRuleDefinition;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.stereotype.Component;
 import vn.oks.archfixture.ddd.domain.IdRefInvoice;
 import vn.oks.archfixture.demo.adapter.in.web.GoodController;
@@ -73,16 +74,13 @@ class ArchitectureRulesSelfTests {
         assertRuleFails(ArchitectureRules.NO_FIELD_INJECTION, "FieldInjectedController", "GoodController");
     }
 
-    @Test
-    void cacheFillRuleRejectsCacheableWithoutSync() {
+    @ParameterizedTest
+    @ValueSource(strings = {"plain", "composite", "written", "writtenByComposite", "throughMetaAnnotation"})
+    void cacheRuleRejectsFillingWithoutTheLoader(String method) {
         assertRuleFails(
                 ArchitectureRules.CACHES_ARE_FILLED_THROUGH_THE_LOADER,
-                "UnsynchronizedLookup.plain",
-                "SynchronizedLookup");
-        assertRuleFails(
-                ArchitectureRules.CACHES_ARE_FILLED_THROUGH_THE_LOADER,
-                "UnsynchronizedLookup.composite",
-                "SynchronizedLookup");
+                "UnsynchronizedLookup." + method + "(",
+                "SynchronizedLookup.");
     }
 
     @Test

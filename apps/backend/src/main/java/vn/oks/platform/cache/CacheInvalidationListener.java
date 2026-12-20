@@ -5,7 +5,9 @@ import java.time.Duration;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.web.server.context.WebServerApplicationContext;
 import org.springframework.context.SmartLifecycle;
+import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import org.springframework.data.redis.connection.Message;
 import org.springframework.data.redis.connection.MessageListener;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
@@ -57,11 +59,19 @@ final class CacheInvalidationListener implements SmartLifecycle, MessageListener
         }
         worker = null;
         subscribed = false;
+        // What was evicted while the last requests were being finished, and not taken, has no other chance to be sent.
+        caches.replayPendingEvictions();
         if (caches.pendingEvictions() > 0) {
             log.warn(
                     "{} cache evictions never reached Valkey; its entries live until their TTL",
                     caches.pendingEvictions());
         }
+    }
+
+    /** Stops after the web server has finished its requests, which evict too. */
+    @Override
+    public int getPhase() {
+        return WebServerApplicationContext.START_STOP_LIFECYCLE_PHASE - 1;
     }
 
     @Override
@@ -110,6 +120,9 @@ final class CacheInvalidationListener implements SmartLifecycle, MessageListener
         RedisMessageListenerContainer container = new RedisMessageListenerContainer();
         try {
             container.setConnectionFactory(connectionFactory);
+            // Hearing a message is a removal from a map: done where it arrives, not on a new thread for each one.
+            container.setTaskExecutor(Runnable::run);
+            container.setSubscriptionExecutor(subscriptionExecutor());
             container.addMessageListener(this, ChannelTopic.of(CacheInvalidation.CHANNEL));
             container.afterPropertiesSet();
             container.start();
@@ -119,6 +132,12 @@ final class CacheInvalidationListener implements SmartLifecycle, MessageListener
             destroy(container);
             return null;
         }
+    }
+
+    private static SimpleAsyncTaskExecutor subscriptionExecutor() {
+        SimpleAsyncTaskExecutor executor = new SimpleAsyncTaskExecutor("oks-cache-subscription-");
+        executor.setVirtualThreads(true);
+        return executor;
     }
 
     private static void destroy(RedisMessageListenerContainer container) {

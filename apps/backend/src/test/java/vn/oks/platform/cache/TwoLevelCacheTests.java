@@ -7,19 +7,27 @@ import static org.assertj.core.api.Assertions.fail;
 
 import io.micrometer.core.instrument.MeterRegistry;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZonedDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -31,11 +39,14 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.listener.ChannelTopic;
+import org.springframework.data.redis.listener.RedisMessageListenerContainer;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -274,6 +285,10 @@ class TwoLevelCacheTests {
         RED
     }
 
+    private record Prices(Map<Long, BigDecimal> byId) {}
+
+    private record Window(OffsetDateTime from, ZonedDateTime until, LocalDateTime local) {}
+
     static Stream<Object> values() {
         Item item = new Item(
                 UUID.randomUUID(),
@@ -300,7 +315,14 @@ class TwoLevelCacheTests {
                 item.id(),
                 item.at(),
                 Colour.RED,
-                new Mixed(Colour.RED, List.of(1L, item.id(), item), 9L));
+                new Mixed(Colour.RED, List.of(1L, item.id(), item), 9L),
+                new Prices(Map.of(42L, new BigDecimal("1.50"))),
+                OffsetDateTime.parse("2026-12-20T00:00:00+07:00"),
+                ZonedDateTime.parse("2026-12-20T10:00:00+07:00[Asia/Ho_Chi_Minh]"),
+                new Window(
+                        OffsetDateTime.parse("2026-12-20T00:00:00+07:00"),
+                        ZonedDateTime.parse("2026-12-20T10:00:00+07:00[Asia/Ho_Chi_Minh]"),
+                        LocalDateTime.parse("2026-12-20T10:00:00")));
     }
 
     @ParameterizedTest
@@ -312,6 +334,170 @@ class TwoLevelCacheTests {
         Object back = cache.get(key, () -> fail("not read back from Valkey"));
 
         assertThat(back).isEqualTo(value);
+    }
+
+    static Stream<Object> valuesJsonWouldChange() {
+        return Stream.of(Map.of(42L, "a"), new HashMap<>(Map.of(UUID.randomUUID(), "a")), List.of(Map.of(1, "a")));
+    }
+
+    /** JSON has only string keys: without a declared key type they would come back as strings. */
+    @ParameterizedTest
+    @MethodSource("valuesJsonWouldChange")
+    void aValueThatWouldNotReadBackAsItIsStaysOutOfValkey(Object value) {
+        assertThat(cache.get(key, () -> value)).isEqualTo(value);
+        assertThat(redis.hasKey(l2Key(NAME, key))).isFalse();
+
+        l1(cache).invalidateAll();
+
+        assertThat(cache.get(key, () -> value)).isEqualTo(value);
+    }
+
+    @Test
+    void waitersShareOneReloadWhenTheOwnerOfALoadFails() throws Exception {
+        CountDownLatch loading = new CountDownLatch(1);
+        CountDownLatch fail = new CountDownLatch(1);
+        Callable<String> reload = () -> {
+            loads.incrementAndGet();
+            Thread.sleep(200);
+            return "v";
+        };
+
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            Future<String> owner = executor.submit(() -> cache.get(key, () -> {
+                loading.countDown();
+                assertThat(fail.await(10, SECONDS)).isTrue();
+                throw new IllegalStateException("boom");
+            }));
+            assertThat(loading.await(10, SECONDS)).isTrue();
+            List<Future<String>> waiters = new ArrayList<>();
+            for (int caller = 0; caller < 20; caller++) {
+                waiters.add(executor.submit(() -> cache.get(key, reload)));
+            }
+            Thread.sleep(300);
+            fail.countDown();
+            assertThatThrownBy(owner::get).hasRootCauseMessage("boom");
+            for (Future<String> waiter : waiters) {
+                assertThat(waiter.get()).isEqualTo("v");
+            }
+        }
+
+        assertThat(loads).hasValue(1);
+    }
+
+    /** A database that is down gets one more try from those waiting, not one from each of them. */
+    @Test
+    void whenTheReloadFailsTooItsWaitersFailWithIt() throws Exception {
+        CountDownLatch loading = new CountDownLatch(1);
+        CountDownLatch fail = new CountDownLatch(1);
+        Callable<String> reload = () -> {
+            loads.incrementAndGet();
+            Thread.sleep(200);
+            throw new IllegalStateException("still down");
+        };
+
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            Future<String> owner = executor.submit(() -> cache.get(key, () -> {
+                loading.countDown();
+                assertThat(fail.await(10, SECONDS)).isTrue();
+                throw new IllegalStateException("down");
+            }));
+            assertThat(loading.await(10, SECONDS)).isTrue();
+            List<Future<String>> waiters = new ArrayList<>();
+            for (int caller = 0; caller < 20; caller++) {
+                waiters.add(executor.submit(() -> cache.get(key, reload)));
+            }
+            Thread.sleep(300);
+            fail.countDown();
+            assertThatThrownBy(owner::get).hasRootCauseMessage("down");
+            for (Future<String> waiter : waiters) {
+                assertThatThrownBy(waiter::get).hasRootCauseMessage("still down");
+            }
+        }
+
+        assertThat(loads).hasValue(1);
+        assertThat(cache.get(key, counting("up again"))).isEqualTo("up again");
+    }
+
+    @Test
+    void aCallerAfterAnEvictionDoesNotWaitForTheLoadItOvertook() throws Exception {
+        CountDownLatch loading = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            Future<String> first = executor.submit(() -> cache.get(key, () -> {
+                loading.countDown();
+                assertThat(release.await(10, SECONDS)).isTrue();
+                return "stale";
+            }));
+            assertThat(loading.await(10, SECONDS)).isTrue();
+            cache.evict(key);
+            Future<String> second = executor.submit(() -> cache.get(key, counting("fresh")));
+            try {
+                assertThat(second.get(5, SECONDS)).isEqualTo("fresh");
+            } finally {
+                release.countDown();
+            }
+            assertThat(first.get()).isEqualTo("stale");
+        }
+
+        assertThat(cache.get(key, counting("later"))).isEqualTo("fresh");
+    }
+
+    /** A copy kept by the writer could outlive a later write whose message came in before it was kept. */
+    @Test
+    void aPutLeavesTheNextReadToValkey() {
+        cache.put(key, "v");
+
+        assertThat(l1(cache).asMap()).doesNotContainKey(key);
+        assertThat(cache.get(key, counting("other"))).isEqualTo("v");
+        assertThat(loads).hasValue(0);
+    }
+
+    /** What a process publishes comes back to it; what it has loaded since must stay. */
+    @Test
+    void aProcessIgnoresItsOwnMessages() throws InterruptedException {
+        BlockingQueue<String> published = new LinkedBlockingQueue<>();
+        RedisMessageListenerContainer container = new RedisMessageListenerContainer();
+        container.setConnectionFactory(connectionFactory);
+        container.addMessageListener(
+                (message, pattern) -> published.add(new String(message.getBody(), StandardCharsets.UTF_8)),
+                ChannelTopic.of(CacheInvalidation.CHANNEL));
+        container.afterPropertiesSet();
+        container.start();
+        try {
+            cache.evict(key);
+            String own = Objects.requireNonNull(published.poll(5, SECONDS));
+            assertThat(own).endsWith("|" + NAME + "|" + key);
+            cache.get(key, counting("v"));
+
+            ((TwoLevelCacheManager) caches).receive(own);
+
+            assertThat(l1(cache).asMap()).containsKey(key);
+        } finally {
+            container.stop();
+        }
+    }
+
+    @Test
+    void differentArgumentsNeverShareAKey() {
+        assertThat(List.of(
+                        lookups.search(key + ", b", "c"),
+                        lookups.search(key, "b, c"),
+                        lookups.search(key, null),
+                        lookups.search(key, "null")))
+                .doesNotHaveDuplicates();
+        assertThat(lookups.findBy(new Query(key + ", sort=b", "c")))
+                .isNotEqualTo(lookups.findBy(new Query(key, "b, sort=c")));
+    }
+
+    @Test
+    void anEvictionNamingTheSameArgumentsFindsTheEntry() {
+        String first = lookups.search(key, "c");
+        assertThat(lookups.search(key, "c")).isEqualTo(first);
+
+        lookups.forget(key, "c");
+
+        assertThat(lookups.search(key, "c")).isNotEqualTo(first);
     }
 
     @Test
@@ -446,6 +632,8 @@ class TwoLevelCacheTests {
         }
     }
 
+    record Query(String q, String sort) {}
+
     static class Lookups {
 
         private final AtomicInteger calls = new AtomicInteger();
@@ -454,6 +642,20 @@ class TwoLevelCacheTests {
         public String find(String id) {
             calls.incrementAndGet();
             return "item " + id;
+        }
+
+        /** Each computation gives a result of its own, so that a shared entry shows. */
+        @Cacheable(cacheNames = "searches", sync = true)
+        public String search(String query, @Nullable String category) {
+            return "result " + calls.incrementAndGet();
+        }
+
+        @CacheEvict(cacheNames = "searches", key = "{#query, #category}")
+        public void forget(String query, String category) {}
+
+        @Cacheable(cacheNames = "queries", sync = true)
+        public String findBy(Query query) {
+            return "result " + calls.incrementAndGet();
         }
 
         public int calls() {

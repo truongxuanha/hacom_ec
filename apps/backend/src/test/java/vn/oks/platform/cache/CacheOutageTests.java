@@ -1,6 +1,8 @@
 package vn.oks.platform.cache;
 
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -13,6 +15,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.web.server.context.WebServerApplicationContext;
 import org.springframework.cache.Cache;
 import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
@@ -99,6 +102,59 @@ class CacheOutageTests {
         assertThat(cache.get(key, () -> "fresh")).isEqualTo("fresh");
     }
 
+    /** With noeviction, a full Valkey refuses writes; the deletion of an entry must get through all the same. */
+    @Test
+    void aFullValkeyStillTakesAnEviction() throws Exception {
+        cache.get(key, () -> "old");
+        configure("maxmemory", "1");
+        try {
+            cache.evict(key);
+
+            assertThat(redis.hasKey("oks:cache:outage::" + key)).isFalse();
+        } finally {
+            configure("maxmemory", "0");
+        }
+    }
+
+    @Test
+    void theListenerSendsWhatValkeyDidNotTakeOnItsOwn() throws Exception {
+        leaveAnEvictionUnsent();
+        CacheInvalidationListener listener = new CacheInvalidationListener(connectionFactory, manager);
+
+        listener.start();
+        try {
+            await().atMost(10, SECONDS).until(() -> !redis.hasKey("oks:cache:outage::" + key));
+        } finally {
+            listener.stop();
+        }
+    }
+
+    @Test
+    void stoppingSendsWhatValkeyDidNotTake() throws Exception {
+        CacheInvalidationListener listener = new CacheInvalidationListener(connectionFactory, manager);
+        listener.start();
+        await().atMost(10, SECONDS).until(listener::isSubscribed);
+        leaveAnEvictionUnsent();
+
+        listener.stop();
+
+        assertThat(redis.hasKey("oks:cache:outage::" + key)).isFalse();
+    }
+
+    /** Requests still being finished evict too, and what Valkey does not take then has to be sent afterwards. */
+    @Test
+    void theListenerStopsAfterTheWebServerHasFinishedItsRequests() {
+        assertThat(new CacheInvalidationListener(connectionFactory, manager).getPhase())
+                .isLessThan(WebServerApplicationContext.START_STOP_LIFECYCLE_PHASE);
+    }
+
+    private void leaveAnEvictionUnsent() throws IOException, InterruptedException {
+        cache.get(key, () -> "old");
+        rules("-eval", "-evalsha");
+        cache.evict(key);
+        rules("+@all");
+    }
+
     @Test
     void afterAFailureValkeyIsLeftAloneForAWhile() throws Exception {
         rules("-eval", "-evalsha");
@@ -116,6 +172,12 @@ class CacheOutageTests {
         return meters.find("oks.cache.errors").counters().stream()
                 .mapToDouble(Counter::count)
                 .sum();
+    }
+
+    private static void configure(String name, String value) throws IOException, InterruptedException {
+        assertThat(VALKEY.execInContainer("valkey-cli", "config", "set", name, value)
+                        .getStdout())
+                .contains("OK");
     }
 
     private static void rules(String... rules) throws IOException, InterruptedException {
