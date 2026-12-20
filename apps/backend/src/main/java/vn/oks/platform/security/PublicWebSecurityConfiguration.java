@@ -3,6 +3,8 @@ package vn.oks.platform.security;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication.Type;
 import org.springframework.boot.security.autoconfigure.actuate.web.servlet.EndpointRequest;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -27,6 +29,8 @@ import vn.oks.shared.web.PublicEndpointContributor;
  * without a rule that allows it.
  */
 @Configuration(proxyBeanMethods = false)
+// The migrate role has no web server, and without one there is no HttpSecurity to build a chain from.
+@ConditionalOnWebApplication(type = Type.SERVLET)
 class PublicWebSecurityConfiguration {
 
     private static final Logger log = LoggerFactory.getLogger(PublicWebSecurityConfiguration.class);

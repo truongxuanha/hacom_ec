@@ -18,6 +18,21 @@ logging:
       # JSON logs for Loki.
       console: ecs
 
+---
+# Settings of the running application, left out for the migrate role in whatever order the profiles are listed: it must
+# not be turned into a validate run, nor ask for the collector variables.
+spring:
+  config:
+    activate:
+      on-profile: "!migrate"
+
+oks:
+  platform:
+    flyway:
+      # api and worker check the schema as oks_app and refuse to start when it is behind the code. spring.flyway.user is
+      # deliberately not set: they are never given the migrator's credentials.
+      mode: validate
+
 management:
   opentelemetry:
     tracing:

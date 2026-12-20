@@ -1,0 +1,36 @@
+# Role migrate: applies the pending migrations as the migrator user, then exits. Run it alone or as prod,migrate, before
+# the api and worker roles. It needs only DB_URL, DB_MIGRATOR_USERNAME and DB_MIGRATOR_PASSWORD.
+spring:
+  main:
+    web-application-type: none
+  datasource:
+    username: ${DB_MIGRATOR_USERNAME}
+    password: ${DB_MIGRATOR_PASSWORD}
+  flyway:
+    user: ${DB_MIGRATOR_USERNAME}
+    password: ${DB_MIGRATOR_PASSWORD}
+  data:
+    redis:
+      # Never connected to; it only replaces ${VALKEY_URL} of application.yml, which this role does not have.
+      url: redis://localhost:6379
+  session:
+    data:
+      redis:
+        configure-action: none
+
+oks:
+  platform:
+    flyway:
+      mode: migrate
+
+management:
+  server:
+    port: -1
+  # A process that lives for a few seconds exports no telemetry.
+  tracing:
+    export:
+      enabled: false
+  otlp:
+    metrics:
+      export:
+        enabled: false

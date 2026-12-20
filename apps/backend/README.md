@@ -378,8 +378,9 @@ Biến môi trường dùng ở staging/production:
 
 | Biến | Ý nghĩa |
 |---|---|
-| `SPRING_PROFILES_ACTIVE` | `prod,api` hoặc `prod,worker` |
-| `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` | Kết nối PostgreSQL |
+| `SPRING_PROFILES_ACTIVE` | `prod,api`, `prod,worker` hoặc `prod,migrate` |
+| `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` | Kết nối PostgreSQL của `api` và `worker` (user `oks_app`) |
+| `DB_MIGRATOR_USERNAME`, `DB_MIGRATOR_PASSWORD` | Chỉ cho vai trò `migrate` (user `oks_migrator`); không đưa cho `api`, `worker` |
 | `DB_POOL_SIZE` | Số kết nối tối đa mỗi instance (mặc định 10) |
 | `VALKEY_URL` | Kết nối Valkey, ví dụ `redis://valkey:6379` (`rediss://` khi dùng TLS) |
 | `OTEL_TRACES_URL`, `OTEL_METRICS_URL` | Địa chỉ OTLP HTTP nhận trace và metric; `prod` không có giá trị mặc định |
@@ -399,4 +400,12 @@ docker run -e SPRING_PROFILES_ACTIVE=prod,api \
   oks-backend
 ```
 
-Schema phải được migrate trước: `api` và `worker` chỉ `validate`, và dừng ngay khi schema cũ hơn code. Vai trò `migrate` chưa có; hiện tại thêm vào một lần chạy `-e OKS_PLATFORM_FLYWAY_MODE=migrate -e SPRING_FLYWAY_USER=oks_migrator -e SPRING_FLYWAY_PASSWORD=...`.
+Schema phải được migrate trước: `api` và `worker` chỉ `validate`, và dừng ngay khi schema cũ hơn code. Mỗi lần deploy, chạy vai trò `migrate` cho xong rồi mới khởi động `api` và `worker`:
+
+```bash
+docker run --rm -e SPRING_PROFILES_ACTIVE=prod,migrate \
+  -e DB_URL=... -e DB_MIGRATOR_USERNAME=oks_migrator -e DB_MIGRATOR_PASSWORD=... \
+  oks-backend
+```
+
+`migrate` không mở cổng nào và không cần Valkey hay OpenTelemetry: nó chạy Flyway rồi thoát. Mã thoát `0` là thành công, khác `0` thì dừng deploy.
