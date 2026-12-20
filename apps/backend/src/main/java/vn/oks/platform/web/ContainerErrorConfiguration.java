@@ -9,7 +9,10 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 
-/** Puts {@link ProblemErrorReportValve} into Tomcat. */
+/**
+ * Puts {@link ProblemErrorReportValve} into Tomcat. The management port is a second Tomcat with a child context of its
+ * own, which only gets what is listed in {@code META-INF/spring/…ManagementContextConfiguration.imports}; this class is.
+ */
 @Configuration(proxyBeanMethods = false)
 class ContainerErrorConfiguration {
 

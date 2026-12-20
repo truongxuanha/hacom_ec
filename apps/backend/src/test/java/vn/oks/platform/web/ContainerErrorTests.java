@@ -15,6 +15,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalManagementPort;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
@@ -38,6 +39,9 @@ class ContainerErrorTests {
 
     @LocalServerPort
     private int port;
+
+    @LocalManagementPort
+    private int managementPort;
 
     @Autowired
     private JsonMapper json;
@@ -90,7 +94,7 @@ class ContainerErrorTests {
                 ? "GET /api/v1/x HTTP/1.1\r\nX-Large: " + "a".repeat(20_000)
                 : "GET " + target + " HTTP/1.1";
 
-        String response = sendRaw(request);
+        String response = sendRaw(port, request);
 
         assertThat(response)
                 .startsWith("HTTP/1.1 400")
@@ -119,6 +123,34 @@ class ContainerErrorTests {
         problem(response, 429, "platform.rate-limited");
     }
 
+    /**
+     * The management port is a second web server with a context of its own, which does not take the error handling of
+     * the first one by itself.
+     */
+    @ParameterizedTest
+    @CsvSource({
+        // Refused like every path that no rule allows, not "not found".
+        "GET, /actuator/nothing, 403, platform.forbidden",
+        "GET, /actuator//health, 400, platform.malformed-request",
+        "PROPFIND, /actuator/health, 400, platform.malformed-request"
+    })
+    void managementPortErrorIsAProblem(String method, String path, int status, String code) {
+        ResponseEntity<String> response = send(managementPort, HttpMethod.valueOf(method), path);
+
+        problem(response, status, code);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/actuator%2Fhealth", "/actuator/%zz"})
+    void managementPortConnectorRejectionIsAProblem(String target) throws IOException {
+        String response = sendRaw(managementPort, "GET " + target + " HTTP/1.1");
+
+        assertThat(response)
+                .startsWith("HTTP/1.1 400")
+                .containsIgnoringCase("\r\nContent-Type: application/problem+json")
+                .doesNotContain("<html", "Tomcat", "Exception");
+    }
+
     private JsonNode problem(ResponseEntity<String> response, int status, String code) {
         assertThat(response.getStatusCode().value()).isEqualTo(status);
         assertThat(response.getHeaders().getContentType()).isEqualTo(MediaType.APPLICATION_PROBLEM_JSON);
@@ -130,7 +162,7 @@ class ContainerErrorTests {
         return problem;
     }
 
-    private String sendRaw(String request) throws IOException {
+    private String sendRaw(int port, String request) throws IOException {
         try (Socket socket = new Socket("localhost", port)) {
             socket.getOutputStream()
                     .write((request + "\r\nHost: localhost\r\nConnection: close\r\n\r\n").getBytes(US_ASCII));
@@ -139,6 +171,10 @@ class ContainerErrorTests {
     }
 
     private ResponseEntity<String> send(HttpMethod method, String path) {
+        return send(port, method, path);
+    }
+
+    private ResponseEntity<String> send(int port, HttpMethod method, String path) {
         // A URI, so the client sends the path exactly as written.
         return client().method(method)
                 .uri(URI.create("http://localhost:" + port + path))
