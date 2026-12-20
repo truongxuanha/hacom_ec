@@ -14,12 +14,14 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.Objects;
+import org.jobrunr.server.BackgroundJobServer;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
@@ -64,6 +66,9 @@ class TransactionalEnqueueTests {
     @Autowired
     private JdbcTemplate jdbc;
 
+    @Autowired
+    private ApplicationContext context;
+
     @DynamicPropertySource
     static void dashboardPort(DynamicPropertyRegistry registry) {
         registry.add("jobrunr.dashboard.port", () -> DASHBOARD_PORT);
@@ -79,6 +84,24 @@ class TransactionalEnqueueTests {
     @BeforeEach
     void probeTable() {
         FixtureTables.execAsMigrator("create table if not exists platform.job_probe(marker text primary key)");
+        FixtureTables.execAsMigrator("create table if not exists platform.job_business_probe(marker text primary key)");
+    }
+
+    @Test
+    void committedTransactionKeepsBothTheWriteAndItsJob() {
+        service.writeAndEnqueueAndCommit("both-commit");
+
+        assertThat(businessRowExists("both-commit")).isTrue();
+        assertThat(jobsMentioning("both-commit")).isOne();
+    }
+
+    @Test
+    void rolledBackTransactionKeepsNeitherTheWriteNorItsJob() {
+        assertThatThrownBy(() -> service.writeAndEnqueueAndRollback("both-rollback"))
+                .isInstanceOf(IllegalStateException.class);
+
+        assertThat(businessRowExists("both-rollback")).isFalse();
+        assertThat(jobsMentioning("both-rollback")).isZero();
     }
 
     @Test
@@ -114,11 +137,17 @@ class TransactionalEnqueueTests {
     }
 
     @Test
-    void recurringCleanupIsRegistered() {
+    void recurringCleanupIsRegisteredInVietnamTime() {
         assertThat(jdbc.queryForObject(
-                        "select count(*) from jobrunr.jobrunr_recurring_jobs where id = 'platform.idempotency-cleanup'",
-                        Integer.class))
-                .isOne();
+                        "select jobasjson from jobrunr.jobrunr_recurring_jobs where id = 'platform.idempotency-cleanup'",
+                        String.class))
+                .contains("\"zoneId\":\"Asia/Ho_Chi_Minh\"");
+    }
+
+    @Test
+    void jobServerRunsFiveJobsAtATimeUnlessToldOtherwise() {
+        assertThat(context.getBean(BackgroundJobServer.class).getServerStatus().getWorkerPoolSize())
+                .isEqualTo(5);
     }
 
     @Test
@@ -137,6 +166,11 @@ class TransactionalEnqueueTests {
         try (HttpClient client = HttpClient.newHttpClient()) {
             return client.send(request.build(), BodyHandlers.discarding()).statusCode();
         }
+    }
+
+    private boolean businessRowExists(String marker) {
+        String sql = "select count(*) from platform.job_business_probe where marker = ?";
+        return Objects.equals(jdbc.queryForObject(sql, Integer.class, marker), 1);
     }
 
     private boolean probeExists(String marker) {

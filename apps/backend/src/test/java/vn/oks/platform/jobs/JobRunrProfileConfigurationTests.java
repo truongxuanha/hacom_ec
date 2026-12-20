@@ -29,6 +29,18 @@ class JobRunrProfileConfigurationTests {
         assertThat(worker.getProperty("jobrunr.dashboard.password")).isEqualTo("${JOBRUNR_DASHBOARD_PASSWORD}");
     }
 
+    /** Each running job may hold a DB connection, and the pool has 10 (DB_POOL_SIZE). */
+    @Test
+    void workerCountComesFromTheEnvironmentAndDefaultsToFive() {
+        String property = "jobrunr.background-job-server.worker-count";
+        runner.withPropertyValues("spring.profiles.active=prod,worker")
+                .run(context -> assertThat(context.getEnvironment().getProperty(property))
+                        .isEqualTo("5"));
+        runner.withPropertyValues("spring.profiles.active=prod,worker", "JOBRUNR_WORKER_COUNT=8")
+                .run(context -> assertThat(context.getEnvironment().getProperty(property))
+                        .isEqualTo("8"));
+    }
+
     @Test
     void jobRunrNeverCreatesItsOwnTables() {
         runner.withPropertyValues("spring.profiles.active=prod,api").run(context -> {

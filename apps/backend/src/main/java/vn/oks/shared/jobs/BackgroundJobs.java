@@ -16,7 +16,8 @@ public interface BackgroundJobs {
      * Runs the job on a schedule, on one worker at a time. Scheduling an id again replaces its schedule and job.
      *
      * @param id unique name of the schedule, {@code <module>.<kebab-name>}
-     * @param cron five fields: minute, hour, day of month, month, day of week
+     * @param cron five fields: minute, hour, day of month, month, day of week; read in the time zone
+     *     {@code Asia/Ho_Chi_Minh}, whatever the zone of the server
      */
     void scheduleRecurring(String id, String cron, BackgroundJob job);
 }

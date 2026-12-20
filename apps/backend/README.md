@@ -382,6 +382,7 @@ Biến môi trường dùng ở staging/production:
 | `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` | Kết nối PostgreSQL của `api` và `worker` (user `oks_app`) |
 | `DB_MIGRATOR_USERNAME`, `DB_MIGRATOR_PASSWORD` | Chỉ cho vai trò `migrate` (user `oks_migrator`); không đưa cho `api`, `worker` |
 | `DB_POOL_SIZE` | Số kết nối tối đa mỗi instance (mặc định 10) |
+| `JOBRUNR_WORKER_COUNT` | Chỉ cho `worker`: số job chạy đồng thời (mặc định 5). Mỗi job đang chạy có thể giữ một kết nối, nên để thấp hơn `DB_POOL_SIZE` |
 | `VALKEY_URL` | Kết nối Valkey, ví dụ `redis://valkey:6379` (`rediss://` khi dùng TLS) |
 | `OTEL_TRACES_URL`, `OTEL_METRICS_URL` | Địa chỉ OTLP HTTP nhận trace và metric; `prod` không có giá trị mặc định |
 | `SERVER_PORT`, `MANAGEMENT_PORT` | Mặc định 8080 và 8081 |

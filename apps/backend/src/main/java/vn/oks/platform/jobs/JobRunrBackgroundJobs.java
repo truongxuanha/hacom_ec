@@ -2,6 +2,7 @@ package vn.oks.platform.jobs;
 
 import static org.jobrunr.scheduling.JobBuilder.aJob;
 
+import java.time.ZoneId;
 import org.jobrunr.scheduling.JobRequestScheduler;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
@@ -20,6 +21,9 @@ import vn.oks.shared.jobs.BackgroundJobs;
 @Component
 class JobRunrBackgroundJobs implements BackgroundJobs {
 
+    /** Schedules follow the shop's clock, not the server's. */
+    private static final ZoneId ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+
     private final JobRequestScheduler scheduler;
     private final JsonMapper json;
 
@@ -37,7 +41,7 @@ class JobRunrBackgroundJobs implements BackgroundJobs {
     @Override
     @Transactional(propagation = Propagation.SUPPORTS)
     public void scheduleRecurring(String id, String cron, BackgroundJob job) {
-        scheduler.scheduleRecurrently(id, cron, request(job));
+        scheduler.scheduleRecurrently(id, cron, ZONE, request(job));
     }
 
     private DispatchJobRequest request(BackgroundJob job) {
