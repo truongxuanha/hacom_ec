@@ -24,6 +24,14 @@ class PasswordPolicyTests {
         assertAccepted(decomposed("ệ".repeat(200)));
     }
 
+    @Test
+    void comparesWithTheAddressHoweverItsLettersWereTyped() {
+        Email vietnamese = Email.of(Normalizer.normalize("nguyễnthịhồng@oks.vn", Normalizer.Form.NFC));
+
+        assertThatThrownBy(() -> PasswordPolicy.check(decomposed("nguyễnthịhồng"), vietnamese))
+                .isInstanceOf(DomainException.class);
+    }
+
     /** Composing a long run of marks takes quadratic time, so what no password can be is left as it is. */
     @Test
     void doesNotComposeWhatIsFarTooLong() {

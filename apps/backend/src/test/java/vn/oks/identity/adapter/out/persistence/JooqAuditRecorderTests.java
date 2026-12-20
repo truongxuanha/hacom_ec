@@ -20,6 +20,7 @@ import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.firewall.StrictHttpFirewall;
 import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -142,6 +143,22 @@ class JooqAuditRecorderTests {
 
         assertThat(row().getIp()).isEqualTo("203.0.113.7");
         assertThat(row().getUserAgent()).isEqualTo("a".repeat(512));
+    }
+
+    /** The firewall refuses to hand out a header with control characters; the action must be recorded all the same. */
+    @Test
+    void anUnreadableUserAgentDoesNotStopTheRecord() {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/v1/auth/login");
+        request.setRemoteAddr("203.0.113.7");
+        // How the UTF-8 bytes of a Vietnamese letter arrive, since Tomcat reads headers as ISO-8859-1.
+        request.addHeader("User-Agent", "client-\u00c4\u0091");
+        RequestContextHolder.setRequestAttributes(
+                new ServletRequestAttributes(new StrictHttpFirewall().getFirewalledRequest(request)));
+
+        audit.record(entry());
+
+        assertThat(row().getUserAgent()).isNull();
+        assertThat(row().getIp()).isEqualTo("203.0.113.7");
     }
 
     @Test

@@ -12,6 +12,7 @@ import java.util.regex.Pattern;
 import org.jooq.DSLContext;
 import org.jooq.JSONB;
 import org.jspecify.annotations.Nullable;
+import org.springframework.security.web.firewall.RequestRejectedException;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -95,7 +96,14 @@ class JooqAuditRecorder implements AuditRecorder {
     }
 
     private static @Nullable String userAgent(HttpServletRequest request) {
-        String header = request.getHeader("User-Agent");
+        String header;
+        try {
+            header = request.getHeader("User-Agent");
+        } catch (RequestRejectedException e) {
+            // Spring Security's firewall does not hand out a value with control characters, which UTF-8 read as
+            // ISO-8859-1 easily has. What a client puts in a header must not decide whether the action is recorded.
+            return null;
+        }
         return header == null || header.length() <= MAX_USER_AGENT ? header : header.substring(0, MAX_USER_AGENT);
     }
 }
