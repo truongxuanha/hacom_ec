@@ -100,6 +100,9 @@ final class TwoLevelCache extends AbstractValueAdaptingCache {
         }
         if (existing.stamp() == null) {
             local.synchronous().put(text, toStoreValue(value));
+        } else {
+            // As after put: left to Valkey, and a later caller must not wait for a load that began before this.
+            dropLocal(text);
         }
         return null;
     }

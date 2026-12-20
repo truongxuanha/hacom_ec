@@ -25,7 +25,8 @@
  * <li>When the shape of a cached type changes incompatibly, rename the cache: old and new instances of a rolling deploy
  * would otherwise read each other's entries.</li>
  * <li>A key is a string, a value with a {@code toString} of its own that tells different keys apart, or parts: several
- * arguments, a record, a collection, a map.</li>
+ * arguments, a record, a collection, a map. Methods that share a cache name have to mean the same thing by a key: a
+ * list argument and several arguments with the same elements give the same one.</li>
  * </ul>
  */
 @NullMarked

@@ -420,6 +420,21 @@ class TwoLevelCacheTests {
 
     @Test
     void aCallerAfterAnEvictionDoesNotWaitForTheLoadItOvertook() throws Exception {
+        assertThat(readAfterAWriteDuringALoad(() -> cache.evict(key))).isEqualTo("loaded");
+    }
+
+    @Test
+    void aCallerAfterAPutIfAbsentDoesNotWaitForTheLoadItOvertook() throws Exception {
+        assertThat(readAfterAWriteDuringALoad(
+                        () -> assertThat(cache.putIfAbsent(key, "put")).isNull()))
+                .isEqualTo("put");
+    }
+
+    /**
+     * What a caller gets who arrives after {@code write}, while a load begun before it is still running; its own loader
+     * would answer "loaded".
+     */
+    private @Nullable String readAfterAWriteDuringALoad(Runnable write) throws Exception {
         CountDownLatch loading = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
 
@@ -430,17 +445,18 @@ class TwoLevelCacheTests {
                 return "stale";
             }));
             assertThat(loading.await(10, SECONDS)).isTrue();
-            cache.evict(key);
-            Future<String> second = executor.submit(() -> cache.get(key, counting("fresh")));
+            write.run();
+            Future<String> second = executor.submit(() -> cache.get(key, counting("loaded")));
+            String seen;
             try {
-                assertThat(second.get(5, SECONDS)).isEqualTo("fresh");
+                seen = second.get(5, SECONDS);
             } finally {
                 release.countDown();
             }
             assertThat(first.get()).isEqualTo("stale");
+            assertThat(cache.get(key, counting("later"))).isEqualTo(seen);
+            return seen;
         }
-
-        assertThat(cache.get(key, counting("later"))).isEqualTo("fresh");
     }
 
     /** A copy kept by the writer could outlive a later write whose message came in before it was kept. */
