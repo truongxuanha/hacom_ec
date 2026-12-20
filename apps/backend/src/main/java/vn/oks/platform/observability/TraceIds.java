@@ -5,6 +5,7 @@ import io.micrometer.tracing.Tracer;
 import java.util.Optional;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
+import vn.oks.shared.observability.TraceContext;
 
 /**
  * Reads the trace id of the current request or job, so error responses, audit records and logs can quote the same id
@@ -14,7 +15,7 @@ import org.springframework.stereotype.Component;
  * and {@link #current()} is empty instead of the application failing to start.
  */
 @Component
-public class TraceIds {
+public class TraceIds implements TraceContext {
 
     private final ObjectProvider<Tracer> tracer;
 
@@ -25,6 +26,7 @@ public class TraceIds {
     /**
      * The id of the span active on the calling thread, as 32 lowercase hex characters, or empty outside a traced scope.
      */
+    @Override
     public Optional<String> current() {
         Tracer available = tracer.getIfAvailable();
         if (available == null) {
