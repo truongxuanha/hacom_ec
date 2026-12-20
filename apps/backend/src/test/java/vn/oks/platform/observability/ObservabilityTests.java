@@ -14,8 +14,6 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.logging.LoggingSystem;
-import org.springframework.boot.logging.LoggingSystemProperty;
 import org.springframework.boot.micrometer.metrics.test.autoconfigure.AutoConfigureMetrics;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -27,6 +25,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.web.client.RestClient;
 import vn.oks.TestcontainersConfiguration;
+import vn.oks.testsupport.TestLogging;
 
 /**
  * Observability wiring of a running api instance: trace ids in structured logs, health groups and the Prometheus
@@ -54,22 +53,13 @@ class ObservabilityTests {
      */
     @BeforeAll
     static void reconfigureLoggingFromThisContext() {
-        resetLogging();
+        TestLogging.reset();
     }
 
     /** Hand logging back, so the next context to start applies its own (plain text) format again. */
     @AfterAll
     static void releaseLoggingConfiguration() {
-        resetLogging();
-    }
-
-    /**
-     * Spring Boot copies the structured format into a system property that it never overwrites, so clearing it is part of
-     * letting the next context choose its own format.
-     */
-    private static void resetLogging() {
-        LoggingSystem.get(ObservabilityTests.class.getClassLoader()).cleanUp();
-        System.clearProperty(LoggingSystemProperty.CONSOLE_STRUCTURED_FORMAT.getEnvironmentVariableName());
+        TestLogging.reset();
     }
 
     @Autowired

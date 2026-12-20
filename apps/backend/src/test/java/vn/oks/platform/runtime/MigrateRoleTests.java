@@ -19,6 +19,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.exception.FlywayValidateException;
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -31,6 +32,7 @@ import org.springframework.core.type.classreading.MetadataReader;
 import org.springframework.core.type.classreading.MetadataReaderFactory;
 import vn.oks.OksApplication;
 import vn.oks.testsupport.TestContainers;
+import vn.oks.testsupport.TestLogging;
 
 /**
  * Starts the whole application the way a deployment does, each time against its own empty database: the
@@ -45,6 +47,12 @@ class MigrateRoleTests {
 
     private final AtomicInteger exitCode = new AtomicInteger(NOT_CALLED);
     private String database = "";
+
+    /** The prod contexts log as ECS; without this, classes that run later would inherit that format. */
+    @AfterAll
+    static void releaseLoggingConfiguration() {
+        TestLogging.reset();
+    }
 
     @BeforeEach
     void createDatabase() throws SQLException {
