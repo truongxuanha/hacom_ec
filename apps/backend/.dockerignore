@@ -1,4 +1,6 @@
-target/
+# Only the jar that was built (and tested) outside goes into the build context; the Dockerfile copies it.
+target/*
+!target/backend-*.jar
 .idea/
 .vscode/
 *.iml

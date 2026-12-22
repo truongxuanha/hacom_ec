@@ -411,10 +411,51 @@ Biến môi trường dùng ở staging/production:
 
 Profile `prod` tắt Swagger/OpenAPI và ghi log dạng JSON.
 
-## Build image
+## Image
+
+Image chứa đúng jar đã build và test bên ngoài, không build từ mã nguồn: bước sinh code jOOQ và bước test cần Docker, mà trong `docker build` thì không có Docker. Vì vậy build hai bước, trong `apps/backend`:
 
 ```bash
+$MVN package -DskipTests        # CI: dùng jar đã qua `verify`
 docker build -t oks-backend .
+```
+
+Dockerfile chạy được với cả builder thường (`DOCKER_BUILDKIT=0`) và BuildKit. `.dockerignore` chỉ cho `target/backend-*.jar` vào build context.
+
+Nội dung image:
+- Base `eclipse-temurin:25-jre`, chạy bằng user `app` (uid 999); file ứng dụng thuộc root, user `app` chỉ đọc.
+- Jar tách lớp (`-Djarmode=tools extract --layers`): thư viện, bản snapshot, mã của ứng dụng. **Không** dùng `--launcher`: ứng dụng chạy bằng `java -jar application.jar` với các thư viện là file jar trong `lib/`. AOT cache dùng được cả với launcher, nhưng lợi ít hơn (đo ở vai trò `migrate`: nhanh hơn 22% với launcher, 34% không launcher).
+- `JAVA_TOOL_OPTIONS`: heap theo giới hạn RAM của container (`MaxRAMPercentage=75`), dừng ngay khi hết bộ nhớ, và `-XX:AOTCache=/app/app.aot`. **Đặt lại `JAVA_TOOL_OPTIONS` khi chạy sẽ thay cả chuỗi này**: nhớ giữ `-XX:AOTCache=/app/app.aot`, nếu không JVM chạy không có cache mà không báo lỗi.
+
+### AOT cache của JVM
+
+Lúc build image có một lần chạy luyện (training run): ứng dụng khởi động với `-XX:AOTCacheOutput=/app/app.aot -Dspring.context.exit=onRefresh`, Spring dừng ứng dụng ngay khi context tạo xong, và JVM ghi các class đã nạp và liên kết vào `app.aot`. Các lần khởi động sau đọc file đó thay vì làm lại. Cache chỉ đúng với đúng các jar này, ở đúng đường dẫn này, trên đúng JVM này, nên nó được tạo ngay trong stage chạy của Dockerfile.
+
+Lần chạy luyện dùng profile `aot-training` cùng hai vai trò (`api,worker,aot-training`). Trong lúc build không có PostgreSQL, Valkey hay collector, và không có biến môi trường nào, nên profile `aot-training` (`application-aot-training.yml`) tự cấp mọi giá trị ứng dụng cần và không cho bean nào kết nối:
+- Flyway tắt; JobRunr dùng storage trong bộ nhớ (storage SQL mở kết nối ngay khi tạo bean), không bật job server và dashboard.
+- Spring Session dùng repository `default` (repository `indexed` bật listener container và subscribe vào Valkey khi context khởi động) và `configure-action: none`.
+- jOOQ được cho sẵn dialect `postgres` (nếu không Spring Boot mở một kết nối để hỏi database).
+- Tracing và OTLP metrics tắt.
+- Profile phải **đứng cuối** trong danh sách: profile đứng sau thắng, mà vai trò `worker` bật dashboard và job server.
+
+Thành phần duy nhất còn thử kết nối là `CacheInvalidationListener`: nó subscribe từ một thread riêng, và lặng lẽ bỏ cuộc khi Valkey không trả lời (cổng 1 bị từ chối ngay), nên không làm chậm hay làm hỏng lần chạy luyện. `AotTrainingProfileTests` giữ các điều trên: context refresh không cần database hay Valkey, và không có kết nối nào tới database.
+
+Phần của lần khởi động thật chưa có trong cache: mọi thứ chỉ chạy khi có kết nối thật (driver PostgreSQL, Flyway validate, Lettuce subscribe thành công).
+
+### Số đo thời gian khởi động
+
+Vai trò `api` profile `prod`, container Docker `--network host` trên máy dev, PostgreSQL và Valkey của `docker-compose.yml`, JDK `25.0.5`. Mỗi cặp chạy xen kẽ, cùng image; chỉ khác có hay không `-XX:AOTCache=/app/app.aot`. Con số là dòng `Started OksApplication in X seconds` của Spring (tính từ lúc JVM đã chạy, không gồm thời gian tạo container). Năm lần mỗi bên:
+
+| | Các lần đo (giây) | Trung vị |
+|---|---|---|
+| Có AOT cache | 3.906, 3.906, 3.951, 4.327, 4.795 | **3.951** |
+| Không có cache | 5.952, 5.978, 6.450, 6.700, 6.791 | **6.450** |
+
+Khởi động nhanh hơn khoảng 39% (trung vị). Cái giá: file `app.aot` nặng 127 MB (một lớp riêng của image; Docker báo cả image 220 MB), và mỗi lần build image phải chạy thêm lần luyện. Đo lại khi nâng Java, Spring Boot hoặc thêm thư viện lớn.
+
+Chạy `api` (vai trò `worker` tương tự, thêm `JOBRUNR_DASHBOARD_USERNAME` và `JOBRUNR_DASHBOARD_PASSWORD`):
+
+```bash
 docker run -e SPRING_PROFILES_ACTIVE=prod,api \
   -e DB_URL=... -e DB_USERNAME=... -e DB_PASSWORD=... \
   -e VALKEY_URL=redis://valkey:6379 \
