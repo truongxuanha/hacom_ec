@@ -1,0 +1,136 @@
+# Backend: build and test (verify), then build the image from the jar that passed verify, scan it and, on main, publish it.
+#
+# - Every third-party action is pinned by commit SHA; the comment names the release (Dependabot keeps both current).
+# - Nothing here needs a repository secret: the registry login uses the workflow's own GITHUB_TOKEN.
+# - The tests start their own PostgreSQL and Valkey (Testcontainers), so the job starts no service of its own. Do not add a
+#   Valkey on port 6380 here: a local profile run would read it instead of the test's unreachable address (RateLimitSwitchTests).
+name: backend
+
+on:
+  pull_request:
+    paths:
+      - "apps/backend/**"
+      # OpenApiContractTest compares the live document with this committed file.
+      - "apps/packages/api-client/openapi.json"
+      # The tests read the role script from here (TestContainers).
+      - "infra/**"
+      - ".github/workflows/backend.yml"
+  push:
+    branches: [main]
+    paths:
+      - "apps/backend/**"
+      - "apps/packages/api-client/openapi.json"
+      - "infra/**"
+      - ".github/workflows/backend.yml"
+
+permissions:
+  contents: read
+
+# A newer push to a pull request makes the older run pointless; a run on main is never cancelled (it may publish an image).
+concurrency:
+  group: backend-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+
+      # Format, NullAway, every test layer, architecture tests, coverage gate and the OpenAPI contract. The jOOQ code
+      # generation and the tests need Docker, which the runner has.
+      - name: Verify
+        working-directory: apps/backend
+        run: ./mvnw -B verify
+
+      # Reports are kept even when verify fails: that is when they are read.
+      - name: Upload test and coverage reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: backend-reports
+          path: |
+            apps/backend/target/surefire-reports
+            apps/backend/target/site/jacoco
+          retention-days: 14
+          if-no-files-found: warn
+
+      # The image job takes exactly this jar (the one that passed the tests), not a rebuilt one.
+      - name: Upload jar
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: backend-jar
+          path: apps/backend/target/backend-*.jar
+          retention-days: 7
+          if-no-files-found: error
+
+  image:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      # Only used on main, to publish the image; the pull request runs get a read-only token whatever is asked here.
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The Dockerfile copies target/backend-*.jar and cannot build from source (the jOOQ code generation needs Docker);
+      # its .dockerignore lets nothing else of target/ into the build context.
+      - name: Download the jar that passed verify
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: backend-jar
+          path: apps/backend/target
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # The build trains the JVM's AOT cache by starting the application once; that run needs no service and no secret.
+      # The image sets JAVA_TOOL_OPTIONS itself, so this workflow passes no build argument or variable.
+      - name: Build the image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: apps/backend
+          load: true
+          tags: oks-backend:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max,ignore-error=true
+
+      # Fails on a HIGH or CRITICAL finding that has a fix; the image is neither published nor kept when it does.
+      - name: Scan the image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: oks-backend:${{ github.sha }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: 1
+
+      - name: Log in to the container registry
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Publishes the image that was just scanned, under the commit it was built from. A registry path must be lower case.
+      - name: Push the image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          remote="ghcr.io/${GITHUB_REPOSITORY,,}/backend:${GITHUB_SHA}"
+          docker tag "oks-backend:${GITHUB_SHA}" "${remote}"
+          docker push "${remote}"

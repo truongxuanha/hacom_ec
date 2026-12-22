@@ -1,0 +1,58 @@
+# @oks/api-client: the generated types must match the committed OpenAPI document, typecheck, and the client's tests pass.
+# (That the document itself matches the backend is checked by the backend workflow: OpenApiContractTest.)
+#
+# - Every third-party action is pinned by commit SHA; the comment names the release (Dependabot keeps both current).
+# - pnpm comes from the "packageManager" field of the root package.json (no version here, so there is one place to bump).
+#   The Node images have no corepack, which is why this uses pnpm/action-setup and not "corepack enable".
+name: api-client
+
+on:
+  pull_request:
+    paths:
+      - "apps/packages/**"
+      - "package.json"
+      - "pnpm-*.yaml"
+      # The Node version comes from here.
+      - ".nvmrc"
+      - ".github/workflows/api-client.yml"
+  push:
+    branches: [main]
+    paths:
+      - "apps/packages/**"
+      - "package.json"
+      - "pnpm-*.yaml"
+      - ".nvmrc"
+      - ".github/workflows/api-client.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: api-client-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      # Generates src/schema.d.ts from openapi.json, fails if it differs from the committed file, then typechecks.
+      - name: Generate, compare with the committed file, typecheck
+        run: pnpm -F @oks/api-client check
+
+      - name: Test
+        run: pnpm -F @oks/api-client test
