@@ -3,9 +3,13 @@
 #   ./mvnw package        (CI: the jar that passed ./mvnw verify)
 #   docker build -t oks-backend .
 # Works with both the classic builder and BuildKit.
+#
+# Both stages use the same base image, pinned by the digest of its multi-architecture index (the tag alone moves whenever
+# the publisher rebuilds it, so two builds of one commit could differ). Dependabot (docker ecosystem, .github/dependabot.yml)
+# moves the tag and the digest together. By hand: docker pull eclipse-temurin:25-jre, and take the "Digest:" line it prints.
 
 # Stage 1: split the jar into layers (dependencies change rarely, the application's own code on every commit).
-FROM eclipse-temurin:25-jre AS extract
+FROM eclipse-temurin:25-jre@sha256:daac5882d913911e9e6a8636545b89fa774963a97a2f18f57825d288246ff15a AS extract
 WORKDIR /build
 COPY target/backend-*.jar application.jar
 # No --launcher: the JVM's AOT cache can only describe classes it loads from jar files on the class path, and Spring Boot's
@@ -14,7 +18,7 @@ COPY target/backend-*.jar application.jar
 RUN java -Djarmode=tools -jar application.jar extract --layers --destination extracted
 
 # Stage 2: JRE only, non-root user.
-FROM eclipse-temurin:25-jre
+FROM eclipse-temurin:25-jre@sha256:daac5882d913911e9e6a8636545b89fa774963a97a2f18f57825d288246ff15a
 RUN groupadd --system app && useradd --system --gid app --no-create-home app
 WORKDIR /app
 # Least-changing layer first. The files stay owned by root and read-only to the application. (The spring-boot-loader layer

@@ -619,7 +619,7 @@ docker build -t oks-backend .
 Dockerfile chạy được với cả builder thường (`DOCKER_BUILDKIT=0`) và BuildKit. `.dockerignore` chỉ cho `target/backend-*.jar` vào build context.
 
 Nội dung image:
-- Base `eclipse-temurin:25-jre`, chạy bằng user `app` (uid 999); file ứng dụng thuộc root, user `app` chỉ đọc.
+- Base `eclipse-temurin:25-jre`, ghim bằng digest của index đa kiến trúc (`@sha256:...` ở cả hai `FROM`: build lại cùng commit cho cùng base). Dependabot (docker) đổi tag và digest cùng lúc; làm tay thì `docker pull eclipse-temurin:25-jre` rồi lấy dòng `Digest:`. Chạy bằng user `app` (uid 999); file ứng dụng thuộc root, user `app` chỉ đọc.
 - Jar tách lớp (`-Djarmode=tools extract --layers`): thư viện, bản snapshot, mã của ứng dụng. **Không** dùng `--launcher`: ứng dụng chạy bằng `java -jar application.jar` với các thư viện là file jar trong `lib/`. AOT cache dùng được cả với launcher, nhưng lợi ít hơn (đo ở vai trò `migrate`: nhanh hơn 22% với launcher, 34% không launcher). Spec 14.2 ghi `--launcher`; mục đích của nó là khởi động nhanh, nên lựa chọn đã đo thắng. Đừng đổi lại theo chữ của spec.
 - `JAVA_TOOL_OPTIONS`: heap theo giới hạn RAM của container (`MaxRAMPercentage=75`), dừng ngay khi hết bộ nhớ, và `-XX:AOTCache=/app/app.aot`. **Đặt lại `JAVA_TOOL_OPTIONS` khi chạy sẽ thay cả chuỗi này**: nhớ giữ `-XX:AOTCache=/app/app.aot`, nếu không JVM chạy không có cache mà không báo lỗi.
 
