@@ -13,6 +13,8 @@ Mọi giá trị trong ví dụ (`<...>`, `example.com`) là chỗ giữ chỗ. 
 
 ## 1. Thứ tự deploy
 
+Môi trường mới thì tạo role và database trước ([mục ngay dưới](#tạo-role-và-database-ở-production)). Mỗi lần deploy:
+
 1. Chạy `migrate` cho xong (mã thoát `0`).
 2. Rồi mới khởi động hoặc thay `api` và `worker`.
 
@@ -26,6 +28,55 @@ docker run --rm -e SPRING_PROFILES_ACTIVE=prod,migrate \
 - `api` và `worker` ở `prod` chỉ `validate` schema, bằng user `oks_app` (chỉ có DML). Khởi động khi schema cũ hơn code thì dừng ngay. Vì vậy một instance mới không bao giờ chạy trên schema thiếu.
 - Rolling deploy: migration phải tương thích ngược với bản code đang chạy (expand → migrate → contract, technical-design mục 9.5). Migration đã chạy ở môi trường thật thì không sửa.
 - Thêm vai trò (`identity.roles`): **deploy code biết vai trò đó trước**, rồi mới gán cho người dùng. Instance cũ đọc phải vai trò lạ sẽ lỗi (`RoleCode.valueOf`).
+
+### Tạo role và database ở production
+
+Làm **một lần cho mỗi môi trường, trước lần `migrate` đầu tiên**. `infra/postgres/init/01-roles.sql` chỉ dành cho máy dev và test (mật khẩu của nó nằm trong file, và Docker chỉ chạy nó ở lần khởi động đầu của volume trống): ở production không dùng. Backend không tự tạo role hay database; người vận hành PostgreSQL làm, bằng superuser hoặc tài khoản quản trị có `CREATEROLE` và `CREATEDB`.
+
+```sql
+-- Bốn câu của 01-roles.sql. Ở đó là ALTER DATABASE vì image PostgreSQL đã tạo sẵn database oks.
+CREATE ROLE oks_migrator LOGIN PASSWORD '<mật-khẩu-migrator>';
+CREATE ROLE oks_app LOGIN PASSWORD '<mật-khẩu-app>';
+CREATE DATABASE oks OWNER oks_migrator;
+GRANT CONNECT ON DATABASE oks TO oks_app;
+```
+
+- Không role nào cần `SUPERUSER`, `CREATEDB` hay `CREATEROLE`. Đã chạy `prod,migrate` bằng image trên PostgreSQL 18.7 với hai role thường như trên: mã thoát `0`, ba schema, `pg_trgm` và đủ quyền.
+- Mật khẩu là giá trị giữ chỗ: sinh ngẫu nhiên, đặt trong nơi giữ secret của hạ tầng. `oks_migrator` chỉ đưa cho bước `migrate`; `oks_app` đưa cho `api` và `worker` (bảng ở mục 2).
+- Nếu user của ứng dụng không tên `oks_app`, đặt `DB_APP_ROLE` cho bước `migrate`: câu `GRANT` trong migration dùng biến đó (`spring.flyway.placeholders.app_role`).
+
+**`oks_migrator` phải là chủ của database.** Flyway tạo các schema `platform`, `identity`, `jobrunr` (`spring.flyway.schemas`), và migration đầu tiên chạy `CREATE EXTENSION pg_trgm SCHEMA public`: cả hai cần quyền `CREATE` trên database, mà chủ database có sẵn. Đã thử với database do `postgres` làm chủ: `migrate` thoát mã `1` ngay ở bước tạo schema, `permission denied for database <tên>`.
+
+**Mọi migration, từ cái đầu tiên, phải chạy bằng đúng role `oks_migrator`.** Migration đầu (`V2026_12_19_0900__platform_baseline.sql`) chạy `ALTER DEFAULT PRIVILEGES IN SCHEMA ... GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO oks_app` (và quyền trên sequence). Câu này chỉ áp cho đối tượng do **chính role đã chạy nó** tạo sau đó. Hệ quả, đã thử trên PostgreSQL 18.7:
+- Một bảng được tạo bằng role khác (ví dụ chạy `migrate` bằng `postgres` cho một migration sau này) không có quyền nào cho `oks_app`: truy vấn đầu tiên chạm bảng đó, `api` lỗi `permission denied for table <tên>`. Kiểm bằng câu SQL ở dưới.
+- Chạy cả chuỗi migration bằng `postgres` trên database trống thì chạy được, nhưng schema và bảng thuộc `postgres` thay vì `oks_migrator`; `01-roles.sql`, README và các test đều giả định chủ là `oks_migrator`, và một migration sau chạy bằng `oks_migrator` không còn là chủ để sửa chúng. Đừng làm vậy.
+
+**`oks_app` được và không được** (từ `01-roles.sql`, các migration và `DatabaseRolesTests`; đã thử bằng chính role này):
+- Được: kết nối; `USAGE` trên `platform`, `identity`, `jobrunr`; `SELECT, INSERT, UPDATE, DELETE` trên bảng của ba schema và `USAGE, SELECT` trên sequence (default privileges); `SELECT` trên `platform.flyway_schema_history` (đọc lúc khởi động để `validate`, không bao giờ ghi); dùng hàm của `pg_trgm` trong `public`.
+- Không được: `CREATE` bảng ở `platform`, `identity`, `jobrunr`, `public` (`permission denied for schema ...`); `CREATE SCHEMA` (`permission denied for database ...`); `CREATE EXTENSION`; `DROP` hay `TRUNCATE` bảng; ghi vào `platform.flyway_schema_history`; `UPDATE` hay `DELETE` trên `identity.audit_log` (migration `V2026_12_19_1020` thu hồi hai quyền này: bảng chỉ thêm).
+
+**Kiểm sau lần `migrate` đầu tiên (và khi nghi ngờ).** Bằng `oks_migrator` (hoặc superuser), kết nối vào database `oks`:
+
+```sql
+-- Chủ database: oks_migrator.
+SELECT pg_get_userbyid(datdba) AS database_owner FROM pg_database WHERE datname = current_database();
+-- Ba dòng, chủ đều là oks_migrator.
+SELECT nspname, pg_get_userbyid(nspowner) AS owner FROM pg_namespace
+WHERE nspname IN ('platform', 'identity', 'jobrunr') ORDER BY nspname;
+-- Phải trả 0 dòng: bảng không do oks_migrator tạo, hoặc oks_app không đọc được.
+SELECT schemaname || '.' || tablename AS wrong_table, tableowner FROM pg_tables
+WHERE schemaname IN ('platform', 'identity', 'jobrunr')
+  AND (tableowner <> 'oks_migrator'
+       OR NOT has_table_privilege('oks_app', format('%I.%I', schemaname, tablename), 'SELECT'));
+```
+
+Rồi bằng `oks_app`: câu đầu phải trả một số, câu sau phải lỗi `permission denied for schema platform`.
+
+```bash
+psql "postgresql://oks_app@<host>:5432/oks" \
+  -c "SELECT count(*) FROM platform.flyway_schema_history" \
+  -c "CREATE TABLE platform.must_fail(id int)"
+```
 
 ## 2. Biến môi trường theo vai trò
 

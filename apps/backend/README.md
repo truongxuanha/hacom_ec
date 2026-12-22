@@ -73,6 +73,8 @@ PostgreSQL có hai user, do `infra/postgres/init/01-roles.sql` tạo ở lần k
 - `oks_migrator`: sở hữu database và mọi schema; Flyway dùng user này.
 - `oks_app`: chỉ có quyền DML; ứng dụng dùng user này.
 
+Script đó chỉ dành cho máy dev và test. Ở production, người vận hành PostgreSQL tự tạo hai role và database (database phải do `oks_migrator` làm chủ, và mọi migration phải chạy bằng role đó): xem [runbook, Tạo role và database ở production](../../docs/runbook.md#tạo-role-và-database-ở-production).
+
 Sửa script khởi tạo hoặc muốn làm lại database từ đầu: `docker compose down -v` (xóa volume), rồi `docker compose up -d --wait`.
 
 ```bash
