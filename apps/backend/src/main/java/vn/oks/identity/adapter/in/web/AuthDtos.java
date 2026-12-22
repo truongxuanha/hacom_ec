@@ -1,5 +1,7 @@
 package vn.oks.identity.adapter.in.web;
 
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.media.Schema.RequiredMode;
 import jakarta.validation.constraints.NotBlank;
 import java.util.List;
 import java.util.UUID;
@@ -37,15 +39,20 @@ public final class AuthDtos {
         }
     }
 
-    /** The signed-in user as shown to themselves. */
+    /**
+     * The signed-in user as shown to themselves. Every member is always there, which the schema says with
+     * {@code REQUIRED}: without it the generated client types each one as possibly missing.
+     */
     public record MeResponse(
-            UUID id,
-            String email,
-            String displayName,
-            List<String> roles,
-            List<String> permissions,
-            boolean passwordChangeRequired) {}
+            @Schema(requiredMode = RequiredMode.REQUIRED) UUID id,
+            @Schema(requiredMode = RequiredMode.REQUIRED) String email,
+            @Schema(requiredMode = RequiredMode.REQUIRED) String displayName,
+            @Schema(requiredMode = RequiredMode.REQUIRED) List<String> roles,
+            @Schema(requiredMode = RequiredMode.REQUIRED) List<String> permissions,
+            @Schema(requiredMode = RequiredMode.REQUIRED) boolean passwordChangeRequired) {}
 
     /** The CSRF token for the header of the next write. The same value is in the {@code XSRF-TOKEN} cookie. */
-    public record CsrfResponse(String headerName, String token) {}
+    public record CsrfResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED) String headerName,
+            @Schema(requiredMode = RequiredMode.REQUIRED) String token) {}
 }
