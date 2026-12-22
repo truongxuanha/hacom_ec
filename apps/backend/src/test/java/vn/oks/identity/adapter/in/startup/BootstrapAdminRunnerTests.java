@@ -8,17 +8,22 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.ConfigurableApplicationContext;
 import vn.oks.OksApplication;
 import vn.oks.identity.application.command.BootstrapAdmin;
 import vn.oks.identity.domain.IdentityErrorCode;
+import vn.oks.identity.domain.UserId;
 import vn.oks.shared.error.DomainException;
 import vn.oks.shared.runtime.ApiRole;
 import vn.oks.testsupport.FreshDatabase;
@@ -29,6 +34,7 @@ import vn.oks.testsupport.WithoutTestClasses;
  * Starts the whole application against a database of its own that has no data at all, and hands it the variables a
  * deployment would. The mapping of the variables, the lock, the transaction and the schema are all the real ones.
  */
+@ExtendWith(OutputCaptureExtension.class)
 class BootstrapAdminRunnerTests {
 
     private static final String PASSWORD = "correct horse battery";
@@ -61,6 +67,43 @@ class BootstrapAdminRunnerTests {
             assertThat(database.query("select action || ' ' || actor_type from identity.audit_log"))
                     .containsExactly("identity.bootstrap-admin-created SYSTEM");
         }
+    }
+
+    /** The logs of a deployment are shipped to a log store: the address of an account does not belong in them. */
+    @Test
+    void theLogNamesTheNewAdministratorByIdAndNotByAddress(CapturedOutput output) throws SQLException {
+        String address = "log.owner@oks.vn";
+
+        try (ConfigurableApplicationContext ignored = start(variables(address, PASSWORD, "Owner"))) {
+            String id = database.query("select id::text from identity.users").getFirst();
+            assertThat(lineAbout(output, "first administrator"))
+                    .contains(id)
+                    .contains("was created")
+                    .doesNotContain(address)
+                    .doesNotContain("log.owner");
+        }
+    }
+
+    @Test
+    void theLogOfASettingThatIsIgnoredOrRefusedNeverHoldsTheAddress(CapturedOutput output) throws SQLException {
+        try (ConfigurableApplicationContext ignored = start(variables("first@oks.vn", PASSWORD, "First"))) {
+            assertThat(database.query("select count(*) from identity.users")).containsExactly("1");
+        }
+
+        // Users exist: the settings are ignored.
+        try (ConfigurableApplicationContext ignored = start(variables("ignored.person@oks.vn", PASSWORD, "Second"))) {
+            assertThat(lineAbout(output, "settings of the first administrator")).doesNotContain("ignored.person");
+        }
+        assertThat(output.getAll()).doesNotContain("ignored.person");
+
+        // No users: a refused address and a refused password stop the start.
+        FreshDatabase empty = FreshDatabase.create();
+        database = empty;
+        assertThatThrownBy(() -> start(variables("refused.person", PASSWORD, "Third")))
+                .isInstanceOf(DomainException.class);
+        assertThatThrownBy(() -> start(variables("weak.person@oks.vn", "tiny pw", "Fourth")))
+                .isInstanceOf(DomainException.class);
+        assertThat(output.getAll()).doesNotContain("refused.person").doesNotContain("weak.person");
     }
 
     @Test
@@ -153,7 +196,7 @@ class BootstrapAdminRunnerTests {
                 ExecutorService threads = Executors.newFixedThreadPool(2)) {
             BootstrapAdmin bootstrap = context.getBean(BootstrapAdmin.class);
             CyclicBarrier together = new CyclicBarrier(2);
-            List<Future<Boolean>> results = new ArrayList<>();
+            List<Future<Optional<UserId>>> results = new ArrayList<>();
             for (String email : List.of("one@oks.vn", "two@oks.vn")) {
                 results.add(threads.submit(() -> {
                     together.await();
@@ -162,8 +205,8 @@ class BootstrapAdminRunnerTests {
             }
 
             List<Boolean> made = new ArrayList<>();
-            for (Future<Boolean> result : results) {
-                made.add(result.get());
+            for (Future<Optional<UserId>> result : results) {
+                made.add(result.get().isPresent());
             }
 
             assertThat(made).containsExactlyInAnyOrder(true, false);
@@ -179,6 +222,15 @@ class BootstrapAdminRunnerTests {
     @Test
     void onlyTheApiRoleBootstraps() {
         assertThat(BootstrapAdminRunner.class.getAnnotation(ApiRole.class)).isNotNull();
+    }
+
+    /** The one line of the output that holds the text, which has to be there. */
+    private static String lineAbout(CapturedOutput output, String text) {
+        return output.getAll()
+                .lines()
+                .filter(line -> line.contains(text))
+                .findFirst()
+                .orElseThrow();
     }
 
     private static Map<String, String> variables(String email, String password, String name) {

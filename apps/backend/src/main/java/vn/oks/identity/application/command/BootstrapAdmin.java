@@ -1,6 +1,7 @@
 package vn.oks.identity.application.command;
 
 import java.util.Map;
+import java.util.Optional;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionOperations;
 import vn.oks.identity.application.port.out.PasswordHasher;
@@ -42,14 +43,14 @@ public class BootstrapAdmin {
      * usually left set after the first start, and then they are no reason to fail, whatever they hold.
      *
      * @param password the first password; the administrator has to change it at the first sign-in
-     * @return whether an administrator was made
+     * @return the id of the administrator that was made, or empty when there was a user already
      * @throws DomainException {@link IdentityErrorCode#INVALID_EMAIL} or {@link IdentityErrorCode#WEAK_PASSWORD}
      */
-    public boolean execute(String email, String displayName, String password) {
-        Boolean made = transaction.execute(status -> {
+    public Optional<UserId> execute(String email, String displayName, String password) {
+        Optional<UserId> made = transaction.execute(status -> {
             users.lockBootstrap();
             if (users.anyUserExists()) {
-                return false;
+                return Optional.empty();
             }
             Email address = Email.of(email);
             PasswordPolicy.check(password, address);
@@ -67,8 +68,8 @@ public class BootstrapAdmin {
                             "user",
                             admin.id().value().toString(),
                             Map.of("email", address.value())));
-            return true;
+            return Optional.of(admin.id());
         });
-        return Boolean.TRUE.equals(made);
+        return made == null ? Optional.empty() : made;
     }
 }

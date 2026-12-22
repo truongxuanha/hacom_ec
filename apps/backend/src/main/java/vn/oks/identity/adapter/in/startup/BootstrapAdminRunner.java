@@ -39,12 +39,13 @@ class BootstrapAdminRunner implements ApplicationRunner {
             log.debug("No first administrator is configured");
             return;
         }
-        if (bootstrap.execute(email, settings.name(), password)) {
-            log.info(
-                    "The first administrator {} was created; the password has to be changed at the first sign-in",
-                    email);
-        } else {
-            log.info("There are users already: the settings of the first administrator are ignored");
-        }
+        // The logs go to a log store: they name the account by its id, never by its address.
+        bootstrap
+                .execute(email, settings.name(), password)
+                .ifPresentOrElse(
+                        id -> log.info(
+                                "The first administrator {} was created; the password has to be changed at the first sign-in",
+                                id.value()),
+                        () -> log.info("There are users already: the settings of the first administrator are ignored"));
     }
 }

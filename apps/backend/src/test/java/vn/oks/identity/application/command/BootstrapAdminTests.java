@@ -3,6 +3,7 @@ package vn.oks.identity.application.command;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import vn.oks.identity.application.command.RecordingAudit.Recorded;
@@ -26,11 +27,11 @@ class BootstrapAdminTests {
 
     @Test
     void createsAdminWhenNoUsers() {
-        boolean created = bootstrap.execute("  Owner@OKS.vn ", "Site Owner", PASSWORD);
+        Optional<UserId> created = bootstrap.execute("  Owner@OKS.vn ", "Site Owner", PASSWORD);
 
-        assertThat(created).isTrue();
         assertThat(users.count()).isEqualTo(1);
         User admin = users.findByEmail(Email.of("owner@oks.vn")).orElseThrow();
+        assertThat(created).contains(admin.id());
         assertThat(admin.email().value()).isEqualTo("owner@oks.vn");
         assertThat(admin.displayName()).isEqualTo("Site Owner");
         assertThat(admin.passwordHash()).isEqualTo("hash:" + PASSWORD);
@@ -71,9 +72,9 @@ class BootstrapAdminTests {
                 1));
         users.calls.clear();
 
-        boolean created = bootstrap.execute("owner@oks.vn", "Owner", PASSWORD);
+        Optional<UserId> created = bootstrap.execute("owner@oks.vn", "Owner", PASSWORD);
 
-        assertThat(created).isFalse();
+        assertThat(created).isEmpty();
         assertThat(users.count()).isEqualTo(1);
         assertThat(users.calls).containsExactly("lockBootstrap@in", "anyUserExists@in");
         assertThat(audit.recorded).isEmpty();
@@ -95,8 +96,8 @@ class BootstrapAdminTests {
                 null,
                 1));
 
-        assertThat(bootstrap.execute("owner@oks.vn", "Owner", "short")).isFalse();
-        assertThat(bootstrap.execute("not an address", "Owner", PASSWORD)).isFalse();
+        assertThat(bootstrap.execute("owner@oks.vn", "Owner", "short")).isEmpty();
+        assertThat(bootstrap.execute("not an address", "Owner", PASSWORD)).isEmpty();
     }
 
     @Test
