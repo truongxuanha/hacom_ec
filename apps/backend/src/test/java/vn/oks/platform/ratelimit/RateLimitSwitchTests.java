@@ -44,8 +44,13 @@ class RateLimitSwitchTests {
             .withInitializer(new ConfigDataApplicationContextInitializer())
             .withInitializer(
                     context -> context.getEnvironment().setConversionService(new ApplicationConversionService()))
-            // Nothing listens on port 1.
-            .withPropertyValues("spring.config.location=classpath:/", "VALKEY_URL=redis://localhost:1")
+            // Nothing listens on port 1. The address is also set as the property itself, not only through VALKEY_URL:
+            // the local profile sets spring.data.redis.url (the Valkey of docker-compose, port 6380), which wins over
+            // the placeholder and lets the login attempt through whenever that Valkey is running.
+            .withPropertyValues(
+                    "spring.config.location=classpath:/",
+                    "VALKEY_URL=redis://localhost:1",
+                    "spring.data.redis.url=redis://localhost:1")
             .withUserConfiguration(RateLimitConfiguration.class)
             .withBean(
                     ClientResources.class,
