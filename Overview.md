@@ -52,16 +52,16 @@ Hệ thống được thiết kế để **tối ưu hiệu năng và mở rộn
 | Website khách hàng | Next.js App Router, TypeScript |
 | UI | Tailwind CSS hoặc CSS modules; component tùy biến dựa trên prototype |
 | Admin CMS | React SPA (Vite + TypeScript + Refine + Ant Design), **đã chốt**; Nginx phục vụ file tĩnh |
-| Backend nghiệp vụ | Java 25 LTS (virtual threads), Spring Boot 4.x, Spring Modulith; một codebase chạy hai vai trò `api` và `worker` |
-| ORM | Spring Data JPA / Hibernate |
-| Database | PostgreSQL, Flyway migration |
+| Backend nghiệp vụ | Java 25 LTS (virtual threads), Spring Boot 4.x, Spring Modulith; một codebase chạy ba vai trò `api`, `worker` và `migrate` (chạy Flyway rồi thoát) |
+| ORM / truy cập dữ liệu | jOOQ (sinh code từ schema, SQL tường minh); không dùng JPA/Hibernate |
+| Database | PostgreSQL 18, Flyway migration; mỗi module một schema, hai user DB (`oks_migrator` chạy DDL, `oks_app` chỉ có DML) |
 | Bảo mật | Spring Security, phân quyền theo vai trò |
 | API | REST API, OpenAPI |
 | Cache | Cloudflare (gói Free) cache HTML, purge theo URL và theo tag cho thay đổi lan rộng; Next.js ISR với cache handler Redis; Caffeine (L1) + Redis (L2) phía Java |
-| Redis | Session admin, rate limit, cache L2, cache dùng chung giữa các instance Next.js |
+| Redis | Session admin, rate limit, cache L2, cache dùng chung giữa các instance Next.js. Dự án dùng Valkey 9.2 (tương thích Redis, license BSD) |
 | Tìm kiếm | Meilisearch cho storefront (tìm tức thì, chịu sai chính tả, facet); PostgreSQL pg_trgm làm fallback và cho admin |
 | AI (giai đoạn 2) | Spring AI hoặc OpenAI Java SDK |
-| Tác vụ nền | Outbox event (Spring Modulith Event Publication Registry) + JobRunr trên PostgreSQL; chạy ở vai trò `worker` |
+| Tác vụ nền | JobRunr trên PostgreSQL; job được tạo trong cùng transaction với dữ liệu nghiệp vụ và chạy ở vai trò `worker` (không dùng Event Publication Registry) |
 | Media | Cloudflare R2 hoặc S3 tương thích, CDN |
 | Web server | Nginx reverse proxy |
 | Deployment | Docker Compose trên VPS |
@@ -97,7 +97,7 @@ flowchart TD
 - Public storefront và admin có thể deploy độc lập, cùng sử dụng một backend.
 - Java là nguồn dữ liệu và nghiệp vụ chính; Next.js tập trung render UI, điều hướng và gọi API.
 - Chạy nền cho AI, import/export dữ liệu, xử lý ảnh và gửi thông báo; không kéo dài request của người dùng.
-- Thiết kế **Modular Monolith**: một backend, chia module theo nghiệp vụ. Spring Modulith kiểm tra ranh giới module tự động; module giao tiếp qua event lưu bền (outbox), nên có thể tách một module thành service sau này mà không viết lại.
+- Thiết kế **Modular Monolith**: một backend, chia module theo nghiệp vụ. Spring Modulith kiểm tra ranh giới module tự động; module giao tiếp qua API công khai của module hoặc event đồng bộ trong cùng transaction, việc nền được tạo thành job trong cùng transaction, nên có thể tách một module thành service sau này mà không viết lại.
 - Mọi service **stateless** (session, rate limit ở Redis; file ở object storage). Muốn tăng tải chỉ cần thêm instance.
 - HTML công khai giống nhau với mọi khách (giỏ RFQ, sau này là giỏ hàng, và sản phẩm đã lưu nằm phía client), nên phần lớn request được phục vụ thẳng từ cache Cloudflare.
 - Go-live trên một VPS; tách DB, thêm instance, read replica, tách Redis/Meilisearch theo ngưỡng đo được (mức 0–3 trong Technical Design), không phải sửa code nghiệp vụ.
@@ -109,7 +109,7 @@ hacom_ec/
 ├── apps/
 │   ├── storefront/           # Next.js website khách hàng
 │   ├── admin/                # Vite + React SPA quản trị
-│   ├── backend/              # Java Spring Boot (vai trò api / worker)
+│   ├── backend/              # Java Spring Boot (vai trò api / worker / migrate)
 │   │   └── src/main/java/vn/oks/
 │   │       ├── catalog/      # sản phẩm, danh mục, thương hiệu, thuộc tính
 │   │       ├── content/      # bài viết, trang tĩnh, banner, trang chủ
@@ -178,7 +178,7 @@ Các nhóm bảng chính:
 | Bài viết | articles, article_categories, article_revisions |
 | Trang chủ | home_sections, home_section_items, banners |
 | AI | ai_jobs, content_sources, content_reviews, publication_schedules |
-| Hệ thống | users, roles, permissions, audit_logs, event_publication (outbox), bảng của JobRunr |
+| Hệ thống | users, roles, permissions, audit_log, idempotency_keys, bảng của JobRunr (mỗi module một schema PostgreSQL) |
 | Định tuyến/SEO | slugs (slug duy nhất toàn site → loại trang + id), url_redirects |
 | Read model | Bảng denormalize cho từng trang storefront (ví dụ product_page_view) |
 | Migration | import_batches, import_errors, source_id_mappings |
@@ -208,8 +208,8 @@ Các thực thể dùng khóa nội bộ ổn định; lưu source ID từ Sapo 
 
 Khi quản trị cập nhật sản phẩm hoặc xuất bản bài viết:
 
-1. Spring Boot lưu dữ liệu, cập nhật read model và ghi event vào outbox trong **cùng một transaction**.
-2. Sau commit, listener ở vai trò `api` tạo job nền; worker chạy job đó và cập nhật index Meilisearch.
+1. Spring Boot lưu dữ liệu, cập nhật read model và tạo job nền (JobRunr) trong **cùng một transaction**: commit thì có job, rollback thì không.
+2. Worker lấy job đó và cập nhật index Meilisearch.
 3. Worker gọi Next.js làm hết hạn cache theo tag **ngay lập tức**, rồi gọi thẳng origin để render lại (warm-up) các URL bị ảnh hưởng.
 4. Sau đó worker mới purge Cloudflare: theo URL, hoặc theo tag với thay đổi lan rộng như menu. Nếu purge trước, edge sẽ lấy lại bản cũ từ Next.js.
 5. Mọi bước idempotent, có retry; khách nhận nội dung mới trong vài giây mà không cần build lại website.
@@ -344,7 +344,7 @@ Thứ tự: **dữ liệu và backend trước, storefront trước admin**. Sto
 | 4. Admin | 7–10 | Theo thứ tự: đăng nhập/phân quyền + hộp thư RFQ (bắt buộc trước go-live) → sản phẩm, danh mục, ảnh → bài viết, trang tĩnh, banner, trang chủ → import/export, audit log |
 | 5. QA, kiểm thử tải và go-live | 4–8 | Import phần chênh lệch cuối, đối soát, UAT, backup/restore, rollback, chuyển DNS |
 
-**Trạng thái (19/12/2026):** đã dựng khung `apps/backend` (Spring Boot 4.2, Java 25, Spring Modulith, Flyway, test với PostgreSQL thật). Bước 0 cần làm tiếp trước khi thiết kế schema sản phẩm.
+**Trạng thái (22/12/2026):** nền móng backend (`apps/backend`) đã dựng và qua build kiểm tra: Spring Boot 4.2, Java 25, Spring Modulith, jOOQ, schema theo module, Flyway chạy bằng vai trò `migrate`, lỗi RFC 9457, `ETag`/`If-Match`, idempotency, rate limit, job JobRunr tạo trong cùng transaction, cache hai tầng, OpenTelemetry, module `identity` (đăng nhập, đổi mật khẩu, audit log), `@oks/api-client`, image có AOT cache và CI. Chưa có schema và API nghiệp vụ nào (catalog, content, quotation...). Bước 0 cần làm tiếp trước khi thiết kế schema sản phẩm.
 
 **Tổng giai đoạn 1: khoảng 7–11 tuần** cho một lập trình viên. So với ước lượng trước, phần hiệu năng/scale (Meilisearch, cache ở edge, monitoring, kiểm thử tải) thêm khoảng 1–2 tuần, còn AI Content Studio chuyển sang giai đoạn 2. Một số việc có thể song song nếu có thêm nhân sự.
 

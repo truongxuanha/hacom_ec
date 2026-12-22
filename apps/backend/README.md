@@ -1,15 +1,19 @@
 # OKS backend
 
-Spring Boot 4.2 + Java 25, modular monolith (Spring Modulith). Một codebase chạy hai vai trò:
+Spring Boot 4.2 + Java 25, modular monolith (Spring Modulith). Một codebase, một image, chạy ba vai trò chọn bằng profile:
 
 | Vai trò | Profile | Việc |
 |---|---|---|
-| api | `api` | Phục vụ REST cho storefront và admin |
-| worker | `worker` | Chạy job nền: import, xử lý ảnh, đồng bộ search, purge cache |
+| api | `api` | Phục vụ REST cho storefront và admin; tạo job nhưng không chạy job |
+| worker | `worker` | Chạy job nền: import, xử lý ảnh, đồng bộ search, purge cache; mở dashboard JobRunr (cổng 8000) |
+| migrate | `migrate` | Chạy Flyway bằng user `oks_migrator` rồi thoát (không mở cổng). Chạy xong mới deploy `api` và `worker` |
 
-Ở máy dev, khi không đặt `SPRING_PROFILES_ACTIVE`, ứng dụng chạy profile mặc định `local,api,worker` (cả hai vai trò trong một tiến trình).
+Profile còn lại: môi trường `local` (máy dev) và `prod`; `aot-training` chỉ dùng lúc build image. Ở máy dev, khi không đặt `SPRING_PROFILES_ACTIVE`, ứng dụng chạy profile mặc định `local,api,worker` (cả hai vai trò trong một tiến trình).
 
-Thiết kế chi tiết: [docs/technical-design.md](../../docs/technical-design.md).
+Tài liệu liên quan:
+- Thiết kế và các quyết định kiến trúc (ADR): [docs/technical-design.md](../../docs/technical-design.md).
+- Vận hành (thứ tự deploy, biến môi trường theo vai trò, Valkey, proxy, mô hình đe dọa, CI, câu hỏi còn mở): [docs/runbook.md](../../docs/runbook.md).
+- Spec và plan của nền móng này: [spec](../../docs/superpowers/specs/2026-12-19-backend-foundation-design.md), [plan](../../docs/superpowers/plans/2026-12-19-backend-foundation.md).
 
 ## Lệnh build
 
@@ -31,6 +35,8 @@ Mọi lệnh Maven chạy trong `apps/backend`. Tài liệu này viết `$MVN` c
 `scripts/mvnw-docker.sh <đối số Maven…>` chạy `./mvnw` trong container `eclipse-temurin:25-jdk`:
 - Chạy bằng user của máy host, nên file trong `target/` và `~/.m2` không thuộc root.
 - Dùng chung `~/.m2` và Docker socket của máy, để Testcontainers tạo được container.
+- Chỉ chạy trên Linux (script dùng `stat -c` của GNU để lấy nhóm của Docker socket).
+- Container dùng mạng của máy host (`--network host`) nhưng **không nhận biến môi trường của shell**: biến đặt trước lệnh (`FOO=bar $MVN ...`) không tới được ứng dụng. Truyền giá trị bằng đối số Spring, ví dụ `-Dspring-boot.run.arguments="--spring.docker.compose.enabled=false --OKS_BOOTSTRAP_ADMIN_EMAIL=..."` (đối số `--TÊN=giá-trị` được dùng thay cho biến môi trường cùng tên trong `${TÊN}` của file cấu hình).
 
 Các lệnh thường dùng:
 
@@ -96,6 +102,36 @@ Không muốn dùng docker compose: chạy `TestOksApplication` (trong `src/test
 --management.opentelemetry.tracing.export.otlp.endpoint=http://localhost:4318/v1/traces
 ```
 
+### Admin đầu tiên và kịch bản smoke
+
+Chưa có user nào thì cần tạo admin đầu tiên từ biến môi trường (chỉ đọc khi database chưa có user; chi tiết ở [runbook](../../docs/runbook.md#3-admin-đầu-tiên)):
+
+```bash
+# Máy có JDK 25: đặt biến môi trường như thường
+OKS_BOOTSTRAP_ADMIN_EMAIL=admin@example.com OKS_BOOTSTRAP_ADMIN_PASSWORD='initial-password-123' ./mvnw spring-boot:run
+
+# Máy chỉ có Docker: biến không vào được container, truyền bằng đối số
+$MVN spring-boot:run '-Dspring-boot.run.arguments=--spring.docker.compose.enabled=false --OKS_BOOTSTRAP_ADMIN_EMAIL=admin@example.com --OKS_BOOTSTRAP_ADMIN_PASSWORD=initial-password-123'
+```
+
+`scripts/smoke-identity.sh <base-url> <email> <mật-khẩu-đầu> <mật-khẩu-mới>` kiểm luồng identity bằng `curl` (tiêu chí hoàn thành số 2 của spec). Nó chỉ cần `bash` và `curl`, in `OK`/`FAIL` cho từng bước và dừng ở bước `FAIL` đầu tiên với mã thoát `1`:
+
+```bash
+./scripts/smoke-identity.sh http://localhost:8080 admin@example.com 'initial-password-123' 'changed-password-456'
+```
+
+Các bước: lấy CSRF → đăng nhập (`passwordChangeRequired` là `true`) → `me` → đổi mật khẩu → `me` (`false`) → đăng xuất → `me` (`401`) → đăng nhập sai 5 lần (`401` mỗi lần) → đăng nhập đúng mật khẩu nhưng vẫn nhận `429` kèm `Retry-After`.
+
+Kịch bản **đổi mật khẩu của admin và khóa tài khoản đó 15 phút**, nên mỗi lần chạy cần database mới (`docker compose down -v`, rồi `docker compose up -d --wait`) và Valkey không còn bộ đếm của lần trước. Muốn mở khóa sớm: [runbook, mục 4](../../docs/runbook.md#4-đăng-nhập-chính-sách-khóa-tài-khoản-mở-khóa). Chạy lại trên database đã dùng thì bước đăng nhập đầu tiên `FAIL` và script gợi ý tạo lại database.
+
+### Xem trace và log
+
+Container `grafana/otel-lgtm` nhận OTLP ở cổng `4317`/`4318`; mở Grafana ở `http://localhost:3000` → Explore → nguồn Tempo, tìm `service.name = oks-backend` (ví dụ span `http post /api/v1/auth/login`). Ở `local` mọi request đều được lấy mẫu (`probability: 1.0`); ở `prod` là 10%.
+
+Log ở `local` là chữ thường dễ đọc. Để xem log JSON chuẩn ECS như ở `prod`, thêm `--logging.structured.format.console=ecs` (hoặc biến `LOGGING_STRUCTURED_FORMAT_CONSOLE=ecs`): mỗi dòng log trong một request có `trace.id` và `span.id`, và `trace.id` đó chính là mã trace trên Grafana. Đã kiểm: một dòng log của `POST /api/v1/auth/login` có `trace.id` trùng với trace của span đó trong Tempo.
+
+Cổng 3000 của máy host có thể đã bị chương trình khác dùng; khi đó `docker compose up` báo lỗi cho `otel-lgtm`. Chạy riêng `postgres` và `valkey` (`docker compose up -d --wait postgres valkey`) thì ứng dụng vẫn chạy, chỉ không có nơi nhận trace (nó thử gửi và bỏ qua lỗi).
+
 ## Test
 
 ```bash
@@ -113,8 +149,18 @@ $MVN verify
 - `PublicPostPatternsTests`: ứng dụng không khởi động khi module đăng ký pattern `POST` công khai quá rộng hoặc trỏ vào phần riêng tư.
 - `ContainerErrorTests`: lỗi không tới được Spring MVC (`sendError`, exception trong filter, firewall, connector của Tomcat), cũng chạy server thật.
 - `IdempotencyTests`, `ConcurrentIdempotencyTests`, `RequestFingerprintTests`: chống gửi trùng. Bản đồng thời chạy server thật và dùng `pg_stat_activity` để chứng minh request trùng đang chờ khóa của request đầu.
+- `RateLimitTests`, `RateLimitValkeyDownTests`, `RateLimitValkeyOutageTests`, `ClientIpTests`, `RateLimitSwitchTests`: hạn mức theo nhóm, fail-open/fail-closed khi Valkey ngừng, địa chỉ khách (kể cả `X-Forwarded-For` giả từ nguồn không tin cậy), công tắc khẩn.
+- `TransactionalEnqueueTests`, `ApiRoleDoesNotProcessJobsTests`, `JobRunrProfileConfigurationTests`, `DashboardCredentialsCheckTests`, `IdempotencyCleanupJobHandlerTests`: job tạo trong cùng transaction (commit thì có job, rollback thì không), vai trò `api` không chạy job, job dọn khóa idempotency.
+- `TwoLevelCacheTests`, `CrossProcessInvalidationTests`, `CacheOutageTests`, `CacheValkeyDownTests`: cache hai tầng, hủy L1 ở tiến trình khác trong vòng 1 giây, cache vẫn phục vụ khi Valkey ngừng.
+- `MigrateRoleTests`, `FlywayModeTests`, `DatabaseRolesTests`: vai trò `migrate` thoát mã `0`, `api` ở `prod` dừng khi schema cũ hơn code, `oks_app` chạy DDL bị từ chối.
+- `ObservabilityTests`, `OtelProfileConfigurationTests`, `TraceIdsTests`: `trace.id` trong log JSON, readiness và liveness, endpoint Prometheus ở cổng quản trị, cấu hình OTLP theo profile.
+- Package `vn.oks.identity`: test của domain, use case (không cần Spring), adapter jOOQ với PostgreSQL thật, và luồng web (`AuthFlowTests`, `PasswordFlowTests`, `SessionCookieTests` chạy server thật). `ValkeyLoginAttemptGuardTests` chứng minh bộ đếm đăng nhập sai không bị vượt khi nhiều request đến cùng lúc; `BootstrapAdminRunnerTests` chứng minh hai instance khởi động cùng lúc chỉ tạo một admin.
+- `OpenApiContractTest`: tài liệu OpenAPI sinh ra khớp file đã commit (mục [Hợp đồng OpenAPI và api-client](#hợp-đồng-openapi-và-api-client)).
+- `AotTrainingProfileTests`: lần chạy luyện AOT của image không cần database hay Valkey (mục [Image](#image)).
 
-Test dùng chung một PostgreSQL và một Valkey cho cả JVM (`vn.oks.testsupport.TestContainers`); `TestcontainersConfiguration` đặt mọi property cần thiết nên test không cần biến môi trường.
+Test dùng chung một PostgreSQL và một Valkey cho cả JVM (`vn.oks.testsupport.TestContainers`); `TestcontainersConfiguration` đặt mọi property cần thiết nên test không cần biến môi trường và không dùng dịch vụ của `docker compose`. `RateLimitSwitchTests` từng lỗi khi Valkey của `docker compose` (cổng `6380`) đang chạy, vì `application-local.yml` thay địa chỉ Valkey mà test đặt; test nay tự đặt `spring.data.redis.url` nên không còn phụ thuộc. Các test khác chưa được kiểm khi compose đang chạy: thấy test lỗi khó hiểu thì tắt Valkey của compose rồi chạy lại.
+
+**Controller chỉ dùng cho test** (`src/test/java/vn/oks/fixtures/`, `@Profile("fixtures")`, `@Hidden` trong springdoc) có đường dẫn bắt đầu bằng `/api/v1/_fixtures/`, `/api/v1/admin/_fixtures/` hoặc `/api/v1/auth/_fixtures/`. Chúng không có trong tài liệu OpenAPI (`OpenApiContractTest` chạy không có profile `fixtures`).
 
 ## Quy ước jOOQ
 
@@ -158,7 +204,9 @@ if (updated == 0) {
 - Chỉ ghi các cột **đã được set** trên record (jOOQ gọi là *touched*): dựng record `desired` bằng `record.set(...)`, đừng dùng record vừa đọc từ DB. Cột không set giữ nguyên giá trị đang lưu khi update và lấy giá trị mặc định khi insert, nên cột do DB quản lý (`created_at default now()`…) không bị ghi đè. Set `null` có chủ ý thì vẫn ghi `null`.
 - Mọi cột khóa phải được set và khác `null`; hai record cùng khóa trong một lần gọi bị từ chối (`IllegalArgumentException`).
 - Dòng không đổi thì không bị ghi lại (`DO UPDATE … WHERE ROW(đang lưu) IS DISTINCT FROM ROW(đề xuất)`): lưu mà không có thay đổi thì không tạo phiên bản dòng mới (không bloat, không đụng index) và không chạy trigger UPDATE. PostgreSQL vẫn khóa dòng khớp đến hết transaction, và trigger BEFORE INSERT vẫn chạy.
-- Mọi giá trị đi qua bind variable. Các record có cùng tập cột đã set được gộp thành một câu lệnh prepared chạy dạng batch JDBC (thường chỉ một nhóm); câu xóa liệt kê khóa mong muốn trong một lệnh. Phù hợp với danh sách vài trăm dòng con.
+- Phép so sánh `IS DISTINCT FROM` cần toán tử `=` của kiểu cột: cột kiểu `json`, `xml` hoặc `point` làm câu lệnh báo lỗi. Dùng `jsonb` thay cho `json`.
+- Muốn ghi cả cột chưa được set (ví dụ đặt về `null`), đánh dấu cột đó: `record.touched(field, true)` (hoặc `record.touched(true)` cho mọi cột của record, khi chắc chắn cả hàng là giá trị muốn lưu).
+- Mọi giá trị đi qua bind variable. Các record có cùng tập cột đã set được gộp thành một câu lệnh prepared chạy dạng batch JDBC (thường chỉ một nhóm); câu xóa liệt kê khóa mong muốn trong một lệnh. Phù hợp với danh sách vài trăm dòng con (câu xóa có một tham số cho mỗi khóa, nên danh sách hàng chục nghìn dòng cần chia nhỏ).
 - Khóa nên gồm cả cột cha. Nếu khóa chỉ là id riêng của dòng con và record mang id của dòng thuộc cha khác, dòng đó bị ghi đè; dùng id duy nhất toàn bảng (UUIDv7) để tránh.
 
 **Cấm.**
@@ -239,7 +287,7 @@ Phía server:
 - Việc nằm ngoài transaction (email, gọi dịch vụ ngoài, `REQUIRES_NEW`, luồng khác) không được rollback và sẽ chạy lại ở lần gửi sau. Đưa việc đó vào job tạo trong cùng transaction.
 - Thời gian chờ của request trùng bị giới hạn bởi `statement_timeout` (role `api`: 5 giây): request đầu chạy lâu hơn thì request trùng nhận `409` ở trên, không chạy và không tạo bản ghi thứ hai.
 - `scope` gồm method, mẫu đường dẫn và user (chưa đăng nhập thì IP). Khách đổi mạng giữa hai lần gửi được tính là người gửi khác.
-- Key được giữ `oks.platform.idempotency.ttl` (mặc định `24h`, tối thiểu 1 phút); hết hạn thì coi như chưa dùng, kể cả khi dòng chưa được dọn. Dọn bằng `IdempotencyStore.deleteExpired(...)`; job định kỳ chạy trên `worker` sẽ được thêm cùng JobRunr.
+- Key được giữ `oks.platform.idempotency.ttl` (mặc định `24h`, tối thiểu 1 phút); hết hạn thì coi như chưa dùng, kể cả khi dòng chưa được dọn. Dọn bằng `IdempotencyStore.deleteExpired(...)`, do job định kỳ `platform.idempotency-cleanup` trên `worker` gọi mỗi giờ.
 - Metric `oks.idempotency.replayed` đếm số lần trả lại response cũ.
 
 ## Bảo mật
@@ -276,15 +324,20 @@ Endpoint đó không có session và không có CSRF: không được hành đ�
 - CSRF dùng `csrf.spa()`: cookie `XSRF-TOKEN` (JavaScript đọc được), client gửi lại trong header `X-XSRF-TOKEN` ở mọi request ghi, kể cả đăng nhập.
 - Quyền kiểm bằng `@PreAuthorize` ở use case (method security đã bật).
 
-**Valkey.** `timeout` 2 giây và `connect-timeout` 1 giây, để lỗi Valkey lộ ra nhanh. Readiness gồm `db` và `redis`: khi Valkey ngừng, instance báo chưa sẵn sàng.
+**Valkey.** `timeout` 2 giây và `connect-timeout` 1 giây, để lỗi Valkey lộ ra nhanh. Readiness gồm `db` và `redis` (spec mục 11): khi Valkey ngừng, **mọi** instance báo chưa sẵn sàng cùng lúc, nên đừng dùng readiness để load balancer ngừng chuyển traffic (một sự cố chỉ làm hỏng đăng nhập sẽ thành mất cả trang công khai). Hành vi khi Valkey ngừng, cấu hình Valkey và rủi ro của session dạng JDK serialization: [runbook, mục 5 và 7](../../docs/runbook.md#5-valkey).
+
+**Cookie và proxy.** Cookie `OKS_SESSION` luôn `Secure` ở `prod`. Cookie `XSRF-TOKEN` chỉ có `Secure` khi request được coi là HTTPS, tức proxy phải gửi `X-Forwarded-Proto: https` **và** nằm trong `server.tomcat.remoteip.internal-proxies` (`server.forward-headers-strategy=native`, xem mục IP khách).
 
 ## Rate limit
 
-Bucket4j với bucket lưu trên Valkey (key `oks:rl:<nhóm>:<ip|user>`, phần `ip` theo mục **IP khách** bên dưới), cấu hình ở `oks.platform.rate-limit.groups` trong `application.yml`. Request tính vào **nhóm đầu tiên** có pattern `"<METHOD|*> <path>"` khớp (pattern `GET` tính cả `HEAD`), và chỉ nhóm đó.
+Bucket4j với bucket lưu trên Valkey (key `oks:rl:<nhóm>:<ip|user>`, phần `ip` theo mục **IP khách** bên dưới), cấu hình ở `oks.platform.rate-limit.groups` trong `application.yml`. Request tính vào **nhóm đầu tiên** có pattern `"<METHOD|*> <path>"` khớp (pattern `GET` tính cả `HEAD`), và chỉ nhóm đó. Thứ tự nhóm trong file là thứ tự xét, và `RateLimitGroupMatchingTests` khóa danh sách nhóm đang có.
+
+Đây là lớp thô, tính từng request. Đếm **lần đăng nhập sai** (5 lần theo cặp email + IP, 20 lần theo email, trong 15 phút) là cơ chế riêng của `identity`, xem mục Identity.
 
 | Nhóm | Hạn mức | Khóa | Áp cho | Valkey lỗi |
 |---|---|---|---|---|
 | `login` | 20 / 15 phút | IP | `POST /api/v1/auth/login` | chặn (`503`) |
+| `password-change` | 5 / 15 phút | user | `POST /api/v1/auth/password` | chặn (`503`) |
 | `search-suggest` | 60 / phút | IP | `GET /api/v1/search/suggest` | cho qua |
 | `public-submit` | 5 / 10 phút | IP | biểu mẫu công khai (module tự thêm) | cho qua |
 | `admin` | 600 / phút | user | `/api/v1/admin/**` | cho qua |
@@ -299,6 +352,130 @@ Bucket4j với bucket lưu trên Valkey (key `oks:rl:<nhóm>:<ip|user>`, phần 
 - Test tắt limiter (`oks.platform.rate-limit.enabled=false`); test nào cần thì tự bật.
 
 **IP khách** (`ClientIp`): IPv4 tính nguyên địa chỉ. IPv6 gộp theo mạng /64 (ví dụ `2001:db8:1:2:0:0:0:0/64`), vì một thuê bao thường được cấp cả /64 và đổi địa chỉ tùy ý trong đó. IPv4-mapped (`::ffff:a.b.c.d`) tính như IPv4. `X-Forwarded-For` và `X-Forwarded-Proto` chỉ được tin khi request đến từ proxy khai trong `server.tomcat.remoteip.internal-proxies`. Mặc định của Tomcat gồm loopback và mọi dải mạng private, nên khi deploy phải thu hẹp theo mạng của Nginx và không để cổng 8080 lộ ra ngoài mạng đó.
+
+Cấu hình dùng `server.forward-headers-strategy=native` (`RemoteIpValve` của Tomcat), **không** phải `framework` như spec 7.6 ghi: `ForwardedHeaderFilter` của `framework` tin mọi `X-Forwarded-For`, còn valve chỉ tin proxy đã khai báo, đúng ý "chỉ tin proxy nội bộ" của spec. Đừng đổi lại theo chữ của spec (đây là điều chỉnh số 1 ở đầu plan; `spoofedForwardedForFromUntrustedPeerIsIgnored` giữ hành vi này).
+
+## Identity
+
+Module `identity` là module mẫu (hexagonal) và cũng là nơi có đăng nhập thật. Các endpoint (đều nằm trong chain bảo mật số 1, cần CSRF cho mọi request ghi):
+
+| Endpoint | Kết quả |
+|---|---|
+| `GET /api/v1/auth/csrf` | `200 {headerName, token}` và đặt cookie `XSRF-TOKEN`. SPA gọi khi mở app, và trước request ghi đầu tiên của người chưa đăng nhập |
+| `POST /api/v1/auth/login` `{email, password}` | `200` thông tin người dùng (`id`, `email`, `displayName`, `roles`, `permissions`, `passwordChangeRequired`). Sai email hay sai mật khẩu đều là `401 identity.invalid-credentials` với cùng thông báo; email không tồn tại vẫn tốn một lần băm. Quá 5 lần sai: `429 identity.too-many-attempts` kèm `Retry-After`. Valkey ngừng: `503 identity.login-unavailable` |
+| `POST /api/v1/auth/logout` | `204`, hủy session |
+| `GET /api/v1/auth/me` | `200` như đăng nhập; chưa đăng nhập `401`; tài khoản đã bị khóa `401` |
+| `POST /api/v1/auth/password` `{currentPassword, newPassword}` | `204`. Sai mật khẩu hiện tại: `400 identity.wrong-current-password`; mật khẩu mới không đạt: `400 identity.weak-password`. Hủy mọi session khác của người dùng |
+
+- **Đăng nhập** đổi id session và token CSRF (chống session fixation); câu trả lời đã mang cookie `XSRF-TOKEN` mới. **Đổi mật khẩu** cũng cấp id session và token CSRF mới cho session hiện tại, nên bản sao cookie ở nơi khác hết hiệu lực.
+- **Cờ `passwordChangeRequired`:** admin tạo từ biến môi trường phải đổi mật khẩu ở lần đăng nhập đầu. Cho tới lúc đổi, mọi API admin trả `403 identity.password-change-required`, trừ `me`, `password` và `logout`.
+- **Mật khẩu:** Argon2id (tham số tối thiểu của OWASP: 19 MiB, 2 vòng, 1 luồng; tham số nằm trong từng hash nên đổi được về sau), chuẩn hóa NFC. Mới: 12 đến 256 ký tự, không trùng email hay phần trước `@`, khác mật khẩu hiện tại. Chi tiết và các câu hỏi còn mở: [runbook, mục 4](../../docs/runbook.md#4-đăng-nhập-chính-sách-khóa-tài-khoản-mở-khóa).
+- **Email** lưu dạng chữ thường, đã bỏ khoảng trắng hai đầu; `"  Admin@Example.com "` và `admin@example.com` là một tài khoản ở đăng nhập, ở tạo admin đầu tiên và ở bộ đếm lần sai.
+- **Khóa đăng nhập sai:** 5 lần cho cùng một email từ cùng một IP, hoặc 20 lần cho cùng một email từ mọi nơi, trong 15 phút kể từ lần sai đầu (`oks.identity.login.*`); quá hạn mức thì cả lần nhập đúng mật khẩu cũng nhận `429`. Bộ đếm nằm trên Valkey (`oks:login:fail:*`), đếm nguyên tử bằng một script Lua, nên các request đến cùng lúc không vượt được hạn mức.
+- **Phân quyền:** vai trò tạo sẵn bằng migration (`ADMINISTRATOR`, `PRODUCT_MANAGER`, `CONTENT_EDITOR`, `CONTENT_APPROVER`, `SALES`; tên là `RoleCode`), quyền dạng `<module>:<hành-động>` (`identity:manage`, `catalog:read`, `catalog:write`, `content:write`, `content:publish`, `quotation:manage`). `ADMINISTRATOR` có mọi quyền; quyền của các vai trò còn lại được chốt cùng module sở hữu quyền. Quyền được nạp vào session **lúc đăng nhập**: đổi vai trò của ai thì phải hủy session của người đó (`SessionRevoker.revokeAllExcept(user, null)`); việc này thuộc task quản lý người dùng. Thêm vai trò mới: deploy code biết vai trò đó trước khi gán cho ai.
+- **Kiểm quyền** bằng `@PreAuthorize("hasAuthority('identity:manage')")` ở use case. Authentication của session là `OksPrincipal`, chỉ giữ UUID của người dùng.
+- **Audit log** (`identity.audit_log`): đăng nhập thành công và thất bại (kèm lý do, không bao giờ ghi mật khẩu), đăng xuất, đổi mật khẩu, tạo admin đầu tiên, và mọi thao tác ghi của admin về sau, qua `AuditRecorder` (`vn.oks.shared.audit`), **trong cùng transaction** với thao tác. `oks_app` chỉ thêm được dòng, không sửa hay xóa. Lần đăng nhập bị chặn và địa chỉ sai định dạng không được ghi (xem runbook, mục 11).
+- **Quên mật khẩu, quản lý tài khoản:** chưa có, thuộc task admin.
+
+## Việc nền (JobRunr)
+
+Việc nặng không chạy trong request. Use case tạo job **trong cùng transaction** với dữ liệu nghiệp vụ: commit thì có job, rollback thì không có. Không dùng Event Publication Registry (ADR-007 trong technical-design). Chỉ `worker` chạy job; một tiến trình chỉ có `api` thì job nằm chờ.
+
+```java
+// shared: port BackgroundJobs; job là record mà JSON đọc ngược được
+public record ReindexProductJob(UUID productId) implements BackgroundJob {}
+
+// application/command: gọi trong transaction của use case
+backgroundJobs.enqueue(new ReindexProductJob(product.id()));
+
+// adapter/in/job của module sở hữu job: một bean cho mỗi loại job
+@Component
+class ReindexProductJobHandler implements BackgroundJobHandler<ReindexProductJob> {
+    @Override public Class<ReindexProductJob> jobType() { return ReindexProductJob.class; }
+    @Override public void handle(ReindexProductJob job) { /* idempotent */ }
+}
+```
+
+- `shared` chỉ có `BackgroundJob` (marker), `BackgroundJobHandler<T>` và port `BackgroundJobs`; JobRunr nằm trong `platform` (`DispatchJobRequest` gói job rồi điều phối tới handler của module). Nhờ vậy tầng application và domain không phụ thuộc framework.
+- **Handler phải idempotent.** JobRunr chạy lại sau lỗi (tối đa 10 lần, backoff tăng dần) và có thể chạy lại khi worker dừng giữa chừng.
+- **Job đã lưu nhớ tên đầy đủ của class.** Đổi tên, đổi package hoặc đổi thành phần của record sẽ làm các job đang chờ không đọc được: giữ chúng đọc được, hoặc chờ hàng đợi rỗng trước khi đổi.
+- **Job định kỳ:** `BackgroundJobs.scheduleRecurring(id, cron, job)`, id dạng `<module>.<tên-kebab>`, cron 5 trường đọc theo giờ `Asia/Ho_Chi_Minh` (kể cả khi container chạy UTC). Đăng ký ở một `ApplicationRunner` gắn `@WorkerRole` (mẫu: `RecurringJobsRegistrar`, đang đăng ký `platform.idempotency-cleanup` mỗi giờ). Đăng ký lại cùng id thì thay lịch. **Xóa hoặc đổi tên một job định kỳ trong code không xóa lịch cũ**: xóa nó ở dashboard hoặc bằng `BackgroundJob.deleteRecurringJob(id)`.
+- **Dashboard** ở cổng `8000` của `worker`, có basic auth lấy từ `JOBRUNR_DASHBOARD_USERNAME` và `JOBRUNR_DASHBOARD_PASSWORD`. Thiếu hai biến này thì `worker` không khởi động. Ở `local` hai biến là `admin`/`admin` (`application-local.yml`). Cổng nghe trên mọi địa chỉ: không publish ra ngoài (runbook, mục 6).
+- `JOBRUNR_WORKER_COUNT` (mặc định 5) là số job chạy đồng thời; mỗi job có thể giữ một kết nối, nên giữ thấp hơn `DB_POOL_SIZE`. Metric của JobRunr được bật (`jobrunr.jobs.metrics.enabled=true`); tên metric trên Prometheus chưa được kiểm.
+
+**Bảng JobRunr do Flyway tạo**, không phải JobRunr (spec 6.1 định để JobRunr tự tạo; đây là điều chỉnh số 3 ở đầu plan): `db/migration/jobrunr/V2026_12_19_0920__jobrunr_9_1_1_schema.sql`. Mọi vai trò đặt `jobrunr.database.skip-create=true` và `table-prefix: jobrunr.`, nên `oks_app` không cần quyền tạo bảng và chỉ còn một nơi sở hữu DDL. `StorageProviderDatabaseInitializationDetector` làm JobRunr chờ Flyway xong.
+
+**Nâng JobRunr:** không sửa, không sinh lại file migration đã có (Flyway giữ checksum của nó). Sinh script bằng công cụ chính thức của JobRunr, rồi chỉ lấy các file `vNNN` mới (những số lớn hơn `v017`) đặt vào một migration **mới**, với dòng đầu ghi lệnh sinh và phiên bản JobRunr:
+
+```bash
+# Trong apps/backend. Máy có JDK 25:
+$MVN -q dependency:build-classpath -Dmdep.outputFile=target/cp.txt
+mkdir -p target/jobrunr-ddl && (cd target/jobrunr-ddl && java -cp "$(cat ../cp.txt)" org.jobrunr.storage.sql.common.DatabaseSqlMigrationFileProvider postgres jobrunr.)
+
+# Máy chỉ có Docker: đường dẫn trong cp.txt là đường dẫn của container Maven, nên chạy java cũng trong container đó
+mkdir -p target/jobrunr-ddl && docker run --rm --user "$(id -u):$(id -g)" -v "$HOME/.m2:/home/mvn/.m2" -v "$PWD:/workspace/apps/backend" \
+  -w /workspace/apps/backend/target/jobrunr-ddl eclipse-temurin:25-jdk \
+  sh -c 'java -cp "$(cat ../cp.txt)" org.jobrunr.storage.sql.common.DatabaseSqlMigrationFileProvider postgres jobrunr.'
+ls target/jobrunr-ddl     # v000__…sql đến v017__…sql với JobRunr 9.1.1
+```
+
+## Cache
+
+Hai tầng, đặt trong `platform.cache`: Caffeine trong từng tiến trình (L1) phía trước Valkey (L2, dùng chung). Module dùng annotation cache của Spring; `CacheManager` bên dưới là `TwoLevelCacheManager`.
+
+```java
+@Cacheable(cacheNames = "category-tree", sync = true)   // sync = true là bắt buộc (kiến trúc test kiểm)
+public CategoryTree categoryTree() { /* đọc database */ }
+
+@CacheEvict(cacheNames = "category-tree", allEntries = true)
+public void renameCategory(...) { /* ghi */ }
+```
+
+Hạn dùng chỉnh riêng cho từng cache: `oks.platform.cache.<tên>.l1-ttl` (mặc định 30 giây), `l1-max-size` (10000 mục) và `l2-ttl` (10 phút).
+
+- **Đọc:** L1, rồi L2, rồi mới gọi hàm nạp; nhiều request cùng key chờ một lần nạp. **Hủy:** xóa ở L2 rồi phát tin trên kênh Valkey `oks:cache:invalidate`; mọi tiến trình nhận tin và xóa L1 (đo trong test: dưới 1 giây).
+- **Valkey ngừng:** L1 vẫn phục vụ đến hết TTL, request không lỗi; việc hủy mà Valkey chưa nhận được thì được nhớ và gửi lại, và L2 không được tin cho các key đó trong lúc chờ.
+- **Key trong Valkey:** `oks:cache:<tên>::<key>` cho giá trị, `oks:cache-gen:<tên>::<key>` và `oks:cache-epoch:<tên>` là token chống ghi đè bằng dữ liệu cũ (một lần nạp bị một lần ghi vượt mặt thì không được lưu).
+- **Quy tắc cho người viết cache** (đầy đủ ở Javadoc `platform/cache/package-info.java`, một số quy tắc do test kiến trúc kiểm): chỉ dữ liệu công khai; hàm nạp đọc database chứ không đọc cache khác; ghi nào cũng hủy những gì nó đổi; giá trị là record có `equals` (một giá trị không đọc lại bằng chính nó thì chỉ ở L1 và tăng `oks.cache.errors`), chỉ các kiểu trong danh sách cho phép (`vn.oks`, `java.time`, `java.math`, chuỗi, kiểu bọc, collection của `java.util`); đổi hình dạng không tương thích của kiểu được cache thì **đổi tên cache** (rolling deploy có hai phiên bản cùng đọc).
+- Nạp trong transaction ghi thì trả về nhưng không lưu (nếu lưu sẽ lộ dữ liệu chưa commit).
+- **Không dùng với Valkey Cluster** (lệnh nhiều key bị `CROSSSLOT`). `maxmemory` và chính sách evict: runbook, mục 5.
+- Metric: `oks.cache.gets` (tag `cache`, `level`, `result`), `oks.cache.errors`.
+
+## Quan sát hệ thống
+
+| Gì | Cách |
+|---|---|
+| Trace | OpenTelemetry qua OTLP, tới `management.opentelemetry.tracing.export.otlp.endpoint` (`OTEL_TRACES_URL`; ở `local` là `localhost:4318`). Lan truyền theo W3C `traceparent`. Lấy mẫu: 100% ở `local`, 10% mặc định (`management.tracing.sampling.probability`). Spring Modulith tạo thêm span theo module (ví dụ `Identity > ...AuthController.login`) |
+| Metric | Micrometer xuất qua OTLP (`OTEL_METRICS_URL`), và `/actuator/prometheus` ở cổng 8081. Metric riêng: `oks.ratelimit.rejected`, `oks.ratelimit.backend-errors`, `oks.idempotency.replayed`, `oks.cache.gets`, `oks.cache.errors`, và metric của JobRunr |
+| Log | JSON chuẩn ECS ra stdout ở `prod` (`logging.structured.format.console: ecs`); ở `local` là chữ thường. Mỗi dòng log trong một request có `trace.id` và `span.id`. Lỗi `500` ghi một dòng `ERROR` kèm stack trace; stack trace chỉ nằm trong log, không bao giờ trong response |
+| Lỗi | Body của response lỗi có `traceId` (khi request có trace), để người dùng báo lại và tìm ra log lẫn trace |
+| Health | Cổng 8081: `/actuator/health/liveness` (chỉ trạng thái ứng dụng) và `/actuator/health/readiness` (`readinessState`, `db`, `redis`). `/actuator/health` chỉ liệt kê nhóm, không lộ chi tiết |
+
+Việc thu log và nơi lưu trace/metric ở production thuộc task triển khai. Ở máy dev: mục [Xem trace và log](#xem-trace-và-log).
+
+## Hợp đồng OpenAPI và api-client
+
+`apps/packages/api-client` (`@oks/api-client`) là client TypeScript sinh từ `openapi.json`. Có hai bước kiểm tra, ở hai phía:
+- **Backend:** `OpenApiContractTest` (chạy trong `verify`) sinh tài liệu OpenAPI từ code và so với `apps/packages/api-client/openapi.json` đã commit, sau khi chuẩn hóa cả hai (khóa sắp xếp, thụt lề 2 dấu cách), nên khác khoảng trắng hay dấu xuống dòng không phải thay đổi hợp đồng.
+- **Client:** `pnpm -F @oks/api-client check` sinh lại `src/schema.d.ts`, báo lỗi nếu nó lệch bản đã commit, rồi typecheck.
+
+**Đổi một endpoint (hoặc DTO) thì cập nhật hợp đồng:**
+
+```bash
+# trong apps/backend: ghi lại openapi.json
+$MVN test -Dtest=OpenApiContractTest -Doks.openapi.update=true
+# ở thư mục gốc repo: sinh lại kiểu TypeScript, đưa cả hai file vào index, rồi kiểm
+pnpm -F @oks/api-client generate
+git add apps/packages/api-client/openapi.json apps/packages/api-client/src/schema.d.ts
+pnpm -F @oks/api-client check
+```
+
+- **pnpm trên Node 26:** image `node:26` không có corepack (Node đã bỏ). Cài pnpm đúng phiên bản của `packageManager` trong `package.json` gốc: `npm install -g pnpm@12.30.1` (hoặc dùng bản standalone). `check` cần `git` (không có sẵn trong image alpine). CI dùng `pnpm/action-setup`, không bị ảnh hưởng.
+- **DTO response mới** phải đánh dấu mọi thành phần `@Schema(requiredMode = REQUIRED)` (xem `AuthDtos.MeResponse`): springdoc không suy ra `required` từ `@NullMarked`, và thiếu thì client TypeScript có mọi trường là tùy chọn. `OpenApiContractTest` báo lỗi và nói phải thêm gì khi một schema `*Response` thiếu.
+- Mọi operation liệt kê đủ 11 mã lỗi (`400, 401, 403, 404, 409, 412, 422, 428, 429, 500, 503`) với schema `Problem`: đồng nhất, không theo từng endpoint. Có endpoint đưa ra 412 hay 428 mà thực tế không bao giờ gặp (ví dụ đăng nhập); khi một module cần thu hẹp thì làm trong `OpenApiConfiguration`.
+- Gói export thẳng mã nguồn TypeScript (`"exports": "./src/index.ts"`, không có bước build): nơi dùng (storefront, admin) tự biên dịch. Client gửi `credentials: "include"` và tự gắn header `X-XSRF-TOKEN` từ cookie `XSRF-TOKEN` vào mọi request không phải `GET`/`HEAD`. **Người chưa đăng nhập phải gọi `GET /api/v1/auth/csrf` một lần** trước request ghi đầu tiên, vì cookie chỉ được tạo khi có người hỏi.
+- Chưa có endpoint nào trả `Money`. Khi có, schema của `Money.amount` phải được ép thành `string` (springdoc mặc định sinh `number`), để client TypeScript không nhận số thực và mất độ chính xác.
+- Chưa có: `securitySchemes` (cookie session, `X-XSRF-TOKEN`) trong tài liệu, và thẻ (`tag`) đặt tên cho từng nhóm endpoint (đang là `auth-controller`).
 
 ## Cấu trúc module
 
@@ -396,20 +573,38 @@ Mọi rule cho phép "không có gì để kiểm" (module chưa có tầng đó
 
 ## Cấu hình
 
-Biến môi trường dùng ở staging/production:
+Biến môi trường dùng ở staging/production. Bảng theo từng vai trò, kèm mặc định, nằm ở [runbook, mục 2](../../docs/runbook.md#2-biến-môi-trường-theo-vai-trò).
 
 | Biến | Ý nghĩa |
 |---|---|
 | `SPRING_PROFILES_ACTIVE` | `prod,api`, `prod,worker` hoặc `prod,migrate` |
-| `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` | Kết nối PostgreSQL của `api` và `worker` (user `oks_app`) |
+| `DB_URL` | JDBC URL của PostgreSQL; cần cho cả ba vai trò |
+| `DB_USERNAME`, `DB_PASSWORD` | Kết nối của `api` và `worker` (user `oks_app`) |
 | `DB_MIGRATOR_USERNAME`, `DB_MIGRATOR_PASSWORD` | Chỉ cho vai trò `migrate` (user `oks_migrator`); không đưa cho `api`, `worker` |
 | `DB_POOL_SIZE` | Số kết nối tối đa mỗi instance (mặc định 10) |
-| `JOBRUNR_WORKER_COUNT` | Chỉ cho `worker`: số job chạy đồng thời (mặc định 5). Mỗi job đang chạy có thể giữ một kết nối, nên để thấp hơn `DB_POOL_SIZE` |
-| `VALKEY_URL` | Kết nối Valkey, ví dụ `redis://valkey:6379` (`rediss://` khi dùng TLS) |
+| `DB_APP_ROLE` | User nhận quyền DML trong migration (placeholder Flyway `${app_role}`; mặc định `oks_app`) |
+| `VALKEY_URL` | Kết nối Valkey của `api` và `worker`, ví dụ `redis://valkey:6379` (`rediss://` khi dùng TLS, `redis://:<mật-khẩu>@valkey:6379` khi có mật khẩu) |
 | `OTEL_TRACES_URL`, `OTEL_METRICS_URL` | Địa chỉ OTLP HTTP nhận trace và metric; `prod` không có giá trị mặc định |
+| `JOBRUNR_DASHBOARD_USERNAME`, `JOBRUNR_DASHBOARD_PASSWORD` | Đăng nhập dashboard JobRunr; bắt buộc cho `worker`, không có mặc định ở `prod` |
+| `JOBRUNR_WORKER_COUNT` | Chỉ cho `worker`: số job chạy đồng thời (mặc định 5). Mỗi job đang chạy có thể giữ một kết nối, nên để thấp hơn `DB_POOL_SIZE` |
+| `OKS_BOOTSTRAP_ADMIN_EMAIL`, `OKS_BOOTSTRAP_ADMIN_PASSWORD`, `OKS_BOOTSTRAP_ADMIN_NAME` | Admin đầu tiên, chỉ đọc khi chưa có user nào (tên mặc định `Administrator`). **Gỡ mật khẩu khỏi cấu hình sau lần khởi động đầu** |
 | `SERVER_PORT`, `MANAGEMENT_PORT` | Mặc định 8080 và 8081 |
 
-Profile `prod` tắt Swagger/OpenAPI và ghi log dạng JSON.
+Profile `prod` tắt Swagger/OpenAPI, đặt cookie session `Secure` và ghi log dạng JSON. Mỗi module có `@ConfigurationProperties` dạng record với tiền tố `oks.<module>`, có kiểm tra giá trị khi khởi động; giá trị sai thì ứng dụng không khởi động. `spring.autoconfigure.exclude` đã có trong `application.yml` (tắt `UserDetailsServiceAutoConfiguration` và `EventPublicationAutoConfiguration`): đặt cùng khóa ở nơi khác sẽ **thay** cả danh sách, không nối thêm.
+
+## Migration và vai trò `migrate`
+
+- File migration: `src/main/resources/db/migration/<module>/V<yyyy>_<MM>_<dd>_<HHmm>__<module>_<mô_tả>.sql`. Version theo thời gian để nhiều module thêm migration song song không đụng số. Mỗi module một schema (`platform`, `identity`, `jobrunr`); bảng lịch sử Flyway ở `platform.flyway_schema_history`. Không có khóa ngoại giữa các schema. Câu `GRANT` dùng placeholder `${app_role}`.
+- Đã chạy ở môi trường thật thì **không sửa**; thay đổi phá tương thích làm theo expand → migrate → contract (technical-design mục 9.5).
+- Cột chung của bảng aggregate: `id uuid` (UUIDv7 do domain sinh bằng `UuidCreator.getTimeOrderedEpoch()`), `version bigint`, `created_at`/`updated_at timestamptz`, `created_by`/`updated_by uuid null`. Mọi cột thời gian là `timestamptz`; code lấy giờ từ bean `Clock`.
+- **Chạy `migrate`:** cùng image, `SPRING_PROFILES_ACTIVE=prod,migrate`, ba biến `DB_URL`, `DB_MIGRATOR_USERNAME`, `DB_MIGRATOR_PASSWORD` (ví dụ ở mục Image). Tiến trình chạy Flyway rồi thoát: mã `0` là thành công, khác `0` thì dừng deploy. Nó không mở cổng và không cần Valkey hay OpenTelemetry. `MigrateRoleTests` kiểm: mã thoát `0`, `api` và `worker` ở `prod` dừng khi schema cũ hơn code, `oks_app` chạy DDL bị từ chối.
+- Ở máy dev: profile `local` tự migrate khi khởi động (`oks.platform.flyway.mode: migrate`); các profile khác `validate`. Muốn chạy đúng vai trò `migrate` bằng tay (PostgreSQL của `docker compose` đang chạy; kết thúc bằng `BUILD SUCCESS` là mã thoát `0`):
+
+```bash
+$MVN spring-boot:run '-Dspring-boot.run.arguments=--spring.profiles.active=prod,migrate --DB_URL=jdbc:postgresql://localhost:5434/oks --DB_MIGRATOR_USERNAME=oks_migrator --DB_MIGRATOR_PASSWORD=oks_migrator'
+```
+
+- Bảng chỉ dùng cho test thì không đưa vào migration (mục Quy ước jOOQ).
 
 ## Image
 
@@ -424,7 +619,7 @@ Dockerfile chạy được với cả builder thường (`DOCKER_BUILDKIT=0`) v�
 
 Nội dung image:
 - Base `eclipse-temurin:25-jre`, chạy bằng user `app` (uid 999); file ứng dụng thuộc root, user `app` chỉ đọc.
-- Jar tách lớp (`-Djarmode=tools extract --layers`): thư viện, bản snapshot, mã của ứng dụng. **Không** dùng `--launcher`: ứng dụng chạy bằng `java -jar application.jar` với các thư viện là file jar trong `lib/`. AOT cache dùng được cả với launcher, nhưng lợi ít hơn (đo ở vai trò `migrate`: nhanh hơn 22% với launcher, 34% không launcher).
+- Jar tách lớp (`-Djarmode=tools extract --layers`): thư viện, bản snapshot, mã của ứng dụng. **Không** dùng `--launcher`: ứng dụng chạy bằng `java -jar application.jar` với các thư viện là file jar trong `lib/`. AOT cache dùng được cả với launcher, nhưng lợi ít hơn (đo ở vai trò `migrate`: nhanh hơn 22% với launcher, 34% không launcher). Spec 14.2 ghi `--launcher`; mục đích của nó là khởi động nhanh, nên lựa chọn đã đo thắng. Đừng đổi lại theo chữ của spec.
 - `JAVA_TOOL_OPTIONS`: heap theo giới hạn RAM của container (`MaxRAMPercentage=75`), dừng ngay khi hết bộ nhớ, và `-XX:AOTCache=/app/app.aot`. **Đặt lại `JAVA_TOOL_OPTIONS` khi chạy sẽ thay cả chuỗi này**: nhớ giữ `-XX:AOTCache=/app/app.aot`, nếu không JVM chạy không có cache mà không báo lỗi.
 
 ### AOT cache của JVM
@@ -473,3 +668,27 @@ docker run --rm -e SPRING_PROFILES_ACTIVE=prod,migrate \
 ```
 
 `migrate` không mở cổng nào và không cần Valkey hay OpenTelemetry: nó chạy Flyway rồi thoát. Mã thoát `0` là thành công, khác `0` thì dừng deploy.
+
+## CI
+
+Hai workflow GitHub Actions ở `.github/workflows/` (chi tiết, tên check và cài đặt repo: [runbook, mục 10](../../docs/runbook.md#10-ci-và-cài-đặt-github)):
+
+| Workflow | Làm gì |
+|---|---|
+| `backend.yml` | Job `verify`: `./mvnw -B verify` (format, NullAway, mọi test, kiến trúc, độ phủ, hợp đồng OpenAPI). Job `image`: build image từ **đúng jar vừa qua `verify`**, quét Trivy (fail khi có lỗ hổng HIGH/CRITICAL đã có bản vá); trên `main` mới đẩy image lên GHCR, tag theo commit SHA |
+| `api-client.yml` | Job `check`: `pnpm install --frozen-lockfile`, sinh client, kiểm file sinh ra không lệch bản đã commit, typecheck, chạy test của client |
+
+- Cả hai có bộ lọc `paths:`: PR không đụng tới đường dẫn nào thì workflow không chạy.
+- CI chạy `./mvnw -B verify` một fork, không `-DforkCount` (spec 14.1): bộ test lúc đó (859 test) chạy hết khoảng 2 phút ở máy dev, và một fork cho kết quả ổn định. Ở máy dev có thể thêm `-DforkCount=3` cho nhanh. Job `verify` không bật dịch vụ nào, vì test tự dựng PostgreSQL và Valkey; **đừng thêm Valkey ở cổng 6380** vào job này.
+- Mọi action ghim bằng mã commit đầy đủ (ghi phiên bản trong comment); Dependabot cập nhật hằng tuần.
+- Chạy lại ở máy mình đúng như CI: `$MVN -B verify` rồi `docker build -t oks-backend .` (mục Image); `pnpm -F @oks/api-client check` và `pnpm -F @oks/api-client test` cho client.
+- Chưa kiểm được ở máy dev (chỉ chạy được trên GitHub): bộ lọc `paths:`, cache `gha`, upload/download artifact, đăng nhập và đẩy lên `ghcr.io`, Dependabot.
+
+## Quyết định còn mở
+
+Chờ chủ dự án; code đang theo spec. Chi tiết, giá trị hiện tại và cách đổi: [runbook, mục 11](../../docs/runbook.md#11-quyết-định-còn-mở-chờ-chủ-dự-án).
+
+1. Độ dài mật khẩu tối thiểu: NIST SP 800-63B-4 yêu cầu 15 ký tự và danh sách mật khẩu hay bị lộ; spec ghi 12 (đang theo spec).
+2. Ngưỡng khóa đăng nhập và ngoại lệ cho IP tin cậy.
+3. Có ghi audit các lần đăng nhập bị chặn và địa chỉ sai định dạng không.
+4. Base image và cổng Trivy: `image` đang đỏ vì lỗ hổng HIGH của `eclipse-temurin:25-jre`; bốn cách xử lý ở runbook, mục 10 và 11.

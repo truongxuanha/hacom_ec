@@ -139,6 +139,18 @@ Profile `prod` không có giá trị mặc định cho bất kỳ biến nào �
 8. **Bảng `idempotency_keys` có thêm cột `response_location`,** để trả lại đúng header `Location` của response `201`.
 9. **Image:** dùng `extract --layers` **không** kèm `--launcher`, vì AOT cache cần classpath là file jar. Task 18 kiểm lại điều này.
 
+## Đính chính sau khi thực hiện (ghi ở Task 20)
+
+Những chỗ dưới đây trong plan (và, nếu nói rõ, trong spec) đã được kiểm lại bằng code thật và **không đúng**. Plan và spec giữ nguyên làm lịch sử; sự thật nằm ở README backend, technical-design và code.
+
+1. **`jmolecules-archunit`** (bảng phiên bản, Task 4): dùng bản `0.34.0` do BOM `2026.0.0` quản lý, không phải `1.6.0` (artifact năm 2022, không tương thích).
+2. **Annotation đánh dấu tầng** (spec 5.2, Task 4): `application.command` và `application.query` là `@PrimaryPort`, `application.port.out` là `@SecondaryPort`, `adapter.in.*` là `@PrimaryAdapter`, `adapter.out.*` là `@SecondaryAdapter`; `domain` và `application` gốc **không** đánh dấu. Dòng "`@DomainLayer`, `@Application`" của spec và plan sai: `@Application` làm `ensureHexagonal()` từ chối port trả object domain.
+3. **Corepack** (Task 17): image `node:26` không có corepack, nên `corepack enable` không chạy được; cài pnpm bằng `npm install -g pnpm@12.30.1`.
+4. **Thứ tự profile của lần chạy luyện AOT** (Task 18): `api,worker,aot-training`, không phải `aot-training,api,worker` (profile đứng sau thắng, mà `worker` bật dashboard và job server).
+5. **`--launcher`** (spec 14.2, Task 18): image **không** dùng; lý do và số đo ở README backend, mục Image. Điều chỉnh số 9 ở đầu plan đúng, chữ của spec thì không.
+
+Toàn bộ các quyết định khác trong lúc thực hiện (R1 đến R107 và các quyết định của Task 20) nằm trong mô tả PR.
+
 ## Review Focus
 
 1. **Bấm gửi hai lần cùng lúc** với cùng `Idempotency-Key`: chỉ tạo một bản ghi, cả hai nhận cùng response. Test `concurrentDuplicatesCreateOneRecord` ở Task 9.
