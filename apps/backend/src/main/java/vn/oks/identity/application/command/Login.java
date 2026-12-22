@@ -30,6 +30,12 @@ import vn.oks.shared.error.DomainException;
  * neither the answer nor the time it takes says whether an address has an account. Attempts are counted by
  * {@link LoginAttemptGuard} as they come in; once there are too many, the password is not looked at any more.
  * <p>
+ * Every sign-in that fails is kept in the audit trail with the address that was entered, and never the password: a wrong
+ * password, an address with no account or an account that is off, an attempt that was refused because there had been too
+ * many, and one whose address is not an address. How many rows there can be is bounded by the rate limit of the request
+ * (the {@code login} group of the platform), which is in front of all of this, as it bounds the failures that were there
+ * before.
+ * <p>
  * The database transaction covers the writes only. Hashing takes tens of milliseconds and the counters are in another
  * server: neither may keep a database connection while it runs.
  */
@@ -43,7 +49,11 @@ public class Login {
     private enum Reason {
         WRONG_PASSWORD("wrong-password"),
         UNKNOWN_USER("unknown-user"),
-        DISABLED("disabled");
+        DISABLED("disabled"),
+        /** Refused by the guard: the password was not looked at. */
+        THROTTLED("throttled"),
+        /** The address field holds no address: there was nobody to count the attempt against. */
+        MALFORMED_EMAIL("malformed-email");
 
         private final String label;
 
@@ -84,6 +94,8 @@ public class Login {
         if (email.isEmpty()) {
             // The attempt is counted by the rate limit of the request itself; it has no address to count against here.
             burnTime(password);
+            EnteredAddress entered = EnteredAddress.of(rawEmail, password);
+            auditFailure(entered.text(), entered.truncated(), null, Reason.MALFORMED_EMAIL);
             return INVALID;
         }
         try {
@@ -97,6 +109,8 @@ public class Login {
         // Counts the attempt as it lets it in: the count cannot wait for the outcome (see LoginAttemptGuard).
         Optional<Duration> blocked = guard.admit(email, ip);
         if (blocked.isPresent()) {
+            // Refused before anything else is looked at, so no user is known to be named: the address is what is kept.
+            auditFailure(email.value(), false, null, Reason.THROTTLED);
             return new Throttled(blocked.get());
         }
         Optional<User> found = users.findByEmail(email);
@@ -127,10 +141,24 @@ public class Login {
     }
 
     private LoginResult failed(Email email, @Nullable User user, Reason reason) {
+        auditFailure(email.value(), false, user, reason);
+        return INVALID;
+    }
+
+    /**
+     * No one is signed in, so it is the system's entry. When the write fails the attempt fails with it, whichever of the
+     * ways of failing it was: the count, where there is one, was taken when the attempt was let in.
+     *
+     * @param entered the address as it is kept: normalized when it is one, shortened and cleaned when it is not
+     * @param truncated whether what was entered was longer than what is kept
+     */
+    private void auditFailure(String entered, boolean truncated, @Nullable User user, Reason reason) {
         Map<String, @Nullable Object> changes = new LinkedHashMap<>();
-        changes.put("email", email.value());
+        changes.put("email", entered);
         changes.put("reason", reason.label);
-        // No one is signed in, so it is the system's entry. The attempt was counted when it was let in.
+        if (truncated) {
+            changes.put("truncated", true);
+        }
         transaction.executeWithoutResult(status -> audit.recordAs(
                 null,
                 new AuditEntry(
@@ -138,7 +166,6 @@ public class Login {
                         "user",
                         user == null ? null : user.id().value().toString(),
                         changes)));
-        return INVALID;
     }
 
     private LoginResult signedIn(Email email, User user, String ip) {

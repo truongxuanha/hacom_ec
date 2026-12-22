@@ -54,7 +54,7 @@ class ChangePasswordTests {
 
     @Test
     void weakNewPasswordIsRejected() {
-        assertThatThrownBy(() -> change.execute(user.id(), CURRENT, "too short", "s-current"))
+        assertThatThrownBy(() -> change.execute(user.id(), CURRENT, "tiny pw", "s-current"))
                 .isInstanceOfSatisfying(
                         DomainException.class,
                         e -> assertThat(e.errorCode()).isEqualTo(IdentityErrorCode.WEAK_PASSWORD));

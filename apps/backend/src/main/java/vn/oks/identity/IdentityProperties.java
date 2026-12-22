@@ -33,9 +33,9 @@ public record IdentityProperties(
      */
     public record Login(
             @DefaultValue("5") @Min(1) int pairThreshold,
-            @DefaultValue("20") @Min(1) int emailThreshold,
+            @DefaultValue("10") @Min(1) int emailThreshold,
 
-            @DefaultValue("15m") @DurationUnit(ChronoUnit.SECONDS) @NotNull @DurationMin(minutes = 1)
+            @DefaultValue("30m") @DurationUnit(ChronoUnit.SECONDS) @NotNull @DurationMin(minutes = 1)
             Duration window) {}
 
     /**

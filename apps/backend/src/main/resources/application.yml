@@ -89,9 +89,10 @@ oks:
     login:
       # Failed sign-ins are counted from the first one on, and the count ends with its window. For one address from one place
       # (client IP address), and for one address from anywhere; either one reaching its limit stops the checking of passwords.
+      # Owner decision of 2026-12-22: 10 failures of one address from anywhere within 30 minutes lock it for the rest of the window.
       pair-threshold: 5
-      email-threshold: 20
-      window: 15m
+      email-threshold: 10
+      window: 30m
     # The first administrator, made at startup when there is no user yet and both an address and a password are given.
     # Optional, so no variable is required: empty or missing means none.
     bootstrap:

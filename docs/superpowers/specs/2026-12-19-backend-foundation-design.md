@@ -357,8 +357,8 @@ Mọi lỗi trả về `application/problem+json`, theo cấu trúc:
 
 **Chống dò mật khẩu (mình chốt sau vòng rà soát).** Ngoài giới hạn số lần gửi theo IP ở bảng trên, hệ thống đếm thêm **số lần đăng nhập sai**. Bộ đếm này nằm trong use case đăng nhập, không nằm trong filter:
 
-- **Theo cặp (email, IP):** 5 lần sai / 15 phút.
-- **Theo email, mọi IP cộng lại:** 20 lần sai / 15 phút. Mức này cao hơn để người ngoài không thể khóa tài khoản của nhân viên chỉ bằng cách cố tình nhập sai, nhưng vẫn chặn được việc dò mật khẩu từ nhiều IP.
+- **Theo cặp (email, IP):** 5 lần sai / 30 phút (cửa sổ 30 phút theo quyết định của chủ dự án 22/12/2026; bản đầu là 15 phút).
+- **Theo email, mọi IP cộng lại:** 10 lần sai / 30 phút (quyết định của chủ dự án 22/12/2026; bản đầu là 20 lần / 15 phút). Mức này cao hơn mức theo cặp, nên một IP không khóa được tài khoản; nhưng hai IP, mỗi nơi sai 5 lần, là đủ để khóa, và rủi ro đó được chấp nhận. Mức này vẫn chặn được việc dò mật khẩu từ nhiều IP.
 - **Đăng nhập đúng** thì xóa bộ đếm của cặp (email, IP) đó.
 - **Đã vượt ngưỡng:** mọi lần thử trả `429`, **kể cả mật khẩu đúng**, và hệ thống không kiểm mật khẩu nữa. Nếu mật khẩu đúng vẫn được đi qua, kẻ tấn công vẫn dò được bằng cách xem lần nào trả `200`.
 - **Lưu trữ:** bộ đếm nằm trên Valkey. Valkey lỗi thì chặn đăng nhập.
@@ -419,7 +419,7 @@ Mọi lỗi trả về `application/problem+json`, theo cấu trúc:
 - **Lúc đăng nhập,** quyền được nạp vào session.
 - **Mật khẩu:**
   - Băm bằng Argon2id.
-  - Tối thiểu 12 ký tự, không giới hạn loại ký tự (theo NIST SP 800-63B).
+  - Tối thiểu 8 ký tự (quyết định của chủ dự án 22/12/2026; bản đầu là 12; NIST SP 800-63B-4 yêu cầu 15 khi mật khẩu là yếu tố duy nhất), không giới hạn loại ký tự (theo NIST SP 800-63B).
   - Không được trùng email, hoặc phần trước `@` của email.
 
 ### 8.5. Tài khoản admin đầu tiên
@@ -433,7 +433,7 @@ Mọi lỗi trả về `application/problem+json`, theo cấu trúc:
 
 - **Interface** `AuditRecorder` nằm ở `shared`; `identity` cài đặt. Bản ghi được ghi **trong cùng transaction** với thao tác.
 - **Bảng** `identity.audit_log` gồm: `id`, `occurred_at`, `actor_id`, `actor_type` (`USER`/`SYSTEM`), `action`, `entity_type`, `entity_id`, `changes jsonb` (trước và sau), `ip`, `user_agent`, `trace_id`.
-- **Ghi lại:** đăng nhập thành công, đăng nhập thất bại (chỉ ghi email đã nhập, **không** ghi mật khẩu), đăng xuất, đổi mật khẩu, tạo admin đầu tiên, và mọi thao tác ghi của admin về sau.
+- **Ghi lại:** đăng nhập thành công, đăng nhập thất bại (chỉ ghi email đã nhập, **không** ghi mật khẩu; gồm cả lần bị chặn vì thử quá nhiều, `reason: throttled`, và lần có địa chỉ không phải email, `reason: malformed-email`, giá trị này cắt còn 64 ký tự và bỏ ký tự điều khiển; quyết định của chủ dự án 22/12/2026), đăng xuất, đổi mật khẩu, tạo admin đầu tiên, và mọi thao tác ghi của admin về sau.
 
 ## 9. Việc nền (`api` → `worker`)
 

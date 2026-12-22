@@ -220,7 +220,7 @@ Không cache dữ liệu riêng tư hoặc dữ liệu admin ở tầng dùng ch
 - Admin đăng nhập bằng session cookie `OKS_SESSION` lưu ở Valkey (Spring Session Data Redis, repository dạng indexed để hủy được mọi session của một người dùng), cờ `HttpOnly`, `Secure` (ở `prod`), `SameSite=Lax`; bảo vệ CSRF bằng cookie `XSRF-TOKEN` và header `X-XSRF-TOKEN`. Mật khẩu băm bằng Argon2id.
 - Admin, API và storefront chạy cùng domain qua Nginx nên không cần CORS.
 - RBAC: vai trò → quyền → kiểm tra quyền ở tầng service (`@PreAuthorize`). Mọi thao tác ghi đều có audit log.
-- Rate limit ba lớp: Cloudflare WAF, Nginx `limit_req`, Bucket4j dùng Redis theo endpoint. Endpoint gửi RFQ và đăng nhập có giới hạn chặt hơn; riêng đăng nhập còn đếm số lần sai theo email và IP và khóa 15 phút khi vượt ngưỡng (xem [runbook](runbook.md)).
+- Rate limit ba lớp: Cloudflare WAF, Nginx `limit_req`, Bucket4j dùng Redis theo endpoint. Endpoint gửi RFQ và đăng nhập có giới hạn chặt hơn; riêng đăng nhập còn đếm số lần sai theo email và IP và khóa 30 phút khi vượt ngưỡng (10 lần sai theo email; xem [runbook](runbook.md)).
 
 ---
 

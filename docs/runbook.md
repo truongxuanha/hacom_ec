@@ -65,14 +65,14 @@ docker run --rm -e SPRING_PROFILES_ACTIVE=prod,migrate \
 
 | Mục | Giá trị | Cấu hình |
 |---|---|---|
-| Mật khẩu mới | 12 đến 256 ký tự (chuẩn hóa Unicode NFC, đếm theo ký tự người đọc thấy); không bắt buộc loại ký tự; không được trùng email hoặc phần trước `@`; phải khác mật khẩu hiện tại; không có danh sách mật khẩu hay bị lộ | hằng số trong `PasswordPolicy` |
+| Mật khẩu mới | 8 đến 256 ký tự (quyết định của chủ dự án 22/12/2026; chuẩn hóa Unicode NFC, đếm theo ký tự người đọc thấy); không bắt buộc loại ký tự; không được trùng email hoặc phần trước `@`; phải khác mật khẩu hiện tại; không có danh sách mật khẩu hay bị lộ | hằng số trong `PasswordPolicy` |
 | Khóa theo cặp (email, địa chỉ IP) | 5 lần sai | `oks.identity.login.pair-threshold` |
-| Khóa theo email, từ mọi nơi | 20 lần sai | `oks.identity.login.email-threshold` |
-| Cửa sổ đếm | 15 phút kể từ lần sai đầu, **không** kéo dài thêm khi có lần sai tiếp | `oks.identity.login.window` |
+| Khóa theo email, từ mọi nơi | 10 lần sai (quyết định của chủ dự án 22/12/2026) | `oks.identity.login.email-threshold` |
+| Cửa sổ đếm | 30 phút kể từ lần sai đầu, **không** kéo dài thêm khi có lần sai tiếp | `oks.identity.login.window` |
 | Hết hạn mức | `429 identity.too-many-attempts` kèm `Retry-After`; lần thử đúng mật khẩu cũng bị từ chối | |
 | Đổi mật khẩu | 5 lần / 15 phút theo user, nhóm rate limit `password-change`, **fail-closed**: Valkey ngừng thì không đổi được mật khẩu | `oks.platform.rate-limit.groups` |
 
-Mở khóa sớm hơn 15 phút: xóa key đếm trong Valkey. Key chứa SHA-256 của email (đã chữ thường, bỏ khoảng trắng hai đầu), không chứa email.
+Mở khóa sớm hơn 30 phút: xóa key đếm trong Valkey. Key chứa SHA-256 của email (đã chữ thường, bỏ khoảng trắng hai đầu), không chứa email.
 
 ```bash
 # Một tài khoản (cả hai loại key của email đó):
@@ -87,7 +87,7 @@ Dạng key: `oks:login:fail:pair:<sha256-email>:<ip>` và `oks:login:fail:email:
 
 Rate limit (`oks:rl:<nhóm>:<ip|user>`) là cơ chế khác, nằm ở request trước cả bước kiểm tra mật khẩu. Đổi hạn mức của một nhóm thì bucket đang có trên Valkey giữ hạn mức cũ cho tới khi hết hạn; cần áp ngay hoặc cần mở khóa một địa chỉ bị `429 platform.rate-limited` thì xóa `oks:rl:<nhóm>:*` (cùng cách như trên).
 
-**Điểm cần biết:** vì khóa theo email từ mọi nơi, một người ngoài có thể khóa tài khoản admin 15 phút bằng khoảng 4 địa chỉ IP, mỗi địa chỉ thử sai 5 lần (đủ 20 lần). Đây là thiết kế của spec mục 7.6, không phải lỗi. Xem mục 11, câu hỏi 2.
+**Điểm cần biết:** vì khóa theo email từ mọi nơi, một người ngoài có thể khóa tài khoản admin 30 phút chỉ bằng 2 địa chỉ IP, mỗi địa chỉ thử sai 5 lần (đủ 10 lần). Đây là hệ quả của ngưỡng chủ dự án chọn ngày 22/12/2026 (trước đó là 4 địa chỉ IP), không phải lỗi; ngoại lệ cho IP tin cậy chưa có.
 
 ## 5. Valkey
 
@@ -145,7 +145,7 @@ Valkey giữ session admin (`oks:session:*`), bucket rate limit (`oks:rl:*`), b�
 | # | Rủi ro | Đã có | Việc của hạ tầng hoặc việc còn lại |
 |---|---|---|---|
 | R1 | **Session là object Java serialize (JDK) trong Valkey.** Ai ghi được vào Valkey thì có thể làm ứng dụng giải mã một object độc hại: chạy mã trên `api` | Chỉ ứng dụng ghi session; `OksPrincipal` chỉ giữ UUID người dùng | **Bắt buộc:** Valkey trong mạng riêng, có xác thực, không publish cổng (mục 5). **Chưa làm:** bộ lọc giải mã (`jdk.serialFilter` / `ObjectInputFilter`) chỉ cho phép các class của session; cần thiết kế và kiểm bằng test trước khi bật, vì một danh sách thiếu sẽ làm hỏng mọi đăng nhập. Nên làm trước khi đưa admin ra internet |
-| R2 | Đoán mật khẩu | Argon2id (OWASP tối thiểu), khóa theo cặp và theo email, rate limit `login` 20 / 15 phút / IP, đếm nguyên tử bằng một script Lua nên request đến cùng lúc không vượt hạn mức, người dùng không tồn tại vẫn tốn một lần băm | Bốn địa chỉ IP làm khóa được một tài khoản (mục 4) |
+| R2 | Đoán mật khẩu | Argon2id (OWASP tối thiểu), khóa theo cặp và theo email, rate limit `login` 20 / 15 phút / IP (nhóm rate limit, khác với bộ đếm lần sai 10 / 30 phút), đếm nguyên tử bằng một script Lua nên request đến cùng lúc không vượt hạn mức, người dùng không tồn tại vẫn tốn một lần băm | Hai địa chỉ IP làm khóa được một tài khoản (mục 4) |
 | R3 | CSRF | `csrf.spa()`: cookie `XSRF-TOKEN` và header `X-XSRF-TOKEN` ở mọi request ghi (kể cả đăng nhập); `SameSite=Lax`; không bật CORS | Nginx gửi `X-Forwarded-Proto` (mục 6) |
 | R4 | Cố định session, dùng lại session sau đổi mật khẩu | Đăng nhập đổi id session và token CSRF; đổi mật khẩu hủy mọi session khác và cấp lại id cho session hiện tại | Chưa có: hủy mọi session khi tài khoản bị khóa hoặc đổi vai trò (thuộc task quản lý người dùng; công cụ có sẵn: `SessionRevoker.revokeAllExcept(user, null)`) |
 | R5 | Giả mạo địa chỉ khách để né rate limit | Chỉ tin `X-Forwarded-For` từ proxy khai báo; IPv6 gộp theo /64 | Thu hẹp `internal-proxies` (mục 6) |
@@ -153,7 +153,7 @@ Valkey giữ session admin (`oks:session:*`), bucket rate limit (`oks:rl:*`), b�
 | R7 | Tài khoản ứng dụng bị chiếm qua lỗi SQL | `oks_app` chỉ có DML; `identity.audit_log` chỉ thêm, không sửa hay xóa được bằng `oks_app` | Mật khẩu `oks_migrator` chỉ đưa cho bước `migrate` |
 | R8 | Dashboard JobRunr và actuator lộ ra ngoài | Basic auth cho dashboard; actuator chỉ `health`, `info`, `prometheus` | Giữ cổng 8000, 8081 ngoài internet (mục 6) |
 | R9 | Hàng loạt đăng nhập từ nhiều IP làm cạn bộ nhớ hoặc CPU do Argon2 | Mỗi lần băm 19 MiB; số lần băm đồng thời bị chặn (semaphore theo số CPU) | Khi bị tấn công kiểu này, các request đăng nhập xếp hàng chờ. Chưa có số đo tải |
-| R10 | Thiếu dấu vết | Đăng nhập thành công/thất bại (kèm lý do), đăng xuất, đổi mật khẩu, tạo admin đầu tiên đều có dòng audit trong cùng transaction | **Không ghi audit:** lần đăng nhập bị chặn (đã vượt hạn mức) và lần đăng nhập có địa chỉ email sai định dạng (nơi đó có thể là mật khẩu gõ nhầm). Xem mục 11, câu hỏi 3 |
+| R10 | Thiếu dấu vết | Đăng nhập thành công/thất bại (kèm lý do: `wrong-password`, `unknown-user`, `disabled`, `throttled` là lần bị chặn vì thử quá nhiều, `malformed-email` là địa chỉ không phải email), đăng xuất, đổi mật khẩu, tạo admin đầu tiên đều có dòng audit trong cùng transaction. Giá trị ghi cho địa chỉ sai định dạng bị cắt còn 64 ký tự, bỏ ký tự điều khiển, và không bao giờ là mật khẩu vừa gửi | Số dòng bị chặn bởi rate limit `login` (20 lần / 15 phút / IP). Một địa chỉ sai định dạng vẫn có thể là mật khẩu gõ nhầm vào ô email: 64 ký tự đầu của nó nằm trong audit log (quyền đọc log và bảng audit cần được giới hạn). Khi PostgreSQL ngừng, lần bị chặn hay sai định dạng cũng trả `500` như mọi lần đăng nhập thất bại khác |
 
 ## 8. Việc nền (JobRunr)
 
@@ -190,13 +190,13 @@ Hai workflow trong `.github/workflows/`:
 
 ## 11. Quyết định còn mở (chờ chủ dự án)
 
-Chưa có câu nào trong số này được quyết; code đang theo spec và có thể đổi bằng một thay đổi nhỏ (nêu ở từng câu).
+Câu 1 đến 3 đã được chủ dự án quyết ngày 22/12/2026 và đã vào code; câu 4 còn mở (code đang theo spec và có thể đổi bằng một thay đổi nhỏ, nêu ở từng câu).
 
 | # | Câu hỏi | Hiện tại | Đổi bằng |
 |---|---|---|---|
-| 1 | Độ dài mật khẩu tối thiểu: NIST SP 800-63B-4 yêu cầu 15 ký tự và danh sách mật khẩu hay bị lộ khi mật khẩu là yếu tố duy nhất; spec mục 8.4 ghi 12 và không có danh sách | 12 ký tự, không có danh sách (theo spec) | Một hằng số `PasswordPolicy.MIN_LENGTH` cộng test. Danh sách chặn là phần việc thêm |
-| 2 | Ngưỡng khóa đăng nhập, và có cần ngoại lệ cho IP tin cậy không (bốn IP khóa được một tài khoản, mục 4) | 5 lần theo cặp, 20 lần theo email, 15 phút | `oks.identity.login.*`; ngoại lệ IP tin cậy là việc thêm |
-| 3 | Có ghi audit các lần đăng nhập bị chặn và địa chỉ sai định dạng không (spec 8.6 ghi "đăng nhập thất bại") | Không ghi: bị chặn thì mỗi lần thử sẽ là một dòng do chính kẻ tấn công tạo ra; địa chỉ sai định dạng có thể là mật khẩu gõ nhầm | `Login`; cần quyết định cách giới hạn số dòng |
+| 1 | ~~Độ dài mật khẩu tối thiểu~~ **Đã quyết:** 8 ký tự (NIST SP 800-63B-4 yêu cầu 15 và danh sách mật khẩu hay bị lộ khi mật khẩu là yếu tố duy nhất; chủ dự án chọn 8, không có danh sách chặn) | 8 ký tự, không có danh sách | Một hằng số `PasswordPolicy.MIN_LENGTH` cộng test. Danh sách chặn là phần việc thêm |
+| 2 | ~~Ngưỡng khóa đăng nhập~~ **Đã quyết:** 10 lần sai trong 30 phút (ngoại lệ cho IP tin cậy vẫn chưa có; hai IP khóa được một tài khoản, mục 4) | 5 lần theo cặp, 10 lần theo email, 30 phút | `oks.identity.login.*` |
+| 3 | ~~Có ghi audit các lần đăng nhập bị chặn và địa chỉ sai định dạng không~~ **Đã quyết:** có (spec 8.6: email đã nhập, không bao giờ mật khẩu) | Ghi với `reason` là `throttled` hoặc `malformed-email`; giá trị sai định dạng bị cắt còn 64 ký tự và bỏ ký tự điều khiển | `Login`, `EnteredAddress` |
 | 4 | Base image và Trivy (mục 10): chọn một trong bốn cách | Cổng Trivy đúng như spec 14.1, không nới | Xem bên dưới |
 
 **Câu hỏi 4, bốn cách:**

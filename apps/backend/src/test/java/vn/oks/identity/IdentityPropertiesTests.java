@@ -19,13 +19,13 @@ class IdentityPropertiesTests {
             runner.withInitializer(new ConfigDataApplicationContextInitializer());
 
     @Test
-    void loginDefaultsAreFiveFromOnePlaceAndTwentyForOneAddressInFifteenMinutes() {
+    void loginDefaultsAreFiveFromOnePlaceAndTenForOneAddressInThirtyMinutes() {
         withApplicationYml.run(context -> {
             IdentityProperties.Login login =
                     context.getBean(IdentityProperties.class).login();
             assertThat(login.pairThreshold()).isEqualTo(5);
-            assertThat(login.emailThreshold()).isEqualTo(20);
-            assertThat(login.window()).isEqualTo(Duration.ofMinutes(15));
+            assertThat(login.emailThreshold()).isEqualTo(10);
+            assertThat(login.window()).isEqualTo(Duration.ofMinutes(30));
         });
     }
 
@@ -34,7 +34,7 @@ class IdentityPropertiesTests {
         runner.run(context -> {
             IdentityProperties.Login login =
                     context.getBean(IdentityProperties.class).login();
-            assertThat(login).isEqualTo(new IdentityProperties.Login(5, 20, Duration.ofMinutes(15)));
+            assertThat(login).isEqualTo(new IdentityProperties.Login(5, 10, Duration.ofMinutes(30)));
         });
     }
 

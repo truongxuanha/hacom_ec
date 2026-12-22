@@ -190,7 +190,7 @@ class PasswordFlowTests {
     void weakNewPasswordReturns400() throws Exception {
         TestBrowser browser = signedIn();
 
-        changePassword(browser, PASSWORD, "too short")
+        changePassword(browser, PASSWORD, "tiny pw")
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("identity.weak-password"));
         changePassword(browser, PASSWORD, PASSWORD)

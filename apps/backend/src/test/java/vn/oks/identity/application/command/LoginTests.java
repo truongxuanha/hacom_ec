@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
@@ -129,19 +130,84 @@ class LoginTests {
 
     /** Only the address is wrong, so the answer is the one a wrong password gets, and the work is the same. */
     @Test
-    void malformedEmailIsInvalidCredentials() {
+    void malformedEmailIsInvalidCredentialsAndAudited() {
         LoginResult result = login.execute("not an address", PASSWORD, IP);
 
         assertThat(result).isEqualTo(new InvalidCredentials());
         assertThat(hasher.burned).hasSize(1);
         assertThat(users.lookups).isZero();
         assertThat(guard.admitted).isEmpty();
-        // What was typed in the address field may well be a password: it is not kept.
-        assertThat(audit.recorded).isEmpty();
+        // The address that was typed is kept, as it is for every failed sign-in; nobody is known, so nothing is named.
+        assertThat(audit.recorded).hasSize(1);
+        Recorded recorded = audit.recorded.getFirst();
+        assertThat(recorded.actor()).isNull();
+        assertThat(recorded.entry().action()).isEqualTo("identity.login-failed");
+        assertThat(recorded.entry().entityType()).isEqualTo("user");
+        assertThat(recorded.entry().entityId()).isNull();
+        assertThat(recorded.entry().changes())
+                .containsExactlyInAnyOrderEntriesOf(Map.of("email", "not an address", "reason", "malformed-email"));
+        assertThat(recorded.toString()).doesNotContain(PASSWORD);
+    }
+
+    /** What sits in the field is the client's to choose: how much of it is kept, and of what kind, is not. */
+    @Test
+    void aMalformedValueIsKeptShortAndWithoutControlCharacters() {
+        String hostile = "line one\nline two\r\t\u0000\u001b[31m\u202e\u2028\uD800 end " + "x".repeat(10_000);
+
+        LoginResult result = login.execute(hostile, PASSWORD, IP);
+
+        assertThat(result).isEqualTo(new InvalidCredentials());
+        assertThat(audit.recorded).hasSize(1);
+        Map<String, @Nullable Object> changes = changesOfTheOnlyRow();
+        assertThat(changes).containsEntry("reason", "malformed-email").containsEntry("truncated", true);
+        String kept = String.valueOf(changes.get("email"));
+        assertThat(kept.codePointCount(0, kept.length())).isLessThanOrEqualTo(64);
+        assertThat(kept).startsWith("line one");
+        assertThat(kept.codePoints())
+                .noneMatch(codePoint -> Character.isISOControl(codePoint)
+                        || Character.getType(codePoint) == Character.FORMAT
+                        || Character.getType(codePoint) == Character.SURROGATE
+                        || Character.getType(codePoint) == Character.LINE_SEPARATOR
+                        || Character.getType(codePoint) == Character.PARAGRAPH_SEPARATOR);
+        // The hashing is of one password's worth, whatever the request held.
+        assertThat(hasher.burned).hasSize(1);
+    }
+
+    /** Several characters that need two chars each are not cut in the middle. */
+    @Test
+    void aMalformedValueIsCutBetweenCharactersNotInsideOne() {
+        String emojis = "\uD83D\uDE00".repeat(100);
+
+        login.execute(emojis, PASSWORD, IP);
+
+        assertThat(changesOfTheOnlyRow().get("email")).isEqualTo("\uD83D\uDE00".repeat(64));
+    }
+
+    /** A password typed into the address field as well is the one thing the trail must not hold. */
+    @Test
+    void aMalformedValueThatIsThePasswordIsNotKept() {
+        LoginResult result = login.execute("  " + PASSWORD + " ", PASSWORD, IP);
+
+        assertThat(result).isEqualTo(new InvalidCredentials());
+        assertThat(audit.recorded).hasSize(1);
+        assertThat(audit.recorded.getFirst().toString()).doesNotContain(PASSWORD);
+        assertThat(audit.recorded.getFirst().entry().changes())
+                .containsEntry("reason", "malformed-email")
+                .containsEntry("email", "[the password]");
     }
 
     @Test
-    void throttledSkipsPasswordCheck() {
+    void anAddressThatIsTooLongToBeOneIsKeptShort() {
+        String tooLong = "a".repeat(300) + "@oks.vn";
+
+        assertThat(login.execute(tooLong, PASSWORD, IP)).isEqualTo(new InvalidCredentials());
+
+        assertThat(String.valueOf(changesOfTheOnlyRow().get("email"))).hasSize(64);
+        assertThat(changesOfTheOnlyRow()).containsEntry("truncated", true);
+    }
+
+    @Test
+    void throttledSkipsPasswordCheckAndIsAudited() {
         guard.refuseFor = Duration.ofMinutes(7);
 
         LoginResult result = login.execute("admin@oks.vn", PASSWORD, IP);
@@ -152,8 +218,35 @@ class LoginTests {
         assertThat(users.lookups).isZero();
         // A refused attempt takes no place in the count: it would extend the block for as long as it was repeated.
         assertThat(guard.admitted).isEmpty();
-        // Every refused attempt would be a row the person behind it asked for; the failures that led here are kept.
-        assertThat(audit.recorded).isEmpty();
+        // It is a failed sign-in like the others and is kept with the address that was entered (never the password).
+        // No user is looked up for it, so none is named.
+        assertThat(audit.recorded).hasSize(1);
+        Recorded recorded = audit.recorded.getFirst();
+        assertThat(recorded.actor()).isNull();
+        assertThat(recorded.entry().action()).isEqualTo("identity.login-failed");
+        assertThat(recorded.entry().entityType()).isEqualTo("user");
+        assertThat(recorded.entry().entityId()).isNull();
+        assertThat(recorded.entry().changes())
+                .containsExactlyInAnyOrderEntriesOf(Map.of("email", EMAIL.value(), "reason", "throttled"));
+        assertThat(recorded.toString()).doesNotContain(PASSWORD);
+    }
+
+    /** The audit is a write like the one of any other failure: when it fails the attempt fails the same way. */
+    @Test
+    void aRefusedAttemptFailsLikeAnyOtherFailureWhenTheAuditCannotBeWritten() {
+        audit.failWith = new IllegalStateException("database down");
+        guard.refuseFor = Duration.ofMinutes(7);
+
+        assertThatThrownBy(() -> login.execute("admin@oks.vn", PASSWORD, IP)).isSameAs(audit.failWith);
+        assertThatThrownBy(() -> login.execute("not an address", PASSWORD, IP)).isSameAs(audit.failWith);
+        guard.refuseFor = null;
+        assertThatThrownBy(() -> login.execute("admin@oks.vn", "wrong horse battery", IP))
+                .isSameAs(audit.failWith);
+    }
+
+    private Map<String, @Nullable Object> changesOfTheOnlyRow() {
+        assertThat(audit.recorded).hasSize(1);
+        return Objects.requireNonNull(audit.recorded.getFirst().entry().changes());
     }
 
     /**

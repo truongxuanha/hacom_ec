@@ -8,12 +8,14 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import org.jooq.DSLContext;
+import org.jooq.impl.DSL;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -98,7 +100,8 @@ class LoginIntegrationTests {
                         Throttled.class,
                         throttled -> assertThat(throttled.retryAfter())
                                 .isPositive()
-                                .isLessThanOrEqualTo(Duration.ofMinutes(15)));
+                                .isLessThanOrEqualTo(Duration.ofMinutes(30))
+                                .isGreaterThan(Duration.ofMinutes(29)));
         assertThat(login.execute(user.email().value(), PASSWORD, "198.51.100.9"))
                 .isEqualTo(new Success(user.id()));
         assertThat(dsl.fetchCount(
@@ -158,6 +161,73 @@ class LoginIntegrationTests {
     void anUnknownAddressGetsTheSameAnswerAsAWrongPassword() {
         assertThat(login.execute(address(), PASSWORD, IP)).isEqualTo(new InvalidCredentials());
         assertThat(login.execute("not an address", PASSWORD, IP)).isEqualTo(new InvalidCredentials());
+    }
+
+    /** Refused before anything is looked at, and still kept: who asked, from the address that was entered. */
+    @Test
+    void aThrottledAttemptIsKeptInTheTrailWithTheAddressAndNoUser() {
+        User user = userWith(address(), true);
+        for (int attempt = 0; attempt < 5; attempt++) {
+            login.execute(user.email().value(), "wrong horse battery", IP);
+        }
+
+        assertThat(login.execute(" " + user.email().value().toUpperCase() + " ", PASSWORD, IP))
+                .isInstanceOf(Throttled.class);
+
+        var rows = dsl.selectFrom(AUDIT_LOG)
+                .where(AUDIT_LOG.ACTION.eq("identity.login-failed"))
+                .and(DSL.condition(
+                        "{0} ->> 'email' = {1}", AUDIT_LOG.CHANGES, user.email().value()))
+                .and(DSL.condition("{0} ->> 'reason' = 'throttled'", AUDIT_LOG.CHANGES))
+                .fetch();
+        assertThat(rows).hasSize(1);
+        assertThat(rows.getFirst().getActorType()).isEqualTo("SYSTEM");
+        assertThat(rows.getFirst().getActorId()).isNull();
+        assertThat(rows.getFirst().getEntityType()).isEqualTo("user");
+        assertThat(rows.getFirst().getEntityId()).isNull();
+        assertThat(String.valueOf(rows.getFirst().getChanges())).doesNotContain(PASSWORD);
+        // The five before it are the failures of the user, as they were.
+        assertThat(dsl.fetchCount(
+                        AUDIT_LOG,
+                        AUDIT_LOG
+                                .ACTION
+                                .eq("identity.login-failed")
+                                .and(AUDIT_LOG.ENTITY_ID.eq(user.id().value().toString()))))
+                .isEqualTo(5);
+    }
+
+    /**
+     * Whatever is in the address field is stored, shortened and cleaned, in a column that cannot hold some characters
+     * (U+0000, a half of a surrogate pair): the sign-in is refused like any other, not failed.
+     */
+    @Test
+    void aHostileAddressIsKeptShortAndCleanAndAnswersLikeAWrongPassword() {
+        String marker = "marker-" + UUID.randomUUID();
+        String hostile = marker + "\n\r\t\u0000\u001b[31m\uD800\u202e\u2028 " + "z".repeat(1_000_000);
+
+        assertThat(login.execute(hostile, PASSWORD, IP)).isEqualTo(new InvalidCredentials());
+
+        var rows = dsl.selectFrom(AUDIT_LOG)
+                .where(AUDIT_LOG.ACTION.eq("identity.login-failed"))
+                .and(DSL.condition("{0} ->> 'email' like {1}", AUDIT_LOG.CHANGES, marker + "%"))
+                .fetch();
+        assertThat(rows).hasSize(1);
+        String changes = String.valueOf(rows.getFirst().getChanges());
+        // A short row, whatever the size of the request: the marker, a few characters, the reason.
+        assertThat(changes.length()).isLessThan(300);
+        assertThat(changes).contains("malformed-email").doesNotContain(PASSWORD);
+        String kept = dsl.select(DSL.field("{0} ->> 'email'", String.class, AUDIT_LOG.CHANGES))
+                .from(AUDIT_LOG)
+                .where(AUDIT_LOG.ID.eq(rows.getFirst().getId()))
+                .fetchOne(0, String.class);
+        String shown = Objects.requireNonNull(kept);
+        assertThat(shown).startsWith(marker);
+        assertThat(shown.codePointCount(0, shown.length())).isLessThanOrEqualTo(64);
+        assertThat(shown.codePoints())
+                .noneMatch(codePoint ->
+                        Character.isISOControl(codePoint) || Character.getType(codePoint) == Character.SURROGATE);
+        assertThat(rows.getFirst().getActorType()).isEqualTo("SYSTEM");
+        assertThat(rows.getFirst().getEntityId()).isNull();
     }
 
     private static String address() {

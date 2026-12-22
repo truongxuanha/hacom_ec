@@ -122,7 +122,7 @@ $MVN spring-boot:run '-Dspring-boot.run.arguments=--spring.docker.compose.enable
 
 Các bước: lấy CSRF → đăng nhập (`passwordChangeRequired` là `true`) → `me` → đổi mật khẩu → `me` (`false`) → đăng xuất → `me` (`401`) → đăng nhập sai 5 lần (`401` mỗi lần) → đăng nhập đúng mật khẩu nhưng vẫn nhận `429` kèm `Retry-After`.
 
-Kịch bản **đổi mật khẩu của admin và khóa tài khoản đó 15 phút**, nên mỗi lần chạy cần database mới (`docker compose down -v`, rồi `docker compose up -d --wait`) và Valkey không còn bộ đếm của lần trước. Muốn mở khóa sớm: [runbook, mục 4](../../docs/runbook.md#4-đăng-nhập-chính-sách-khóa-tài-khoản-mở-khóa). Chạy lại trên database đã dùng thì bước đăng nhập đầu tiên `FAIL` và script gợi ý tạo lại database.
+Kịch bản **đổi mật khẩu của admin và khóa tài khoản đó 30 phút**, nên mỗi lần chạy cần database mới (`docker compose down -v`, rồi `docker compose up -d --wait`) và Valkey không còn bộ đếm của lần trước. Muốn mở khóa sớm: [runbook, mục 4](../../docs/runbook.md#4-đăng-nhập-chính-sách-khóa-tài-khoản-mở-khóa). Chạy lại trên database đã dùng thì bước đăng nhập đầu tiên `FAIL` và script gợi ý tạo lại database.
 
 ### Xem trace và log
 
@@ -332,7 +332,7 @@ Endpoint đó không có session và không có CSRF: không được hành đ�
 
 Bucket4j với bucket lưu trên Valkey (key `oks:rl:<nhóm>:<ip|user>`, phần `ip` theo mục **IP khách** bên dưới), cấu hình ở `oks.platform.rate-limit.groups` trong `application.yml`. Request tính vào **nhóm đầu tiên** có pattern `"<METHOD|*> <path>"` khớp (pattern `GET` tính cả `HEAD`), và chỉ nhóm đó. Thứ tự nhóm trong file là thứ tự xét, và `RateLimitGroupMatchingTests` khóa danh sách nhóm đang có.
 
-Đây là lớp thô, tính từng request. Đếm **lần đăng nhập sai** (5 lần theo cặp email + IP, 20 lần theo email, trong 15 phút) là cơ chế riêng của `identity`, xem mục Identity.
+Đây là lớp thô, tính từng request. Đếm **lần đăng nhập sai** (5 lần theo cặp email + IP, 10 lần theo email, trong 30 phút) là cơ chế riêng của `identity`, xem mục Identity.
 
 | Nhóm | Hạn mức | Khóa | Áp cho | Valkey lỗi |
 |---|---|---|---|---|
@@ -369,12 +369,12 @@ Module `identity` là module mẫu (hexagonal) và cũng là nơi có đăng nh�
 
 - **Đăng nhập** đổi id session và token CSRF (chống session fixation); câu trả lời đã mang cookie `XSRF-TOKEN` mới. **Đổi mật khẩu** cũng cấp id session và token CSRF mới cho session hiện tại, nên bản sao cookie ở nơi khác hết hiệu lực.
 - **Cờ `passwordChangeRequired`:** admin tạo từ biến môi trường phải đổi mật khẩu ở lần đăng nhập đầu. Cho tới lúc đổi, mọi API admin trả `403 identity.password-change-required`, trừ `me`, `password` và `logout`.
-- **Mật khẩu:** Argon2id (tham số tối thiểu của OWASP: 19 MiB, 2 vòng, 1 luồng; tham số nằm trong từng hash nên đổi được về sau), chuẩn hóa NFC. Mới: 12 đến 256 ký tự, không trùng email hay phần trước `@`, khác mật khẩu hiện tại. Chi tiết và các câu hỏi còn mở: [runbook, mục 4](../../docs/runbook.md#4-đăng-nhập-chính-sách-khóa-tài-khoản-mở-khóa).
+- **Mật khẩu:** Argon2id (tham số tối thiểu của OWASP: 19 MiB, 2 vòng, 1 luồng; tham số nằm trong từng hash nên đổi được về sau), chuẩn hóa NFC. Mới: 8 đến 256 ký tự (quyết định của chủ dự án 22/12/2026), không trùng email hay phần trước `@`, khác mật khẩu hiện tại. Chi tiết và các câu hỏi còn mở: [runbook, mục 4](../../docs/runbook.md#4-đăng-nhập-chính-sách-khóa-tài-khoản-mở-khóa).
 - **Email** lưu dạng chữ thường, đã bỏ khoảng trắng hai đầu; `"  Admin@Example.com "` và `admin@example.com` là một tài khoản ở đăng nhập, ở tạo admin đầu tiên và ở bộ đếm lần sai.
-- **Khóa đăng nhập sai:** 5 lần cho cùng một email từ cùng một IP, hoặc 20 lần cho cùng một email từ mọi nơi, trong 15 phút kể từ lần sai đầu (`oks.identity.login.*`); quá hạn mức thì cả lần nhập đúng mật khẩu cũng nhận `429`. Bộ đếm nằm trên Valkey (`oks:login:fail:*`), đếm nguyên tử bằng một script Lua, nên các request đến cùng lúc không vượt được hạn mức.
+- **Khóa đăng nhập sai:** 5 lần cho cùng một email từ cùng một IP, hoặc 10 lần cho cùng một email từ mọi nơi (quyết định của chủ dự án 22/12/2026; hai IP, mỗi nơi sai 5 lần, là đủ để khóa), trong 30 phút kể từ lần sai đầu (`oks.identity.login.*`); quá hạn mức thì cả lần nhập đúng mật khẩu cũng nhận `429`. Bộ đếm nằm trên Valkey (`oks:login:fail:*`), đếm nguyên tử bằng một script Lua, nên các request đến cùng lúc không vượt được hạn mức.
 - **Phân quyền:** vai trò tạo sẵn bằng migration (`ADMINISTRATOR`, `PRODUCT_MANAGER`, `CONTENT_EDITOR`, `CONTENT_APPROVER`, `SALES`; tên là `RoleCode`), quyền dạng `<module>:<hành-động>` (`identity:manage`, `catalog:read`, `catalog:write`, `content:write`, `content:publish`, `quotation:manage`). `ADMINISTRATOR` có mọi quyền; quyền của các vai trò còn lại được chốt cùng module sở hữu quyền. Quyền được nạp vào session **lúc đăng nhập**: đổi vai trò của ai thì phải hủy session của người đó (`SessionRevoker.revokeAllExcept(user, null)`); việc này thuộc task quản lý người dùng. Thêm vai trò mới: deploy code biết vai trò đó trước khi gán cho ai.
 - **Kiểm quyền** bằng `@PreAuthorize("hasAuthority('identity:manage')")` ở use case. Authentication của session là `OksPrincipal`, chỉ giữ UUID của người dùng.
-- **Audit log** (`identity.audit_log`): đăng nhập thành công và thất bại (kèm lý do, không bao giờ ghi mật khẩu), đăng xuất, đổi mật khẩu, tạo admin đầu tiên, và mọi thao tác ghi của admin về sau, qua `AuditRecorder` (`vn.oks.shared.audit`), **trong cùng transaction** với thao tác. `oks_app` chỉ thêm được dòng, không sửa hay xóa. Lần đăng nhập bị chặn và địa chỉ sai định dạng không được ghi (xem runbook, mục 11).
+- **Audit log** (`identity.audit_log`): đăng nhập thành công và thất bại (kèm lý do, không bao giờ ghi mật khẩu; thất bại gồm cả lần bị chặn vì thử quá nhiều, `reason: throttled`, và lần có địa chỉ không phải email, `reason: malformed-email`, giá trị này bị cắt còn 64 ký tự và bỏ ký tự điều khiển), đăng xuất, đổi mật khẩu, tạo admin đầu tiên, và mọi thao tác ghi của admin về sau, qua `AuditRecorder` (`vn.oks.shared.audit`), **trong cùng transaction** với thao tác. `oks_app` chỉ thêm được dòng, không sửa hay xóa. Số dòng của đăng nhập thất bại bị chặn bởi rate limit `login` (xem runbook, mục 7, R10).
 - **Quên mật khẩu, quản lý tài khoản:** chưa có, thuộc task admin.
 
 ## Việc nền (JobRunr)
@@ -686,9 +686,8 @@ Hai workflow GitHub Actions ở `.github/workflows/` (chi tiết, tên check và
 
 ## Quyết định còn mở
 
-Chờ chủ dự án; code đang theo spec. Chi tiết, giá trị hiện tại và cách đổi: [runbook, mục 11](../../docs/runbook.md#11-quyết-định-còn-mở-chờ-chủ-dự-án).
+Code đang theo spec; chi tiết, giá trị hiện tại và cách đổi: [runbook, mục 11](../../docs/runbook.md#11-quyết-định-còn-mở-chờ-chủ-dự-án).
 
-1. Độ dài mật khẩu tối thiểu: NIST SP 800-63B-4 yêu cầu 15 ký tự và danh sách mật khẩu hay bị lộ; spec ghi 12 (đang theo spec).
-2. Ngưỡng khóa đăng nhập và ngoại lệ cho IP tin cậy.
-3. Có ghi audit các lần đăng nhập bị chặn và địa chỉ sai định dạng không.
-4. Base image và cổng Trivy: `image` đang đỏ vì lỗ hổng HIGH của `eclipse-temurin:25-jre`; bốn cách xử lý ở runbook, mục 10 và 11.
+Chủ dự án đã quyết ngày 22/12/2026: mật khẩu tối thiểu 8 ký tự; khóa đăng nhập sau 10 lần sai trong 30 phút (5 lần theo cặp email + IP); ghi audit cả lần đăng nhập bị chặn và lần có địa chỉ sai định dạng.
+
+1. Base image và cổng Trivy: `image` đang đỏ vì lỗ hổng HIGH của `eclipse-temurin:25-jre`; bốn cách xử lý ở runbook, mục 10 và 11.

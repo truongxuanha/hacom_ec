@@ -20,7 +20,8 @@ class PasswordPolicyTests {
     @Test
     void countsLettersAsOneHoweverTheyWereTyped() {
         // Each of these letters is one code point composed and three decomposed.
-        assertWeak(decomposed("ệ".repeat(8)));
+        assertWeak(decomposed("ệ".repeat(7)));
+        assertAccepted(decomposed("ệ".repeat(8)));
         assertAccepted(decomposed("ệ".repeat(200)));
     }
 
@@ -45,20 +46,28 @@ class PasswordPolicyTests {
         return Normalizer.normalize(Normalizer.normalize(text, Normalizer.Form.NFC), Normalizer.Form.NFD);
     }
 
+    /** The owner's decision of 2026-12-22: 8 characters, one below it is refused and one at it is not. */
     @Test
-    void rejectsShorterThan12CodePoints() {
-        assertWeak("short-pass1");
+    void rejectsShorterThan8CodePoints() {
+        assertWeak("abcdefg");
     }
 
     @Test
-    void accepts12CodePoints() {
-        assertAccepted("abcdefghijkl");
+    void accepts8CodePoints() {
+        assertAccepted("abcdefgh");
+    }
+
+    @Test
+    void saysWhatTheLimitsAre() {
+        assertThatThrownBy(() -> PasswordPolicy.check("abcdefg", EMAIL))
+                .isInstanceOf(DomainException.class)
+                .hasMessageContaining("between 8 and 256 characters");
     }
 
     @Test
     void countsCodePointsNotChars() {
-        assertAccepted(EMOJI.repeat(12));
-        assertWeak(EMOJI.repeat(11));
+        assertAccepted(EMOJI.repeat(8));
+        assertWeak(EMOJI.repeat(7));
     }
 
     @ParameterizedTest

@@ -9,7 +9,8 @@ import vn.oks.shared.error.DomainException;
  */
 public final class PasswordPolicy {
 
-    private static final int MIN_LENGTH = 12;
+    /** Owner decision of 2026-12-22: 8 characters (NIST SP 800-63B-4 asks 15 when the password is the only factor). */
+    private static final int MIN_LENGTH = 8;
 
     /** Far above any passphrase, and a bound on what a request can make the server hash. */
     private static final int MAX_LENGTH = 256;

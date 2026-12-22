@@ -18,7 +18,7 @@
 # Side effects, on purpose:
 #   - The first administrator ends with the new password, so the script can run once per database. Run it again only after
 #     the database was recreated (docker compose down -v, then up -d --wait).
-#   - Step 8 and 9 lock the address from this machine for 15 minutes (oks.identity.login.window). To unlock earlier, delete
+#   - Step 8 and 9 lock the address from this machine for 30 minutes (oks.identity.login.window). To unlock earlier, delete
 #     the keys oks:login:fail:* from Valkey (see the runbook in README.md).
 #
 # Needs only bash and curl. Passwords go to curl through stdin, never through its arguments.

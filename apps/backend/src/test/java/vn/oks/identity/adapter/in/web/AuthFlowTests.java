@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import org.jooq.DSLContext;
+import org.jooq.impl.DSL;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -183,10 +184,83 @@ class AuthFlowTests {
                 .andReturn()
                 .getResponse();
 
-        // Whole seconds, rounded up, and never past the window of 15 minutes.
+        // Whole seconds, rounded up, and never past the window of 30 minutes (the five failures were a moment ago).
         assertThat(Long.parseLong(Objects.requireNonNull(response.getHeader("Retry-After"))))
-                .isBetween(1L, 900L);
+                .isBetween(1700L, 1800L);
         assertThat(browser.sessionId()).isNull();
+    }
+
+    /** The ninth failure of an address, from nine places, does not lock it; the tenth does, and so for every place. */
+    @Test
+    void theTenthFailureFromAnywhereLocksTheAddressButTheNinthDoesNot() throws Exception {
+        for (int place = 1; place <= 9; place++) {
+            new Browser("198.51.100." + place)
+                    .login(address, "wrong horse battery")
+                    .andExpect(status().isUnauthorized());
+        }
+
+        // Nine failures: nobody is turned away yet, the answer for the tenth is the one of a wrong password.
+        new Browser("198.51.100.10")
+                .login(address, "wrong horse battery")
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("identity.invalid-credentials"));
+
+        // Ten: a place that never tried, with the right password, is refused.
+        new Browser("198.51.100.11")
+                .login(address, PASSWORD)
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("identity.too-many-attempts"));
+    }
+
+    /** What the client is told does not depend on the trail: a refused attempt gets what it always got. */
+    @Test
+    void aThrottledAttemptIsAuditedAndTheClientIsToldNothingMore() throws Exception {
+        for (int attempt = 0; attempt < 5; attempt++) {
+            new Browser().login(address, "wrong horse battery").andExpect(status().isUnauthorized());
+        }
+
+        MockHttpServletResponse response = new Browser()
+                .login(address, PASSWORD)
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().exists("Retry-After"))
+                .andExpect(jsonPath("$.code").value("identity.too-many-attempts"))
+                .andReturn()
+                .getResponse();
+
+        // The same fields as ever, and nothing of the trail in them.
+        assertThat(JsonPath.<java.util.Map<String, Object>>read(response.getContentAsString(UTF_8), "$")
+                        .keySet())
+                .containsExactlyInAnyOrder("type", "title", "status", "detail", "code", "instance", "traceId");
+        assertThat(response.getContentAsString(UTF_8)).doesNotContain(address).doesNotContain("audit");
+        assertThat(response.getHeader("Set-Cookie")).isNull();
+        var rows = dsl.selectFrom(AUDIT_LOG)
+                .where(AUDIT_LOG.ACTION.eq("identity.login-failed"))
+                .and(DSL.condition("{0} ->> 'email' = {1}", AUDIT_LOG.CHANGES, address))
+                .and(DSL.condition("{0} ->> 'reason' = 'throttled'", AUDIT_LOG.CHANGES))
+                .fetch();
+        assertThat(rows).hasSize(1);
+        assertThat(rows.getFirst().getActorType()).isEqualTo("SYSTEM");
+        assertThat(rows.getFirst().getEntityId()).isNull();
+        assertThat(String.valueOf(rows.getFirst())).doesNotContain(PASSWORD);
+    }
+
+    @Test
+    void anAddressThatIsNoAddressIsAuditedAndAnswersLikeAWrongPassword() throws Exception {
+        String typed = "not-an-address-" + UUID.randomUUID();
+
+        String refused = body(new Browser().login(typed, PASSWORD).andExpect(status().isUnauthorized()));
+
+        assertThat(valueOf(refused, "code")).isEqualTo("identity.invalid-credentials");
+        var rows = dsl.selectFrom(AUDIT_LOG)
+                .where(AUDIT_LOG.ACTION.eq("identity.login-failed"))
+                .and(DSL.condition("{0} ->> 'email' = {1}", AUDIT_LOG.CHANGES, typed))
+                .fetch();
+        assertThat(rows).hasSize(1);
+        assertThat(String.valueOf(rows.getFirst().getChanges()))
+                .contains("malformed-email")
+                .doesNotContain(PASSWORD);
+        assertThat(rows.getFirst().getActorType()).isEqualTo("SYSTEM");
+        assertThat(rows.getFirst().getEntityId()).isNull();
     }
 
     /** One subscriber holds a whole /64 of IPv6 and can pick an address in it for each try; that must not buy more tries. */

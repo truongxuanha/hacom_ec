@@ -123,13 +123,13 @@ class BootstrapAdminRunnerTests {
 
     @Test
     void aWeakPasswordStopsTheStartWithoutRevealingIt() throws SQLException {
-        Map<String, String> variables = variables("owner@oks.vn", "short pw", "Owner");
+        Map<String, String> variables = variables("owner@oks.vn", "tiny pw", "Owner");
 
         assertThatThrownBy(() -> start(variables))
                 .isInstanceOfSatisfying(
                         DomainException.class,
                         e -> assertThat(e.errorCode()).isEqualTo(IdentityErrorCode.WEAK_PASSWORD))
-                .hasMessageNotContaining("short pw");
+                .hasMessageNotContaining("tiny pw");
 
         assertThat(database.query("select count(*) from identity.users")).containsExactly("0");
     }
