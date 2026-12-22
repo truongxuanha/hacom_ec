@@ -99,7 +99,7 @@ Valkey giữ session admin (`oks:session:*`), bucket rate limit (`oks:rl:*`), b�
 |---|---|
 | Chỉ mở trong mạng nội bộ, chỉ `api` và `worker` tới được | Xem mục 7, rủi ro R1: ai ghi được vào Valkey thì chạy được mã trên `api` |
 | Bật xác thực (và TLS nếu đi qua máy khác) | Mọi client của ứng dụng đọc cùng `spring.data.redis.url`, nên đặt vào `VALKEY_URL`: `redis://:<mật-khẩu>@valkey:6379`, hoặc `rediss://...` cho TLS |
-| `notify-keyspace-events` có `E`, `g`, `x` (giá trị `Egx`) | Spring Session cần để dọn index của session. Mặc định ứng dụng tự `CONFIG SET` lúc khởi động. Nhà cung cấp cấm `CONFIG` thì đặt giá trị này ở cấu hình dịch vụ và đặt `SPRING_SESSION_DATA_REDIS_CONFIGURE_ACTION=none` |
+| `notify-keyspace-events` có `E`, `g`, `x` (giá trị `Egx`) | **Đặt ở server; ứng dụng không tự đặt** (`spring.session.data.redis.configure-action: none`): tự `CONFIG SET` lúc khởi động thì `api` và `worker` không khởi động được khi Valkey ngừng, hoặc khi tài khoản Valkey không có quyền `CONFIG`. Spring Session cần sự kiện này để dọn chỉ mục session của từng người dùng khi session hết hạn. Cách đặt: dòng `notify-keyspace-events Egx` trong `valkey.conf`, hoặc `valkey-server --notify-keyspace-events Egx` (như `docker-compose.yml`), hoặc tham số cấu hình của dịch vụ do nhà cung cấp quản lý (ví dụ parameter group); `CONFIG SET` bằng tay chỉ sống tới lần Valkey khởi động lại nếu không ghi vào file cấu hình. Kiểm: `valkey-cli CONFIG GET notify-keyspace-events` phải có `E`, `g`, `x` (hoặc `A`). Sau khi nối được Valkey, ứng dụng đọc giá trị này và ghi `WARN` khi thiếu (`INFO` khi tài khoản không đọc được `CONFIG`). **Nếu thiếu:** đăng nhập và hết hạn session vẫn đúng (khóa session có TTL của Valkey), nhưng mục của session đã hết hạn nằm lại trong chỉ mục `oks:session:index:*` của người dùng cho tới khi có việc xóa, và `SessionExpiredEvent` không phát ra. Đây là rác nhỏ (một id mỗi lần đăng nhập), không phải lỗ hổng; suy ra từ thiết kế của Spring Session, chưa đo |
 | `maxmemory` đặt rõ | Mặc định Valkey không giới hạn bộ nhớ: cache L2 lớn dần có thể làm cả máy hết RAM |
 | `maxmemory-policy` | Xem bên dưới |
 | Không dùng Valkey Cluster | Một số lệnh dùng nhiều key (`CROSSSLOT`). Dùng một instance (có thể có replica để failover) |
@@ -118,6 +118,7 @@ Valkey giữ session admin (`oks:session:*`), bucket rate limit (`oks:rl:*`), b�
 | Đăng nhập | `503 identity.login-unavailable` (fail-closed) |
 | Đổi mật khẩu | `503` (nhóm `password-change` fail-closed) |
 | Request admin có cookie session | `503 platform.service-unavailable` |
+| **Khởi động hoặc khởi động lại `api`, `worker` khi Valkey ngừng** (thoát vì hết bộ nhớ, deploy, máy chủ khởi động lại lúc Valkey chưa lên) | **Vẫn khởi động.** Log một dòng `WARN` rồi thử lại mỗi 5 giây; khi Valkey trả lời, ứng dụng tự đăng ký nghe việc hết hạn session và kiểm tra `notify-keyspace-events`. Trong lúc chờ: liveness `UP`, readiness `DOWN`, đọc công khai trả bình thường, đăng nhập và mọi thứ cần Valkey `503`. `ValkeyDownAtStartupTests` giữ điều này |
 | Đọc công khai, form công khai | Rate limit cho qua; response vẫn trả |
 | Cache | L1 vẫn phục vụ đến khi hết TTL (mặc định 30 giây), không lỗi request |
 | Mỗi request chạm Valkey | Chờ tới 2 giây (`spring.data.redis.timeout`) rồi lỗi |

@@ -37,6 +37,11 @@ spring:
         # Indexed: the sessions of one user can be found, to end them when the account changes.
         repository-type: indexed
         namespace: oks:session
+        # The default (notify-keyspace-events) would open a connection to Valkey when the application starts, to run
+        # CONFIG SET: with Valkey down, or with an account that may not run CONFIG, the application would not start, and
+        # the public pages would be down for as long as Valkey is. The server is configured instead, with
+        # notify-keyspace-events Egx (docker-compose.yml, runbook section 5).
+        configure-action: none
   datasource:
     url: ${DB_URL}
     username: ${DB_USERNAME}

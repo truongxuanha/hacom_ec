@@ -24,8 +24,8 @@ public final class TestContainers {
             .withCopyFileToContainer(
                     MountableFile.forHostPath(rolesScript()), "/docker-entrypoint-initdb.d/01-roles.sql");
 
-    public static final GenericContainer<?> VALKEY =
-            new GenericContainer<>(DockerImageName.parse("valkey/valkey:9.2-alpine")).withExposedPorts(6379);
+    /** Configured as production has to be: the sessions need the events of keys (runbook, section 5). */
+    public static final GenericContainer<?> VALKEY = newValkey();
 
     static {
         POSTGRES.start();
@@ -33,6 +33,16 @@ public final class TestContainers {
     }
 
     private TestContainers() {}
+
+    /**
+     * A Valkey that is not started, set the way the server of a deployment is: the application does not set it, and the
+     * indexed session repository needs {@code notify-keyspace-events} to have {@code E}, {@code g} and {@code x}.
+     */
+    public static GenericContainer<?> newValkey() {
+        return new GenericContainer<>(DockerImageName.parse("valkey/valkey:9.2-alpine"))
+                .withExposedPorts(6379)
+                .withCommand("valkey-server", "--notify-keyspace-events", "Egx");
+    }
 
     /** Walks up from the working directory until it finds the repository's role script. */
     private static Path rolesScript() {

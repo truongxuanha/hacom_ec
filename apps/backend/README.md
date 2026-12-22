@@ -324,7 +324,7 @@ Endpoint đó không có session và không có CSRF: không được hành đ�
 - CSRF dùng `csrf.spa()`: cookie `XSRF-TOKEN` (JavaScript đọc được), client gửi lại trong header `X-XSRF-TOKEN` ở mọi request ghi, kể cả đăng nhập.
 - Quyền kiểm bằng `@PreAuthorize` ở use case (method security đã bật).
 
-**Valkey.** `timeout` 2 giây và `connect-timeout` 1 giây, để lỗi Valkey lộ ra nhanh. Readiness gồm `db` và `redis` (spec mục 11): khi Valkey ngừng, **mọi** instance báo chưa sẵn sàng cùng lúc, nên đừng dùng readiness để load balancer ngừng chuyển traffic (một sự cố chỉ làm hỏng đăng nhập sẽ thành mất cả trang công khai). Hành vi khi Valkey ngừng, cấu hình Valkey và rủi ro của session dạng JDK serialization: [runbook, mục 5 và 7](../../docs/runbook.md#5-valkey).
+**Valkey.** `timeout` 2 giây và `connect-timeout` 1 giây, để lỗi Valkey lộ ra nhanh. Readiness gồm `db` và `redis` (spec mục 11): khi Valkey ngừng, **mọi** instance báo chưa sẵn sàng cùng lúc, nên đừng dùng readiness để load balancer ngừng chuyển traffic (một sự cố chỉ làm hỏng đăng nhập sẽ thành mất cả trang công khai). **`api` và `worker` khởi động được khi Valkey ngừng** (xem `SessionExpiryListenerStarter`: listener hết hạn session đăng ký từ một thread riêng, thử lại mỗi 5 giây cho tới khi Valkey trả lời); ứng dụng **không** tự `CONFIG SET`, nên **server Valkey phải được đặt `notify-keyspace-events Egx`** (`docker-compose.yml` đã đặt; container Valkey dev tạo trước thay đổi này cần `docker compose up -d valkey` để tạo lại; container của test cũng được đặt như vậy). Thiếu thì session vẫn chạy đúng, chỉ chỉ mục session theo người dùng không được dọn, và có log `WARN` sau khi nối được Valkey. Hành vi khi Valkey ngừng, cấu hình Valkey và rủi ro của session dạng JDK serialization: [runbook, mục 5 và 7](../../docs/runbook.md#5-valkey).
 
 **Cookie và proxy.** Cookie `OKS_SESSION` luôn `Secure` ở `prod`. Cookie `XSRF-TOKEN` chỉ có `Secure` khi request được coi là HTTPS, tức proxy phải gửi `X-Forwarded-Proto: https` **và** nằm trong `server.tomcat.remoteip.internal-proxies` (`server.forward-headers-strategy=native`, xem mục IP khách).
 
@@ -628,7 +628,7 @@ Lúc build image có một lần chạy luyện (training run): ứng dụng kh�
 
 Lần chạy luyện dùng profile `aot-training` cùng hai vai trò (`api,worker,aot-training`). Trong lúc build không có PostgreSQL, Valkey hay collector, và không có biến môi trường nào, nên profile `aot-training` (`application-aot-training.yml`) tự cấp mọi giá trị ứng dụng cần và không cho bean nào kết nối:
 - Flyway tắt; JobRunr dùng storage trong bộ nhớ (storage SQL mở kết nối ngay khi tạo bean), không bật job server và dashboard.
-- Spring Session dùng repository `default` (repository `indexed` bật listener container và subscribe vào Valkey khi context khởi động) và `configure-action: none`.
+- Spring Session dùng repository `default` (repository `indexed` có listener container mà `SessionExpiryListenerStarter` luôn thử nối vào Valkey từ một thread riêng: lần chạy luyện không được kết nối) và `configure-action: none` (cũng là giá trị của `application.yml`).
 - jOOQ được cho sẵn dialect `postgres` (nếu không Spring Boot mở một kết nối để hỏi database).
 - Tracing và OTLP metrics tắt.
 - Profile phải **đứng cuối** trong danh sách: profile đứng sau thắng, mà vai trò `worker` bật dashboard và job server.

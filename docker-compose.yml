@@ -29,6 +29,10 @@ services:
 
   valkey:
     image: valkey/valkey:9.2-alpine
+    # The application does not set this itself (spring.session.data.redis.configure-action is none): Spring Session
+    # needs the events of keys to tidy the index of the sessions of a user (runbook, section 5). Recreate the container
+    # (docker compose up -d valkey) after pulling a change of this line.
+    command: ["valkey-server", "--notify-keyspace-events", "Egx"]
     # Connection settings come from application-local.yml (spring.data.redis.url).
     labels:
       org.springframework.boot.ignore: "true"

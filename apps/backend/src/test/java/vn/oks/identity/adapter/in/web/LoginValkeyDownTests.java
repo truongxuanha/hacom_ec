@@ -48,11 +48,11 @@ import vn.oks.identity.domain.UserId;
  * Valkey goes away after the application is up. It holds the sessions and the counters of failed sign-ins, so for the
  * admin paths this is an outage, and it must show as one (503), never as a server fault (500) and never as a way in.
  * <p>
- * The Valkey is the test's own and is stopped once the context has started: the indexed session repository will not
- * start without one. The rate limiter is off here, as in every test, so the answer comes from the sign-in itself; the
+ * The Valkey is the test's own and is stopped once the context has started (an instance started without one is
+ * {@code ValkeyDownAtStartupTests}'s). The rate limiter is off here, as in every test, so the answer comes from the sign-in itself; the
  * limiter's own answer is checked in {@code RateLimitValkeyDownTests}.
  */
-@SpringBootTest(properties = "spring.session.data.redis.configure-action=none")
+@SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("api")
 // The context would keep trying to reach the stopped server.

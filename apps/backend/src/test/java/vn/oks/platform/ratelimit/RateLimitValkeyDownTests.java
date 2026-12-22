@@ -32,11 +32,11 @@ import org.testcontainers.utility.DockerImageName;
 import vn.oks.TestcontainersConfiguration;
 
 /**
- * Valkey is down before the limiter has ever reached it. It has a Valkey of its own, stopped once the application is up:
- * the indexed session repository will not start without one, whatever the limiter does.
+ * Valkey is down before the limiter has ever reached it. It has a Valkey of its own, stopped once the application is up
+ * (the application would start without one as well, {@code ValkeyDownAtStartupTests}; this is how the outage of a running
+ * instance is made).
  */
-@SpringBootTest(
-        properties = {"oks.platform.rate-limit.enabled=true", "spring.session.data.redis.configure-action=none"})
+@SpringBootTest(properties = "oks.platform.rate-limit.enabled=true")
 @AutoConfigureMockMvc
 @ActiveProfiles({"api", "fixtures"})
 // The context would keep trying to reach the stopped server.

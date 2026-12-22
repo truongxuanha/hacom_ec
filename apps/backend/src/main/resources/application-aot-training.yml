@@ -22,10 +22,11 @@ spring:
   session:
     data:
       redis:
-        # The default would run CONFIG SET on the server at startup.
+        # Also the setting of application.yml: nothing may connect when the context starts.
         configure-action: none
-        # The indexed repository (application.yml) starts a listener container that subscribes to key events when the
-        # context starts, and so needs a Valkey to connect to. The plain one keeps sessions without listening to anything.
+        # The indexed repository (application.yml) has a listener container for key events, which
+        # SessionExpiryListenerStarter keeps subscribing from a thread of its own until a Valkey answers: a connection
+        # attempt this run must not make. The plain repository keeps sessions without listening to anything.
         repository-type: default
 
 jobrunr:
