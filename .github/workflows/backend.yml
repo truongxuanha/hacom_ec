@@ -96,14 +96,28 @@ jobs:
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
+      # The Dockerfile upgrades the operating system packages of the runtime image (apt-get upgrade). That layer is cached
+      # (type=gha below), and a cached layer keeps the packages of the day it was built, so a fix published since would not
+      # reach the image and the scan below would fail on a finding the upgrade removes. The date is passed to the Dockerfile
+      # (PACKAGE_UPGRADE_STAMP, an ARG placed before that RUN) and is part of the cache key: the layer is rebuilt on the first
+      # build of each UTC day and reused within the day. A weekly value (date +%G-W%V) would rebuild it less often (the layer
+      # is about 100 MB, and the dependency layer and the AOT cache built on top of it another 210 MB) but leave a window of
+      # up to a week in which a fix published after the layer was cached fails the gate; a value that never changes would
+      # leave that window open until the cache expires. The application layers change on every commit anyway.
+      - name: Date stamp for the package upgrade layer
+        id: stamp
+        run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
       # The build trains the JVM's AOT cache by starting the application once; that run needs no service and no secret.
-      # The image sets JAVA_TOOL_OPTIONS itself, so this workflow passes no build argument or variable.
+      # The image sets JAVA_TOOL_OPTIONS itself, so the only build argument is the stamp above.
       - name: Build the image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: apps/backend
           load: true
           tags: oks-backend:${{ github.sha }}
+          build-args: |
+            PACKAGE_UPGRADE_STAMP=${{ steps.stamp.outputs.day }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
@@ -111,6 +125,10 @@ jobs:
           cache-to: type=gha,mode=max,ignore-error=true
 
       # Fails on a HIGH or CRITICAL finding that has a fix; the image is neither published nor kept when it does.
+      # The one exception is the time-boxed ignore file: five findings in /usr/bin/pebble of the base image that apt cannot
+      # fix. Each entry expires on 2027-01-05, after which the gate fails on them again (docs/runbook.md, section 10,
+      # subsection "Cổng Trivy và ngoại lệ pebble"). `trivyignores` is the action's input for this: one .trivyignore.yaml
+      # path, relative to the repository root.
       - name: Scan the image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -118,6 +136,7 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: 1
+          trivyignores: apps/backend/.trivyignore.yaml
 
       - name: Log in to the container registry
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'

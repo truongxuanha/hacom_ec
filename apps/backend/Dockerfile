@@ -19,6 +19,19 @@ RUN java -Djarmode=tools -jar application.jar extract --layers --destination ext
 
 # Stage 2: JRE only, non-root user.
 FROM eclipse-temurin:25-jre@sha256:daac5882d913911e9e6a8636545b89fa774963a97a2f18f57825d288246ff15a
+# The pinned base is as old as its last rebuild, and the distribution publishes fixes (libc, shadow, ...) between rebuilds, so
+# the runtime stage upgrades the operating system packages it already has: no new package is installed, and the apt lists are
+# removed again. (The extract stage only runs the JDK tool and ships nothing, so it is left alone.)
+# This makes a build depend on the day it was made: the same commit built on two days can hold different package versions
+# (the base image itself stays the pinned one). A cached layer would keep the packages of the day it was built, so the value
+# below is part of the cache key: CI passes a value that changes every day (--build-arg), a local build leaves it empty and
+# keeps the cache until the base moves. The ARG must stay immediately before the RUN it is meant to invalidate, and the RUN
+# must name it (the echo also prints it in the build log): a build argument that no command reads may not reach the cache key.
+ARG PACKAGE_UPGRADE_STAMP=
+RUN echo "Upgrading the operating system packages, stamp: '${PACKAGE_UPGRADE_STAMP}'" \
+    && apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get -y --no-install-recommends -o Dpkg::Options::=--force-confold upgrade \
+    && rm -rf /var/lib/apt/lists/*
 RUN groupadd --system app && useradd --system --gid app --no-create-home app
 WORKDIR /app
 # Least-changing layer first. The files stay owned by root and read-only to the application. (The spring-boot-loader layer

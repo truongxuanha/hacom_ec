@@ -225,6 +225,7 @@ Valkey giữ session admin (`oks:session:*`), bucket rate limit (`oks:rl:*`), b�
 - Image `eclipse-temurin:25-jre`, chạy bằng user `app` (uid 999), có AOT cache của JVM tại `/app/app.aot` (khởi động nhanh hơn khoảng 39%, số đo ở README backend).
 - **`JAVA_TOOL_OPTIONS` đặt ở lúc chạy sẽ thay cả chuỗi của image**. Phải giữ `-XX:AOTCache=/app/app.aot` (và các cờ heap `-XX:MaxRAMPercentage=75`, dừng khi hết bộ nhớ) trong giá trị mới. Thiếu cờ cache thì JVM vẫn chạy bình thường nhưng chậm hơn, không báo lỗi gì.
 - Cache chỉ đúng với đúng các jar, đường dẫn và JVM đã dùng khi build. Image mới tự có cache mới, không cần làm gì thêm.
+- **Build image phụ thuộc ngày build:** stage chạy có `apt-get upgrade` (không cài gói mới), nên cùng một commit build ở hai ngày khác nhau có thể có gói hệ điều hành khác phiên bản; base vẫn là digest đã ghim. `ARG PACKAGE_UPGRADE_STAMP` (CI truyền ngày UTC) làm layer đó không bị cache giữ cũ. Cần tái hiện đúng một image thì dùng chính image đã đẩy lên GHCR (tag theo commit), đừng build lại.
 - `spring-boot-docker-compose` (tự bật compose khi dev) không nằm trong jar đóng gói; chỉ có ở lúc dev.
 
 ## 10. CI và cài đặt GitHub
@@ -234,30 +235,48 @@ Hai workflow trong `.github/workflows/`:
 | Workflow | Job | Chạy khi đụng tới | Làm gì |
 |---|---|---|---|
 | `backend` | `verify` | `apps/backend/**`, `apps/packages/api-client/openapi.json`, `infra/**`, chính workflow | `./mvnw -B verify`: format, NullAway, mọi test, kiến trúc, độ phủ, hợp đồng OpenAPI; upload báo cáo và jar |
-| `backend` | `image` | như trên | Build image từ đúng jar vừa qua `verify`, quét Trivy (fail khi có lỗ hổng HIGH/CRITICAL đã có bản vá); trên `main` mới đẩy image lên `ghcr.io/<chủ>/<repo>/backend:<commit sha>` |
+| `backend` | `image` | như trên | Build image từ đúng jar vừa qua `verify`, quét Trivy (fail khi có lỗ hổng HIGH/CRITICAL đã có bản vá, trừ 5 lỗ hổng của `/usr/bin/pebble` có hạn đến 05/01/2027, xem bên dưới); trên `main` mới đẩy image lên `ghcr.io/<chủ>/<repo>/backend:<commit sha>` |
 | `api-client` | `check` | `apps/packages/**`, `package.json`, `pnpm-*.yaml`, `.nvmrc`, chính workflow | `pnpm install --frozen-lockfile`, sinh client, typecheck, kiểm file sinh ra không lệch bản đã commit, chạy test của client |
 
 - Không cần repository secret: đăng nhập GHCR dùng `GITHUB_TOKEN` của workflow. Chủ repo chỉ cần bật Actions. Gói image được tạo ở lần đẩy đầu; quyền truy cập và độ hiển thị đặt trong cài đặt gói.
 - Mọi action được ghim bằng mã commit đầy đủ, ghi phiên bản trong comment; Dependabot (Maven, npm, GitHub Actions, Docker; hằng tuần) cập nhật cả hai. Dependabot bỏ qua bản major của `typescript` (openapi-typescript 7 cần `typescript ^5`), `@types/node` (theo major của Node trong `.nvmrc`) và `eclipse-temurin` (major của JDK đổi cùng `java.version` và `setup-java`).
 - **Branch protection (cài đặt của chủ repo, chưa làm):** tên check là `verify` và `image` (workflow `backend`), `check` (workflow `api-client`). Cả hai workflow có bộ lọc `paths:`, nên PR không đụng tới đường dẫn nào thì **không có check nào được tạo**. Đánh dấu chúng là bắt buộc như hiện tại sẽ chặn vĩnh viễn các PR chỉ sửa tài liệu. Chọn một: không đánh dấu bắt buộc; hoặc thêm một job luôn chạy làm cổng gộp rồi đánh dấu job đó.
-- **`image` đang đỏ vì base image (R107):** Trivy báo 6 lỗ hổng HIGH ở gói hệ điều hành của `eclipse-temurin:25-jre` (glibc `CVE-2026-136270` sửa ở `2.43-2ubuntu2.8`; `passwd`/`login.defs` `CVE-2026-150246` sửa ở `1:4.17.4-2ubuntu3.2`) và 5 lỗ hổng HIGH trong thư viện Go của `/usr/bin/pebble` (sửa ở `1.27.5`). Phần phụ thuộc Java của ứng dụng: 0 lỗ hổng. Tình trạng đo ngày 2026-12-22, bản `25-jre` mới nhất lúc đó. Chưa quyết định, xem mục 11, câu hỏi 4.
+- **Cổng Trivy của `image` (R107, đã quyết 22/12/2026):** xanh nhờ hai việc, mô tả ở mục con ngay dưới. Đo ngày 22/12/2026 trên `eclipse-temurin:25-jre` mới nhất: 6 lỗ hổng HIGH ở gói hệ điều hành (glibc `CVE-2026-136270`, `passwd`/`login.defs` `CVE-2026-150246`) do `apt-get upgrade` ở stage chạy xóa, và 5 lỗ hổng HIGH trong thư viện Go của `/usr/bin/pebble` (CVE-2026-97044, 97048, 97049, 97050, 97053; sửa ở Go 1.27.5) do ngoại lệ có hạn bỏ qua. Phần phụ thuộc Java của ứng dụng: 0 lỗ hổng. **Ngoại lệ hết hạn 05/01/2027.**
 - Quét theo lịch chưa có: lỗ hổng mới xuất hiện không cần commit mới. Nên thêm job chạy hằng tuần (build lại và quét).
 - Test của backend (Testcontainers) kéo `postgres` và `valkey` từ Docker Hub không đăng nhập. Nếu gặp giới hạn tốc độ thì thêm `docker/login-action` với token Docker Hub (một secret chủ repo phải tạo).
 
+### Cổng Trivy và ngoại lệ pebble
+
+Cổng giữ nguyên như spec 14.1 và 15.8: `severity: HIGH,CRITICAL`, `ignore-unfixed: true`, `exit-code: 1`, hai scanner mặc định. Không đổi gì ở đó.
+
+**Hai việc làm cho cổng xanh:**
+1. `apt-get upgrade` ở stage chạy của `apps/backend/Dockerfile` (có `ARG PACKAGE_UPGRADE_STAMP` ngay trước, `backend.yml` truyền ngày UTC): xóa các lỗ hổng gói hệ điều hành có bản vá. Hệ quả: build phụ thuộc ngày build (mục 9).
+2. `apps/backend/.trivyignore.yaml`, nối vào bước Trivy bằng đầu vào `trivyignores` của `aquasecurity/trivy-action` (một file `.trivyignore.yaml`, đường dẫn tính từ gốc repo): 5 mục, mỗi mục chỉ cho đúng một CVE ở đúng file `usr/bin/pebble`, kèm `statement` và `expired_at: 2027-01-05`. `pebble` là trình quản lý service của Canonical có sẵn trong base image, không phải gói dpkg (nên `apt` không sửa được), thư viện Go của nó là 1.27.3 và bản sửa là 1.27.5. Đã kiểm trong image: `ENTRYPOINT` là `java -jar`, không script nào gọi `pebble`, thư mục `/var/lib/pebble/default/layers` rỗng (không khai báo service nào), ứng dụng không gọi nó. Không xóa file này khỏi image: đó là quyết định riêng của chủ dự án.
+
+**Sau 05/01/2027 cổng đỏ trở lại, đúng như thiết kế.** Chưa có quét theo lịch (mục trên), nên nó hiện ra ở lần chạy `image` đầu tiên sau ngày đó (PR hoặc push có đụng tới `apps/backend/**`). Khi thấy `image` đỏ với đúng 5 CVE trên ở `usr/bin/pebble`, đó là hạn xem lại đã đến, không phải lỗi chập chờn. Việc phải làm, theo thứ tự (nên làm trước ngày hết hạn một vài ngày):
+1. Xem base image đã có bản sửa chưa, không cần build image. Chạy ở bất kỳ máy nào có Docker:
+   ```bash
+   docker run --rm aquasec/trivy:0.70.0 image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed eclipse-temurin:25-jre
+   ```
+   Mục `usr/bin/pebble (gobinary)` không còn trong kết quả (hoặc không còn 5 CVE ở trên) nghĩa là base mới đã có Go từ 1.27.5. Lúc ghi mục này kết quả là 6 lỗ hổng hệ điều hành (do `apt-get upgrade` xóa) và 5 lỗ hổng `pebble`.
+2. **Base mới đã sửa:** để Dependabot (docker) đổi tag và digest, hoặc làm tay (`docker pull eclipse-temurin:25-jre`, lấy dòng `Digest:` điền vào cả hai `FROM`). Trong cùng PR xóa `apps/backend/.trivyignore.yaml` và dòng `trivyignores:` ở bước `Scan the image` của `backend.yml`, rồi sửa các chỗ nhắc ngoại lệ (comment ở Dockerfile và `backend.yml`, README backend mục CI, mục này). Cổng chạy lại không còn ngoại lệ nào.
+3. **Base mới vẫn chưa sửa:** gia hạn là một commit có chủ đích, không phải việc tự động. Đổi `expired_at` của cả 5 mục sang một ngày mới gần (hai tuần là hợp lý), sửa ngày ở comment của `.trivyignore.yaml` và `backend.yml`, README backend và mục này; ghi lý do trong commit (ví dụ `build(image): extend the pebble Trivy exception to <ngày>`). Nếu thấy phải gia hạn nhiều lần, quay lại hướng đổi base image (distroless hoặc chiseled, thiết kế lại image của task 18 và kiểm lại AOT cache) hoặc xóa `pebble` khỏi image (chủ dự án quyết).
+4. Không thêm mục nào khác vào file ignore, không bỏ `ignore-unfixed` hay đổi mức độ, không chạy `apt-get upgrade` ở stage `extract`. CVE khác mới xuất hiện ở `pebble` hoặc nơi khác phải đọc từng cái và quyết riêng, vì file này được viết cho đúng 5 CVE đó.
+
 ## 11. Quyết định còn mở (chờ chủ dự án)
 
-Câu 1 đến 3 đã được chủ dự án quyết ngày 22/12/2026 và đã vào code; câu 4 và 5 còn mở (code đang theo spec và có thể đổi bằng một thay đổi nhỏ, nêu ở từng câu).
+Câu 1 đến 4 đã được chủ dự án quyết ngày 22/12/2026 và đã vào code; câu 5 còn mở (code đang theo spec và có thể đổi bằng một thay đổi nhỏ, nêu ở mục 6).
 
 | # | Câu hỏi | Hiện tại | Đổi bằng |
 |---|---|---|---|
 | 1 | ~~Độ dài mật khẩu tối thiểu~~ **Đã quyết:** 8 ký tự (NIST SP 800-63B-4 yêu cầu 15 và danh sách mật khẩu hay bị lộ khi mật khẩu là yếu tố duy nhất; chủ dự án chọn 8, không có danh sách chặn) | 8 ký tự, không có danh sách | Một hằng số `PasswordPolicy.MIN_LENGTH` cộng test. Danh sách chặn là phần việc thêm |
 | 2 | ~~Ngưỡng khóa đăng nhập~~ **Đã quyết:** 10 lần sai trong 30 phút (ngoại lệ cho IP tin cậy vẫn chưa có; hai IP khóa được một tài khoản, mục 4) | 5 lần theo cặp, 10 lần theo email, 30 phút | `oks.identity.login.*` |
 | 3 | ~~Có ghi audit các lần đăng nhập bị chặn và địa chỉ sai định dạng không~~ **Đã quyết:** có (spec 8.6: email đã nhập, không bao giờ mật khẩu) | Ghi với `reason` là `throttled` hoặc `malformed-email`; giá trị sai định dạng bị cắt còn 64 ký tự và bỏ ký tự điều khiển | `Login`, `EnteredAddress` |
-| 4 | Base image và Trivy (mục 10): chọn một trong bốn cách | Cổng Trivy đúng như spec 14.1, không nới | Xem bên dưới |
+| 4 | ~~Base image và Trivy~~ **Đã quyết:** cách (b) và (c) bên dưới | `apt-get upgrade` ở stage chạy; ngoại lệ có hạn cho `pebble` đến 05/01/2027; cổng Trivy không nới | Mục 10, "Cổng Trivy và ngoại lệ pebble" |
 | 5 | Rate limit cho lời gọi render phía server của Next.js (mục 6, I-2): khóa riêng cho lời gọi nội bộ, hoặc Next.js chuyển tiếp địa chỉ khách và được khai trong `internal-proxies` | Chưa chọn; chưa có lời gọi nào từ storefront | Mục 6 |
 
-**Câu hỏi 4, bốn cách:**
-- (a) Chờ `eclipse-temurin:25-jre` mới rồi chạy lại `image`. Không đổi gì, nhưng không biết bao lâu.
-- (b) Thêm `apt-get update && apt-get -y upgrade` vào stage cuối của Dockerfile: hết 6 lỗ hổng gói hệ điều hành, không hết lỗ hổng `pebble`; layer bị cache bởi `type=gha` nên sẽ cũ đi, cần thêm tham số build làm mất cache.
-- (c) `.trivyignore.yaml` có hạn dùng cho `pebble` (kèm ngày hết hạn). Cổng vẫn còn nhưng có ngoại lệ có ghi lý do.
-- (d) Đổi base image (distroless hoặc chiseled): thiết kế lại image của task 18, AOT cache phải kiểm lại.
+**Câu hỏi 4, đã quyết (22/12/2026): làm (b) và (c).** Bốn cách đã đưa ra:
+- (a) Chờ `eclipse-temurin:25-jre` mới rồi chạy lại `image`: không chọn (không biết bao lâu).
+- (b) **Đã làm:** `apt-get update && apt-get upgrade` ở stage cuối của Dockerfile, kèm `ARG PACKAGE_UPGRADE_STAMP` làm mất cache (CI truyền ngày UTC): hết 6 lỗ hổng gói hệ điều hành. Cái giá: build không tái hiện được theo thời gian (cùng commit, hai ngày khác nhau có thể khác gói).
+- (c) **Đã làm:** `apps/backend/.trivyignore.yaml` có hạn dùng cho 5 lỗ hổng của `pebble`. Cái giá: sau 05/01/2027 cổng đỏ trở lại cho tới khi có người xem lại (mục 10).
+- (d) Đổi base image (distroless hoặc chiseled): không chọn; vẫn là hướng khi ngoại lệ phải gia hạn nhiều lần.

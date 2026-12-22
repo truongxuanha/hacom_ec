@@ -622,6 +622,8 @@ Dockerfile chạy được với cả builder thường (`DOCKER_BUILDKIT=0`) v�
 
 Nội dung image:
 - Base `eclipse-temurin:25-jre`, ghim bằng digest của index đa kiến trúc (`@sha256:...` ở cả hai `FROM`: build lại cùng commit cho cùng base). Dependabot (docker) đổi tag và digest cùng lúc; làm tay thì `docker pull eclipse-temurin:25-jre` rồi lấy dòng `Digest:`. Chạy bằng user `app` (uid 999); file ứng dụng thuộc root, user `app` chỉ đọc.
+- Stage chạy nâng cấp gói hệ điều hành (`apt-get upgrade`, không cài gói mới, xóa danh sách apt sau đó): digest chỉ ghim bản base, còn bản vá của Ubuntu (glibc, shadow...) ra giữa hai lần publisher build lại base. **Build phụ thuộc ngày build**: cùng một commit, build ở hai ngày khác nhau có thể có gói khác phiên bản (base vẫn là digest đã ghim). Lúc đo (22/12/2026) lệnh này nâng cấp 29 gói và thêm một layer khoảng 100 MB; nó xóa 6 lỗ hổng HIGH của gói hệ điều hành mà Trivy báo trên base ghim. Stage `extract` không nâng cấp gì (chỉ chạy công cụ của JDK, không đi vào image).
+- `ARG PACKAGE_UPGRADE_STAMP` đứng ngay trước lệnh `RUN` đó và là một phần của khóa cache, vì layer đã cache sẽ giữ gói của ngày nó được dựng. CI truyền ngày UTC (`--build-arg PACKAGE_UPGRADE_STAMP=$(date -u +%F)`) nên layer được dựng lại ở lần build đầu tiên mỗi ngày và dùng lại trong ngày. Build tay không truyền thì giá trị rỗng: `docker build -t oks-backend .` chạy bình thường, và layer lấy từ cache của máy cho tới khi base đổi; muốn gói mới nhất thì truyền ngày như CI hoặc dùng `--no-cache`.
 - Jar tách lớp (`-Djarmode=tools extract --layers`): thư viện, bản snapshot, mã của ứng dụng. **Không** dùng `--launcher`: ứng dụng chạy bằng `java -jar application.jar` với các thư viện là file jar trong `lib/`. AOT cache dùng được cả với launcher, nhưng lợi ít hơn (đo ở vai trò `migrate`: nhanh hơn 22% với launcher, 34% không launcher). Spec 14.2 ghi `--launcher`; mục đích của nó là khởi động nhanh, nên lựa chọn đã đo thắng. Đừng đổi lại theo chữ của spec.
 - `JAVA_TOOL_OPTIONS`: heap theo giới hạn RAM của container (`MaxRAMPercentage=75`), dừng ngay khi hết bộ nhớ, và `-XX:AOTCache=/app/app.aot`. **Đặt lại `JAVA_TOOL_OPTIONS` khi chạy sẽ thay cả chuỗi này**: nhớ giữ `-XX:AOTCache=/app/app.aot`, nếu không JVM chạy không có cache mà không báo lỗi.
 
@@ -678,12 +680,14 @@ Hai workflow GitHub Actions ở `.github/workflows/` (chi tiết, tên check và
 
 | Workflow | Làm gì |
 |---|---|
-| `backend.yml` | Job `verify`: `./mvnw -B verify` (format, NullAway, mọi test, kiến trúc, độ phủ, hợp đồng OpenAPI). Job `image`: build image từ **đúng jar vừa qua `verify`**, quét Trivy (fail khi có lỗ hổng HIGH/CRITICAL đã có bản vá); trên `main` mới đẩy image lên GHCR, tag theo commit SHA |
+| `backend.yml` | Job `verify`: `./mvnw -B verify` (format, NullAway, mọi test, kiến trúc, độ phủ, hợp đồng OpenAPI). Job `image`: build image từ **đúng jar vừa qua `verify`**, quét Trivy (fail khi có lỗ hổng HIGH/CRITICAL đã có bản vá, trừ 5 lỗ hổng của `/usr/bin/pebble` trong `apps/backend/.trivyignore.yaml`, hết hạn 05/01/2027); trên `main` mới đẩy image lên GHCR, tag theo commit SHA |
 | `api-client.yml` | Job `check`: `pnpm install --frozen-lockfile`, sinh client, kiểm file sinh ra không lệch bản đã commit, typecheck, chạy test của client |
 
 - Cả hai có bộ lọc `paths:`: PR không đụng tới đường dẫn nào thì workflow không chạy.
 - CI chạy `./mvnw -B verify` một fork, không `-DforkCount` (spec 14.1): bộ test lúc đó (859 test) chạy hết khoảng 2 phút ở máy dev, và một fork cho kết quả ổn định. Ở máy dev có thể thêm `-DforkCount=3` cho nhanh. Job `verify` không bật dịch vụ nào, vì test tự dựng PostgreSQL và Valkey; **đừng thêm Valkey ở cổng 6380** vào job này.
 - Mọi action ghim bằng mã commit đầy đủ (ghi phiên bản trong comment); Dependabot cập nhật hằng tuần.
+- **Cổng Trivy** giữ nguyên (HIGH và CRITICAL, chỉ lỗ hổng đã có bản vá, mã thoát 1). Hai thứ làm nó xanh: `apt-get upgrade` ở stage chạy (mục Image) xóa 6 lỗ hổng gói hệ điều hành; và `apps/backend/.trivyignore.yaml` (đầu vào `trivyignores` của action) bỏ qua đúng 5 lỗ hổng HIGH của thư viện Go trong `/usr/bin/pebble` (Go 1.27.3, sửa ở 1.27.5; không phải gói dpkg nên `apt` không sửa được; không có gì trong image khởi động nó), mỗi mục giới hạn ở file đó. **Ngoại lệ hết hạn 05/01/2027**: sau ngày đó cổng đỏ trở lại, đúng như thiết kế. Việc phải làm khi đó: [runbook, mục 10](../../docs/runbook.md#cổng-trivy-và-ngoại-lệ-pebble).
+- Job `image` truyền `PACKAGE_UPGRADE_STAMP` (ngày UTC) cho `docker build`, nên một lần chạy lại sau nửa đêm UTC có thể có gói mới hơn lần chạy trước của cùng commit.
 - Chạy lại ở máy mình đúng như CI: `$MVN -B verify` rồi `docker build -t oks-backend .` (mục Image); `pnpm -F @oks/api-client check` và `pnpm -F @oks/api-client test` cho client.
 - Chưa kiểm được ở máy dev (chỉ chạy được trên GitHub): bộ lọc `paths:`, cache `gha`, upload/download artifact, đăng nhập và đẩy lên `ghcr.io`, Dependabot.
 
@@ -691,7 +695,6 @@ Hai workflow GitHub Actions ở `.github/workflows/` (chi tiết, tên check và
 
 Code đang theo spec; chi tiết, giá trị hiện tại và cách đổi: [runbook, mục 11](../../docs/runbook.md#11-quyết-định-còn-mở-chờ-chủ-dự-án).
 
-Chủ dự án đã quyết ngày 22/12/2026: mật khẩu tối thiểu 8 ký tự; khóa đăng nhập sau 10 lần sai trong 30 phút (5 lần theo cặp email + IP); ghi audit cả lần đăng nhập bị chặn và lần có địa chỉ sai định dạng.
+Chủ dự án đã quyết ngày 22/12/2026: mật khẩu tối thiểu 8 ký tự; khóa đăng nhập sau 10 lần sai trong 30 phút (5 lần theo cặp email + IP); ghi audit cả lần đăng nhập bị chặn và lần có địa chỉ sai định dạng. Cùng ngày, chủ dự án chọn cách xử lý lỗ hổng của base image: `apt-get upgrade` ở stage chạy của image và ngoại lệ có hạn (đến 05/01/2027) cho `/usr/bin/pebble` ở cổng Trivy (mục CI).
 
-1. Base image và cổng Trivy: `image` đang đỏ vì lỗ hổng HIGH của `eclipse-temurin:25-jre`; bốn cách xử lý ở runbook, mục 10 và 11.
-2. Rate limit cho lời gọi render phía server của Next.js (nhóm `public-read` tính cả storefront vào một hoặc hai địa chỉ): hai hướng ở runbook, mục 6; quyết định trước khi nối storefront.
+1. Rate limit cho lời gọi render phía server của Next.js (nhóm `public-read` tính cả storefront vào một hoặc hai địa chỉ): hai hướng ở runbook, mục 6; quyết định trước khi nối storefront.
