@@ -18,37 +18,29 @@ import vn.oks.identity.application.port.out.LoginGuardUnavailableException;
 import vn.oks.identity.domain.Email;
 
 /**
- * Counts failed sign-ins in two counters: one per address and place (the client's IP address), one per address. Both
- * start with the first failure and end together with their window; neither is extended by later failures.
+ * Counts sign-in attempts in two counters: one per address and place (the client's IP address), one per address. Both
+ * start with the first attempt and end together with their window; neither is extended by later attempts.
  * <p>
- * Keys hold a SHA-256 of the address, not the address. Counting and reading are scripts, so that increasing a counter
- * and giving it an expiry happen together: a process that died between the two would otherwise leave an address blocked
- * for ever. A counter found without an expiry gets one.
+ * An attempt is checked against the limits and counted in one script, so that attempts that arrive together cannot all
+ * pass a limit that none of them has been counted against yet. A right password gives its count back
+ * ({@link #recordSuccess}); everything else stays counted, and so does an attempt whose outcome is lost, such as one cut
+ * short by a failing server: the error is on the safe side.
  * <p>
- * The count is taken after a password has been checked, so attempts that are already being checked when the limit is
- * reached still go through: the number of failures can pass the limit by the number of sign-ins in flight at that moment.
+ * Keys hold a SHA-256 of the address, not the address. Setting the expiry is in the script as well: a
+ * process that died between increasing a counter and setting its expiry would otherwise leave an address blocked for
+ * ever. A counter found without an expiry gets one.
  */
 @Component
 class ValkeyLoginAttemptGuard implements LoginAttemptGuard {
 
     private static final String PREFIX = "oks:login:fail:";
 
-    /** KEYS: pair, address. ARGV: window in milliseconds. */
-    private static final RedisScript<Long> COUNT = RedisScript.of("""
-            for i = 1, 2 do
-              local n = redis.call('INCR', KEYS[i])
-              if n == 1 or redis.call('PTTL', KEYS[i]) == -1 then
-                redis.call('PEXPIRE', KEYS[i], ARGV[1])
-              end
-            end
-            return 1
-            """, Long.class);
-
     /**
-     * KEYS: pair, address. ARGV: threshold of the pair, threshold of the address, window in milliseconds. Gives the
-     * milliseconds left of the longest wait of the counters that reached their threshold, 0 if none did.
+     * KEYS: pair, address. ARGV: threshold of the pair, threshold of the address, window in milliseconds. Refuses with
+     * the milliseconds left of the longest wait of the counters that reached their threshold; otherwise counts the
+     * attempt in both and gives 0.
      */
-    private static final RedisScript<Long> WAIT = RedisScript.of("""
+    private static final RedisScript<Long> ADMIT = RedisScript.of("""
             local longest = 0
             for i = 1, 2 do
               local n = tonumber(redis.call('GET', KEYS[i]))
@@ -63,7 +55,29 @@ class ValkeyLoginAttemptGuard implements LoginAttemptGuard {
                 end
               end
             end
-            return longest
+            if longest > 0 then
+              return longest
+            end
+            for i = 1, 2 do
+              local n = redis.call('INCR', KEYS[i])
+              if n == 1 or redis.call('PTTL', KEYS[i]) == -1 then
+                redis.call('PEXPIRE', KEYS[i], ARGV[3])
+              end
+            end
+            return 0
+            """, Long.class);
+
+    /**
+     * KEYS: pair, address. Forgets the pair, and takes one off the address when there is something to take: a counter
+     * that is not there is not made.
+     */
+    private static final RedisScript<Long> SUCCEED = RedisScript.of("""
+            redis.call('DEL', KEYS[1])
+            local n = tonumber(redis.call('GET', KEYS[2]))
+            if n ~= nil and n > 0 then
+              redis.call('DECR', KEYS[2])
+            end
+            return 1
             """, Long.class);
 
     private final StringRedisTemplate redis;
@@ -80,9 +94,9 @@ class ValkeyLoginAttemptGuard implements LoginAttemptGuard {
     }
 
     @Override
-    public Optional<Duration> blockedFor(Email email, String ip) {
+    public Optional<Duration> admit(Email email, String ip) {
         Long milliseconds = run(() -> redis.execute(
-                WAIT,
+                ADMIT,
                 List.of(pairKey(email, ip), emailKey(email)),
                 Integer.toString(settings.pairThreshold()),
                 Integer.toString(settings.emailThreshold()),
@@ -93,16 +107,8 @@ class ValkeyLoginAttemptGuard implements LoginAttemptGuard {
     }
 
     @Override
-    public void recordFailure(Email email, String ip) {
-        run(() -> redis.execute(
-                COUNT,
-                List.of(pairKey(email, ip), emailKey(email)),
-                Long.toString(settings.window().toMillis())));
-    }
-
-    @Override
     public void recordSuccess(Email email, String ip) {
-        run(() -> redis.delete(pairKey(email, ip)));
+        run(() -> redis.execute(SUCCEED, List.of(pairKey(email, ip), emailKey(email))));
     }
 
     static String pairKey(Email email, String ip) {

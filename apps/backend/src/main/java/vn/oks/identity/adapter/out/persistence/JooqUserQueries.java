@@ -36,7 +36,8 @@ class JooqUserQueries implements UserQueries {
                 .convertFrom(rows -> rows.map(Record1::value1));
         return dsl.select(USERS.ID, USERS.EMAIL, USERS.DISPLAY_NAME, USERS.PASSWORD_CHANGE_REQUIRED, roles, permissions)
                 .from(USERS)
-                .where(USERS.ID.eq(id.value()))
+                // An account that is switched off is nobody: its session, if it has one, ends here.
+                .where(USERS.ID.eq(id.value()).and(USERS.ENABLED.isTrue()))
                 .fetchOptional(row -> new CurrentUserView(
                         row.get(USERS.ID),
                         row.get(USERS.EMAIL),

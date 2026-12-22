@@ -27,8 +27,8 @@ import vn.oks.shared.error.DomainException;
  * Signs a user in with an address and a password.
  * <p>
  * The answer to a wrong address, a wrong password and an account that is off is the same, and so is the work done, so that
- * neither the answer nor the time it takes says whether an address has an account. Failures are counted by
- * {@link LoginAttemptGuard}; once there are too many, the password is not looked at any more.
+ * neither the answer nor the time it takes says whether an address has an account. Attempts are counted by
+ * {@link LoginAttemptGuard} as they come in; once there are too many, the password is not looked at any more.
  * <p>
  * The database transaction covers the writes only. Hashing takes tens of milliseconds and the counters are in another
  * server: neither may keep a database connection while it runs.
@@ -94,14 +94,15 @@ public class Login {
     }
 
     private LoginResult attempt(Email email, String password, String ip) {
-        Optional<Duration> blocked = guard.blockedFor(email, ip);
+        // Counts the attempt as it lets it in: the count cannot wait for the outcome (see LoginAttemptGuard).
+        Optional<Duration> blocked = guard.admit(email, ip);
         if (blocked.isPresent()) {
             return new Throttled(blocked.get());
         }
         Optional<User> found = users.findByEmail(email);
         Reason failure = failureOf(found, password);
         if (failure != null) {
-            return failed(email, found.orElse(null), failure, ip);
+            return failed(email, found.orElse(null), failure);
         }
         return signedIn(email, found.orElseThrow(), ip);
     }
@@ -117,16 +118,19 @@ public class Login {
             burnTime(password);
             return Reason.DISABLED;
         }
-        boolean right = !tooLong(password) && hasher.matches(password, user.passwordHash());
-        return right ? null : Reason.WRONG_PASSWORD;
+        if (tooLong(password)) {
+            // Nobody has a password this long, so it is never hashed; the work is still that of one hash.
+            burnTime(password);
+            return Reason.WRONG_PASSWORD;
+        }
+        return hasher.matches(password, user.passwordHash()) ? null : Reason.WRONG_PASSWORD;
     }
 
-    private LoginResult failed(Email email, @Nullable User user, Reason reason, String ip) {
+    private LoginResult failed(Email email, @Nullable User user, Reason reason) {
         Map<String, @Nullable Object> changes = new LinkedHashMap<>();
         changes.put("email", email.value());
         changes.put("reason", reason.label);
-        // The attempt is in the trail whether or not it can be counted. No one is signed in, so it is the system's
-        // entry.
+        // No one is signed in, so it is the system's entry. The attempt was counted when it was let in.
         transaction.executeWithoutResult(status -> audit.recordAs(
                 null,
                 new AuditEntry(
@@ -134,12 +138,11 @@ public class Login {
                         "user",
                         user == null ? null : user.id().value().toString(),
                         changes)));
-        guard.recordFailure(email, ip);
         return INVALID;
     }
 
     private LoginResult signedIn(Email email, User user, String ip) {
-        // First: a sign-in that could not be counted is not reported as one that happened.
+        // First: a sign-in whose count could not be settled is not reported as one that happened.
         guard.recordSuccess(email, ip);
         transaction.executeWithoutResult(status -> {
             users.recordLogin(user.id(), clock.instant());
@@ -162,14 +165,15 @@ public class Login {
         }
     }
 
-    /** What a check costs, for the cases in which there is no hash to check against. */
+    /**
+     * What a check costs, for the cases in which there is no hash to check against. A password too long to be one is
+     * replaced by an empty one: the cost is that of one hash, whatever the request holds.
+     */
     private void burnTime(String password) {
-        if (!tooLong(password)) {
-            hasher.burnTimeForUnknownUser(password);
-        }
+        hasher.burnTimeForUnknownUser(tooLong(password) ? "" : password);
     }
 
-    /** Nobody has a password this long, so there is nothing to hash: a request must not decide how much work is done. */
+    /** A request must not decide how much work is done: a password this long is not hashed. */
     private static boolean tooLong(String password) {
         return password.length() > PasswordPolicy.MAX_INPUT_CHARS;
     }

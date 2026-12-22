@@ -10,6 +10,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -98,6 +101,42 @@ class LoginIntegrationTests {
                                 .isLessThanOrEqualTo(Duration.ofMinutes(15)));
         assertThat(login.execute(user.email().value(), PASSWORD, "198.51.100.9"))
                 .isEqualTo(new Success(user.id()));
+        assertThat(dsl.fetchCount(
+                        AUDIT_LOG,
+                        AUDIT_LOG
+                                .ACTION
+                                .eq("identity.login-failed")
+                                .and(AUDIT_LOG.ENTITY_ID.eq(user.id().value().toString()))))
+                .isEqualTo(5);
+    }
+
+    /**
+     * Guesses that arrive in the same moment are not all checked: the limit holds whatever the number of requests that
+     * are in flight, or a burst from many places would get through before the first failure was counted.
+     */
+    @Test
+    void aBurstOfGuessesCannotPassTheLimit() throws Exception {
+        User user = userWith(address(), true);
+        CountDownLatch start = new CountDownLatch(1);
+
+        List<LoginResult> results = new ArrayList<>();
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            List<Future<LoginResult>> all = new ArrayList<>();
+            for (int i = 0; i < 40; i++) {
+                all.add(pool.submit(() -> {
+                    start.await();
+                    return login.execute(user.email().value(), "wrong horse battery", IP);
+                }));
+            }
+            start.countDown();
+            for (Future<LoginResult> one : all) {
+                results.add(one.get());
+            }
+        }
+
+        assertThat(results.stream().filter(InvalidCredentials.class::isInstance).count())
+                .isEqualTo(5);
+        assertThat(results.stream().filter(Throttled.class::isInstance).count()).isEqualTo(35);
         assertThat(dsl.fetchCount(
                         AUDIT_LOG,
                         AUDIT_LOG

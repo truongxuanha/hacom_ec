@@ -1,6 +1,7 @@
 package vn.oks.identity.application.command;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -55,8 +56,8 @@ class LoginTests {
         LoginResult result = login.execute("admin@oks.vn", PASSWORD, IP);
 
         assertThat(result).isEqualTo(new Success(admin.id()));
+        assertThat(guard.admitted).containsExactly(EMAIL.value() + "@" + IP);
         assertThat(guard.successes).containsExactly(EMAIL.value() + "@" + IP);
-        assertThat(guard.failures).isEmpty();
         assertThat(users.loggedIn).containsExactly(Map.entry(admin.id(), NOW));
         assertThat(audit.recorded).hasSize(1);
         Recorded recorded = audit.recorded.getFirst();
@@ -71,15 +72,16 @@ class LoginTests {
         LoginResult result = login.execute("  ADMIN@oks.VN ", PASSWORD, IP);
 
         assertThat(result).isEqualTo(new Success(admin.id()));
-        assertThat(guard.blockChecks).containsExactly(EMAIL.value() + "@" + IP);
+        assertThat(guard.admitted).containsExactly(EMAIL.value() + "@" + IP);
     }
 
     @Test
-    void wrongPasswordRecordsFailureAndAudits() {
+    void wrongPasswordIsCountedAndAudited() {
         LoginResult result = login.execute("Admin@OKS.vn", "wrong horse battery", IP);
 
         assertThat(result).isEqualTo(new InvalidCredentials());
-        assertThat(guard.failures).containsExactly(EMAIL.value() + "@" + IP);
+        // The attempt took its place in the count before the password was looked at, and nothing gave it back.
+        assertThat(guard.admitted).containsExactly(EMAIL.value() + "@" + IP);
         assertThat(guard.successes).isEmpty();
         assertThat(users.loggedIn).isEmpty();
         assertThat(audit.recorded).hasSize(1);
@@ -100,7 +102,7 @@ class LoginTests {
         assertThat(result).isEqualTo(new InvalidCredentials());
         assertThat(hasher.burned).hasSize(1);
         assertThat(hasher.matched).isEmpty();
-        assertThat(guard.failures).containsExactly("nobody@oks.vn@" + IP);
+        assertThat(guard.admitted).containsExactly("nobody@oks.vn@" + IP);
         Recorded recorded = audit.recorded.getFirst();
         assertThat(recorded.entry().action()).isEqualTo("identity.login-failed");
         assertThat(recorded.entry().entityId()).isNull();
@@ -118,7 +120,7 @@ class LoginTests {
         // The password is not looked at, so a right one is not a way to find out that the account exists.
         assertThat(hasher.matched).isEmpty();
         assertThat(hasher.burned).hasSize(1);
-        assertThat(guard.failures).containsExactly("gone@oks.vn@" + IP);
+        assertThat(guard.admitted).containsExactly("gone@oks.vn@" + IP);
         assertThat(audit.recorded.getFirst().entry().changes()).containsEntry("reason", "disabled");
         assertThat(audit.recorded.getFirst().entry().entityId())
                 .isEqualTo(disabled.id().value().toString());
@@ -133,15 +135,14 @@ class LoginTests {
         assertThat(result).isEqualTo(new InvalidCredentials());
         assertThat(hasher.burned).hasSize(1);
         assertThat(users.lookups).isZero();
-        assertThat(guard.blockChecks).isEmpty();
-        assertThat(guard.failures).isEmpty();
+        assertThat(guard.admitted).isEmpty();
         // What was typed in the address field may well be a password: it is not kept.
         assertThat(audit.recorded).isEmpty();
     }
 
     @Test
     void throttledSkipsPasswordCheck() {
-        guard.blockedFor = Duration.ofMinutes(7);
+        guard.refuseFor = Duration.ofMinutes(7);
 
         LoginResult result = login.execute("admin@oks.vn", PASSWORD, IP);
 
@@ -149,13 +150,18 @@ class LoginTests {
         assertThat(hasher.matched).isEmpty();
         assertThat(hasher.burned).isEmpty();
         assertThat(users.lookups).isZero();
-        assertThat(guard.failures).isEmpty();
+        // A refused attempt takes no place in the count: it would extend the block for as long as it was repeated.
+        assertThat(guard.admitted).isEmpty();
         // Every refused attempt would be a row the person behind it asked for; the failures that led here are kept.
         assertThat(audit.recorded).isEmpty();
     }
 
+    /**
+     * Nobody has a password this long, so it is never hashed; but the work is one hash for a known address and for an
+     * unknown one alike, or the time it takes would say which of them has an account.
+     */
     @Test
-    void aPasswordNoOneCouldHaveIsNotHashed() {
+    void aPasswordNoOneCouldHaveCostsOneHashWhoeverAsks() {
         String huge = "x".repeat(PasswordPolicy.MAX_INPUT_CHARS + 1);
 
         LoginResult known = login.execute("admin@oks.vn", huge, IP);
@@ -164,8 +170,11 @@ class LoginTests {
         assertThat(known).isEqualTo(new InvalidCredentials());
         assertThat(unknown).isEqualTo(new InvalidCredentials());
         assertThat(hasher.matched).isEmpty();
-        assertThat(hasher.burned).isEmpty();
-        assertThat(guard.failures).containsExactly(EMAIL.value() + "@" + IP, "nobody@oks.vn@" + IP);
+        // One each, and of something short: the request does not decide how much work is done.
+        assertThat(hasher.burned)
+                .hasSize(2)
+                .allSatisfy(burned -> assertThat(burned.length()).isLessThanOrEqualTo(PasswordPolicy.MAX_INPUT_CHARS));
+        assertThat(guard.admitted).containsExactly(EMAIL.value() + "@" + IP, "nobody@oks.vn@" + IP);
         assertThat(audit.recorded).hasSize(2);
     }
 
@@ -184,7 +193,7 @@ class LoginTests {
     /** A sign-in that could not be counted is not reported as one that went through. */
     @Test
     void successIsNotReportedWhenTheGuardCannotBeUpdated() {
-        guard.unavailableOnRecord = true;
+        guard.unavailableOnSuccess = true;
 
         LoginResult result = login.execute("admin@oks.vn", PASSWORD, IP);
 
@@ -193,16 +202,15 @@ class LoginTests {
         assertThat(audit.recorded).isEmpty();
     }
 
-    /** The attempt happened whether or not it could be counted: the audit has it. */
+    /** The count is taken before anything else can fail, so a failing audit cannot let an attempt go uncounted. */
     @Test
-    void aFailureThatCannotBeCountedIsStillAudited() {
-        guard.unavailableOnRecord = true;
+    void aFailureIsCountedEvenWhenTheAuditCannotBeWritten() {
+        audit.failWith = new IllegalStateException("database down");
 
-        LoginResult result = login.execute("admin@oks.vn", "wrong horse battery", IP);
+        assertThatThrownBy(() -> login.execute("admin@oks.vn", "wrong horse battery", IP))
+                .isSameAs(audit.failWith);
 
-        assertThat(result).isEqualTo(new Unavailable());
-        assertThat(audit.recorded).hasSize(1);
-        assertThat(audit.recorded.getFirst().entry().action()).isEqualTo("identity.login-failed");
+        assertThat(guard.admitted).containsExactly(EMAIL.value() + "@" + IP);
     }
 
     /** Hashing takes tens of milliseconds and Valkey may take seconds: neither may hold a database connection. */
@@ -344,43 +352,37 @@ class LoginTests {
 
     private static final class FakeGuard implements LoginAttemptGuard {
         private final Transaction transaction;
-        final List<String> blockChecks = new ArrayList<>();
-        final List<String> failures = new ArrayList<>();
+        /** The attempts that were let through, and so counted. */
+        final List<String> admitted = new ArrayList<>();
+
         final List<String> successes = new ArrayList<>();
 
         @Nullable
-        Duration blockedFor;
+        Duration refuseFor;
 
         boolean unavailable;
-        boolean unavailableOnRecord;
+        boolean unavailableOnSuccess;
 
         FakeGuard(Transaction transaction) {
             this.transaction = transaction;
         }
 
         @Override
-        public Optional<Duration> blockedFor(Email email, String ip) {
-            transaction.mustBeOutside("blockedFor");
-            blockChecks.add(email.value() + "@" + ip);
+        public Optional<Duration> admit(Email email, String ip) {
+            transaction.mustBeOutside("admit");
             if (unavailable) {
                 throw new LoginGuardUnavailableException(new IllegalStateException("down"));
             }
-            return Optional.ofNullable(blockedFor);
-        }
-
-        @Override
-        public void recordFailure(Email email, String ip) {
-            transaction.mustBeOutside("recordFailure");
-            if (unavailableOnRecord) {
-                throw new LoginGuardUnavailableException(new IllegalStateException("down"));
+            if (refuseFor == null) {
+                admitted.add(email.value() + "@" + ip);
             }
-            failures.add(email.value() + "@" + ip);
+            return Optional.ofNullable(refuseFor);
         }
 
         @Override
         public void recordSuccess(Email email, String ip) {
             transaction.mustBeOutside("recordSuccess");
-            if (unavailableOnRecord) {
+            if (unavailableOnSuccess) {
                 throw new LoginGuardUnavailableException(new IllegalStateException("down"));
             }
             successes.add(email.value() + "@" + ip);

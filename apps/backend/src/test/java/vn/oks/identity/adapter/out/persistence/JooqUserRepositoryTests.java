@@ -297,6 +297,29 @@ class JooqUserRepositoryTests {
         assertThat(view.permissions()).isEmpty();
     }
 
+    /** A session that outlives the account's being switched off stops being a user at the next look. */
+    @Test
+    void aDisabledAccountIsNoCurrentUser() {
+        User active = admin();
+        users.insert(active);
+        User off = User.restore(
+                UserId.newId(),
+                Email.of("off-" + UUID.randomUUID() + "@oks.vn"),
+                "Off",
+                "{argon2}hash",
+                false,
+                false,
+                Set.of(RoleCode.ADMINISTRATOR),
+                null,
+                0);
+        users.insert(off);
+
+        assertThat(queries.currentUser(off.id())).isEmpty();
+        assertThat(queries.currentUser(active.id())).isPresent();
+        // The other modules may still name the author of something the account wrote.
+        assertThat(queries.summary(off.id())).isPresent();
+    }
+
     @Test
     void summaryHasOnlyWhatOtherModulesMayShow() {
         User user = admin();

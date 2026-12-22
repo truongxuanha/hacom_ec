@@ -28,6 +28,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -85,6 +86,9 @@ class AuthFlowTests {
 
     @Autowired
     private DSLContext dsl;
+
+    @Autowired
+    private StringRedisTemplate valkey;
 
     private String address = "";
     private User admin;
@@ -337,12 +341,56 @@ class AuthFlowTests {
                 .andExpect(jsonPath("$.code").value("platform.unauthenticated"));
     }
 
+    /**
+     * What a stored session holds is a Java object, and a change to the class (or to Spring Security's) leaves old
+     * sessions that no longer read. The browser holds the cookie and cannot drop it (HttpOnly), so such a session must
+     * be no session, not a fault on every request until it expires.
+     */
+    @Test
+    void aStoredSessionThatCannotBeReadIsNoSessionAndSignInStillWorks() throws Exception {
+        Session session = sessions().createSession();
+        session.setAttribute(
+                HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY,
+                new SecurityContextImpl(UsernamePasswordAuthenticationToken.authenticated(
+                        "alice", null, AuthorityUtils.NO_AUTHORITIES)));
+        sessions().save(session);
+        valkey.opsForHash()
+                .put(
+                        "oks:session:sessions:" + session.getId(),
+                        "sessionAttr:" + HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY,
+                        "bytes that are no serialized object");
+        Browser browser = new Browser();
+        browser.cookies.put(SESSION_COOKIE, encode(session.getId()));
+
+        browser.read("/api/v1/auth/me")
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("platform.unauthenticated"));
+        browser.read("/api/v1/auth/csrf").andExpect(status().isOk());
+        browser.login(address, PASSWORD).andExpect(status().isOk());
+        browser.read("/api/v1/auth/me").andExpect(status().isOk());
+    }
+
     @Test
     void meOfAnAccountThatNoLongerExistsReturns401() throws Exception {
         Browser browser = new Browser();
         browser.login(address, PASSWORD).andExpect(status().isOk());
         transaction.executeWithoutResult(status ->
                 dsl.deleteFrom(USERS).where(USERS.ID.eq(admin.id().value())).execute());
+
+        browser.read("/api/v1/auth/me")
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("platform.unauthenticated"));
+    }
+
+    /** Switching an account off ends what it can do through the session at the next look at who is signed in. */
+    @Test
+    void meOfAnAccountThatWasSwitchedOffReturns401() throws Exception {
+        Browser browser = new Browser();
+        browser.login(address, PASSWORD).andExpect(status().isOk());
+        transaction.executeWithoutResult(status -> dsl.update(USERS)
+                .set(USERS.ENABLED, false)
+                .where(USERS.ID.eq(admin.id().value()))
+                .execute());
 
         browser.read("/api/v1/auth/me")
                 .andExpect(status().isUnauthorized())

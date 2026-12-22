@@ -10,8 +10,10 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.function.IntFunction;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -52,75 +54,118 @@ class ValkeyLoginAttemptGuardTests {
     }
 
     @Test
-    void blocksPairAfterFiveFailures() {
-        failures(4, IP);
-        assertThat(guard.blockedFor(email, IP)).isEmpty();
+    void blocksPairAfterFiveAttempts() {
+        attempts(4, IP);
+        assertThat(guard.admit(email, IP)).isEmpty();
 
-        guard.recordFailure(email, IP);
+        Duration blocked = guard.admit(email, IP).orElseThrow();
 
-        Duration blocked = guard.blockedFor(email, IP).orElseThrow();
         assertThat(blocked).isPositive().isLessThanOrEqualTo(WINDOW);
-        // The window began with the first failure a moment ago.
+        // The window began with the first attempt a moment ago.
         assertThat(blocked).isGreaterThan(WINDOW.minusSeconds(30));
+    }
+
+    /** A refused attempt is not counted: repeating it must not keep the block going. */
+    @Test
+    void refusedAttemptsAreNotCounted() {
+        attempts(5, IP);
+        redis.expire(ValkeyLoginAttemptGuard.pairKey(email, IP), Duration.ofSeconds(100));
+
+        for (int i = 0; i < 10; i++) {
+            assertThat(guard.admit(email, IP)).isPresent();
+        }
+
+        assertThat(redis.opsForValue().get(ValkeyLoginAttemptGuard.pairKey(email, IP)))
+                .isEqualTo("5");
+        assertThat(redis.opsForValue().get(ValkeyLoginAttemptGuard.emailKey(email)))
+                .isEqualTo("5");
+        assertThat(redis.getExpire(ValkeyLoginAttemptGuard.pairKey(email, IP))).isLessThanOrEqualTo(100);
     }
 
     @Test
     void otherIpIsNotBlockedByPairCounter() {
-        failures(5, IP);
+        attempts(5, IP);
 
-        assertThat(guard.blockedFor(email, "198.51.100.9")).isEmpty();
+        assertThat(guard.admit(email, "198.51.100.9")).isEmpty();
     }
 
     @Test
     void otherEmailIsNotBlockedByTheCountersOfThisOne() {
-        failures(5, IP);
+        attempts(5, IP);
 
-        assertThat(guard.blockedFor(Email.of("other-" + UUID.randomUUID() + "@oks.vn"), IP))
+        assertThat(guard.admit(Email.of("other-" + UUID.randomUUID() + "@oks.vn"), IP))
                 .isEmpty();
     }
 
     @Test
-    void blocksEmailAfterTwentyFailuresAcrossIps() {
+    void blocksEmailAfterTwentyAttemptsAcrossIps() {
         for (int i = 1; i <= 19; i++) {
-            guard.recordFailure(email, "198.51.100." + i);
+            assertThat(guard.admit(email, "198.51.100." + i)).isEmpty();
         }
-        assertThat(guard.blockedFor(email, "192.0.2.1")).isEmpty();
-
-        guard.recordFailure(email, "198.51.100.20");
+        assertThat(guard.admit(email, "198.51.100.20")).isEmpty();
 
         // An address that never tried is turned away too: the account is what is being guessed at.
-        assertThat(guard.blockedFor(email, "192.0.2.1")).isPresent();
+        assertThat(guard.admit(email, "192.0.2.1")).isPresent();
     }
 
     @Test
     void successClearsPairCounter() {
-        failures(4, IP);
+        attempts(4, IP);
+        // The fifth attempt is the one that is right.
+        assertThat(guard.admit(email, IP)).isEmpty();
 
         guard.recordSuccess(email, IP);
-        guard.recordFailure(email, IP);
 
-        assertThat(guard.blockedFor(email, IP)).isEmpty();
-        // Four failures in a row are allowed again.
-        failures(3, IP);
-        assertThat(guard.blockedFor(email, IP)).isEmpty();
+        // Five in a row are allowed again, and the sixth is not.
+        attempts(5, IP);
+        assertThat(guard.admit(email, IP)).isPresent();
     }
 
-    /** A success from one place does not lift what many places together have counted against the address. */
+    /**
+     * A success from one place does not lift what many places together have counted against the address, but it gives
+     * back the place it took itself: it is not a failure.
+     */
     @Test
-    void successDoesNotClearTheCounterOfTheAddress() {
+    void successDoesNotClearTheCounterOfTheAddressButGivesBackItsOwnAttempt() {
         for (int i = 1; i <= 19; i++) {
-            guard.recordFailure(email, "198.51.100." + i);
+            assertThat(guard.admit(email, "198.51.100." + i)).isEmpty();
         }
+        // One more, which is right: 20 taken, then one given back.
+        assertThat(guard.admit(email, "198.51.100.20")).isEmpty();
+        guard.recordSuccess(email, "198.51.100.20");
+        assertThat(redis.opsForValue().get(ValkeyLoginAttemptGuard.emailKey(email)))
+                .isEqualTo("19");
 
-        guard.recordSuccess(email, "198.51.100.1");
-        guard.recordFailure(email, "198.51.100.20");
+        // The 19 failures are still held against the address: one more failure reaches the limit.
+        assertThat(guard.admit(email, "198.51.100.21")).isEmpty();
+        assertThat(guard.admit(email, "192.0.2.1")).isPresent();
+    }
 
-        assertThat(guard.blockedFor(email, "192.0.2.1")).isPresent();
+    /** A count given back that nobody took would put the address below nothing, and so give it a free attempt. */
+    @Test
+    void aSuccessNeverTakesTheCounterOfTheAddressBelowZero() {
+        assertThat(guard.admit(email, IP)).isEmpty();
+        guard.recordSuccess(email, IP);
+        assertThat(redis.opsForValue().get(ValkeyLoginAttemptGuard.emailKey(email)))
+                .isEqualTo("0");
+
+        guard.recordSuccess(email, IP);
+
+        assertThat(redis.opsForValue().get(ValkeyLoginAttemptGuard.emailKey(email)))
+                .isEqualTo("0");
+    }
+
+    @Test
+    void successOfAnAddressThatWasNeverCountedCreatesNothing() {
+        guard.recordSuccess(email, IP);
+
+        assertThat(redis.hasKey(ValkeyLoginAttemptGuard.pairKey(email, IP))).isFalse();
+        assertThat(redis.hasKey(ValkeyLoginAttemptGuard.emailKey(email))).isFalse();
     }
 
     @Test
     void keysDoNotContainRawEmail() {
-        failures(2, IP);
+        attempts(2, IP);
         guard.recordSuccess(email, IP);
 
         Set<String> keys = redis.keys("oks:login:fail:*");
@@ -135,7 +180,7 @@ class ValkeyLoginAttemptGuardTests {
 
     @Test
     void everyCounterExpires() {
-        failures(2, IP);
+        attempts(2, IP);
 
         for (String key :
                 List.of(ValkeyLoginAttemptGuard.pairKey(email, IP), ValkeyLoginAttemptGuard.emailKey(email))) {
@@ -145,62 +190,79 @@ class ValkeyLoginAttemptGuardTests {
 
     /** If the process died between counting and setting the expiry, the address would stay blocked for ever. */
     @Test
-    void aCounterThatLostItsExpiryGetsOneAgain() {
+    void aCounterThatLostItsExpiryGetsOneAgainWhenItBlocks() {
         redis.opsForValue().set(ValkeyLoginAttemptGuard.pairKey(email, IP), "5");
-        redis.opsForValue().set(ValkeyLoginAttemptGuard.emailKey(email), "1");
 
-        Optional<Duration> blocked = guard.blockedFor(email, IP);
+        Optional<Duration> blocked = guard.admit(email, IP);
 
         assertThat(blocked).hasValue(WINDOW);
         assertThat(redis.getExpire(ValkeyLoginAttemptGuard.pairKey(email, IP))).isPositive();
+    }
 
-        guard.recordFailure(email, IP);
+    @Test
+    void aCounterThatLostItsExpiryGetsOneAgainWhenItCounts() {
+        redis.opsForValue().set(ValkeyLoginAttemptGuard.pairKey(email, IP), "2");
+        redis.opsForValue().set(ValkeyLoginAttemptGuard.emailKey(email), "1");
 
+        assertThat(guard.admit(email, IP)).isEmpty();
+
+        assertThat(redis.getExpire(ValkeyLoginAttemptGuard.pairKey(email, IP))).isPositive();
         assertThat(redis.getExpire(ValkeyLoginAttemptGuard.emailKey(email))).isPositive();
     }
 
     @Test
     void theWindowEnds() {
         ValkeyLoginAttemptGuard shortWindow = guardWith(2, 20, Duration.ofSeconds(1));
-        shortWindow.recordFailure(email, IP);
-        shortWindow.recordFailure(email, IP);
-        assertThat(shortWindow.blockedFor(email, IP)).isPresent();
+        assertThat(shortWindow.admit(email, IP)).isEmpty();
+        assertThat(shortWindow.admit(email, IP)).isEmpty();
+        assertThat(shortWindow.admit(email, IP)).isPresent();
 
         await().atMost(Duration.ofSeconds(5))
-                .until(() -> shortWindow.blockedFor(email, IP).isEmpty());
+                .until(() -> shortWindow.admit(email, IP).isEmpty());
     }
 
     @Test
     void reportsTheLongerWaitOfTheTwoCounters() {
-        guardWith(1, 1, WINDOW).recordFailure(email, IP);
+        assertThat(guardWith(1, 1, WINDOW).admit(email, IP)).isEmpty();
         redis.expire(ValkeyLoginAttemptGuard.pairKey(email, IP), Duration.ofSeconds(100));
         redis.expire(ValkeyLoginAttemptGuard.emailKey(email), Duration.ofSeconds(500));
 
-        assertThat(guardWith(1, 1, WINDOW).blockedFor(email, IP).orElseThrow())
+        assertThat(guardWith(1, 1, WINDOW).admit(email, IP).orElseThrow())
                 .isBetween(Duration.ofSeconds(498), Duration.ofSeconds(500));
 
         redis.expire(ValkeyLoginAttemptGuard.pairKey(email, IP), Duration.ofSeconds(700));
-        assertThat(guardWith(1, 1, WINDOW).blockedFor(email, IP).orElseThrow())
+        assertThat(guardWith(1, 1, WINDOW).admit(email, IP).orElseThrow())
                 .isBetween(Duration.ofSeconds(698), Duration.ofSeconds(700));
     }
 
     @Test
-    void parallelFailuresAreAllCounted() throws Exception {
+    void parallelAttemptsAreAllCounted() throws Exception {
         ValkeyLoginAttemptGuard roomy = guardWith(100, 1000, WINDOW);
 
-        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
-            List<Future<?>> all = new ArrayList<>();
-            for (int i = 0; i < 99; i++) {
-                all.add(pool.submit(() -> roomy.recordFailure(email, IP)));
-            }
-            for (Future<?> one : all) {
-                one.get();
-            }
-        }
-        assertThat(roomy.blockedFor(email, IP)).isEmpty();
+        List<Optional<Duration>> answers = inParallel(100, i -> roomy.admit(email, IP));
 
-        roomy.recordFailure(email, IP);
-        assertThat(roomy.blockedFor(email, IP)).isPresent();
+        assertThat(answers).allSatisfy(answer -> assertThat(answer).isEmpty());
+        assertThat(roomy.admit(email, IP)).isPresent();
+    }
+
+    /**
+     * The check and the count are one step: attempts that arrive together cannot all pass a limit that is looked at
+     * before any of them is counted. Whatever passed would be a password checked that the limit says is not to be.
+     */
+    @Test
+    void attemptsThatArriveTogetherNeverPassTheLimitOfThePair() throws Exception {
+        List<Optional<Duration>> answers = inParallel(80, i -> guard.admit(email, IP));
+
+        assertThat(answers.stream().filter(Optional::isEmpty).count()).isEqualTo(5);
+        assertThat(answers.stream().filter(Optional::isPresent).count()).isEqualTo(75);
+    }
+
+    @Test
+    void attemptsThatArriveTogetherNeverPassTheLimitOfTheAddress() throws Exception {
+        // One attempt from each of 60 places: no pair is anywhere near its limit, the address is.
+        List<Optional<Duration>> answers = inParallel(60, i -> guard.admit(email, "198.51.100." + i));
+
+        assertThat(answers.stream().filter(Optional::isEmpty).count()).isEqualTo(20);
     }
 
     @Test
@@ -216,10 +278,7 @@ class ValkeyLoginAttemptGuardTests {
             template.afterPropertiesSet();
             ValkeyLoginAttemptGuard unreachable = new ValkeyLoginAttemptGuard(template, new Login(5, 20, WINDOW));
 
-            assertThatThrownBy(() -> unreachable.blockedFor(email, IP))
-                    .isInstanceOf(LoginGuardUnavailableException.class);
-            assertThatThrownBy(() -> unreachable.recordFailure(email, IP))
-                    .isInstanceOf(LoginGuardUnavailableException.class);
+            assertThatThrownBy(() -> unreachable.admit(email, IP)).isInstanceOf(LoginGuardUnavailableException.class);
             assertThatThrownBy(() -> unreachable.recordSuccess(email, IP))
                     .isInstanceOf(LoginGuardUnavailableException.class);
         } finally {
@@ -227,9 +286,31 @@ class ValkeyLoginAttemptGuardTests {
         }
     }
 
-    private void failures(int count, String ip) {
+    /** Attempts that are all let through, as are the first ones of any address. */
+    private void attempts(int count, String ip) {
         for (int i = 0; i < count; i++) {
-            guard.recordFailure(email, ip);
+            assertThat(guard.admit(email, ip)).as("attempt %d", i + 1).isEmpty();
+        }
+    }
+
+    /** All released at the same moment, which is how a burst of guesses arrives. */
+    private static <T> List<T> inParallel(int count, IntFunction<T> work) throws Exception {
+        CountDownLatch start = new CountDownLatch(1);
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            List<Future<T>> all = new ArrayList<>();
+            for (int i = 0; i < count; i++) {
+                int number = i;
+                all.add(pool.submit(() -> {
+                    start.await();
+                    return work.apply(number);
+                }));
+            }
+            start.countDown();
+            List<T> results = new ArrayList<>();
+            for (Future<T> one : all) {
+                results.add(one.get());
+            }
+            return results;
         }
     }
 

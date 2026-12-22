@@ -15,6 +15,10 @@ final class RecordingAudit implements AuditRecorder {
 
     final List<Recorded> recorded = new ArrayList<>();
 
+    /** When set, recording fails with it (as a database that is down would). */
+    @Nullable
+    RuntimeException failWith;
+
     /** How many were recorded while the transaction was not open. */
     int outsideTransaction;
 
@@ -35,6 +39,9 @@ final class RecordingAudit implements AuditRecorder {
 
     @Override
     public void recordAs(@Nullable UUID actorId, AuditEntry entry) {
+        if (failWith != null) {
+            throw failWith;
+        }
         if (!transactionOpen.getAsBoolean()) {
             outsideTransaction++;
         }
