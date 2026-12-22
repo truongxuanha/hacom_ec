@@ -18,10 +18,12 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import vn.oks.identity.adapter.in.web.AuthDtos.ChangePasswordRequest;
 import vn.oks.identity.adapter.in.web.AuthDtos.CsrfResponse;
 import vn.oks.identity.adapter.in.web.AuthDtos.LoginRequest;
 import vn.oks.identity.adapter.in.web.AuthDtos.MeResponse;
 import vn.oks.identity.application.CurrentUserView;
+import vn.oks.identity.application.command.ChangePassword;
 import vn.oks.identity.application.command.Login;
 import vn.oks.identity.application.command.LoginResult;
 import vn.oks.identity.application.command.LoginResult.InvalidCredentials;
@@ -38,7 +40,7 @@ import vn.oks.shared.error.PlatformErrorCode;
 import vn.oks.shared.error.RetryableDomainException;
 
 /**
- * Sign-in and sign-out of the admin, and the token a write needs. The first two answers of the sign-in say no more than
+ * Sign-in, sign-out and password of the admin, and the token a write needs. The first two answers of the sign-in say no more than
  * they must: a wrong password, an unknown address and an account that is switched off are the same refusal.
  */
 @RestController
@@ -49,14 +51,21 @@ class AuthController {
 
     private final Login login;
     private final Logout logout;
+    private final ChangePassword changePassword;
     private final GetCurrentUser currentUser;
     private final AuthWebMapper mapper;
     private final SessionEstablisher sessions;
 
     AuthController(
-            Login login, Logout logout, GetCurrentUser currentUser, AuthWebMapper mapper, SessionEstablisher sessions) {
+            Login login,
+            Logout logout,
+            ChangePassword changePassword,
+            GetCurrentUser currentUser,
+            AuthWebMapper mapper,
+            SessionEstablisher sessions) {
         this.login = login;
         this.logout = logout;
+        this.changePassword = changePassword;
         this.currentUser = currentUser;
         this.mapper = mapper;
         this.sessions = sessions;
@@ -102,6 +111,26 @@ class AuthController {
             HttpServletResponse response) {
         logout.execute(userOf(principal));
         sessions.end(authentication, request, response);
+    }
+
+    /**
+     * The other sessions of the user end; this one stays, and is signed in again: its ids are new (whoever holds a copy
+     * of the cookie is out) and its sign-in no longer holds the pending password change.
+     */
+    @PostMapping("/password")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void changePassword(
+            @Valid @RequestBody ChangePasswordRequest body,
+            @AuthenticationPrincipal @Nullable OksPrincipal principal,
+            HttpServletRequest request,
+            HttpServletResponse response) {
+        UserId userId = userOf(principal);
+        changePassword.execute(
+                userId,
+                body.currentPassword(),
+                body.newPassword(),
+                request.getSession().getId());
+        sessions.establish(OksPrincipal.authenticationOf(currentUser.execute(userId)), request, response);
     }
 
     @GetMapping("/me")

@@ -7,15 +7,15 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static vn.oks.identity.adapter.in.web.TestBrowser.body;
+import static vn.oks.identity.adapter.in.web.TestBrowser.credentials;
 import static vn.oks.jooq.identity.Tables.AUDIT_LOG;
 import static vn.oks.jooq.identity.Tables.USERS;
 
 import com.jayway.jsonpath.JsonPath;
 import jakarta.servlet.http.Cookie;
 import java.util.Base64;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import org.jooq.DSLContext;
@@ -39,8 +39,6 @@ import org.springframework.session.FindByIndexNameSessionRepository;
 import org.springframework.session.Session;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.ResultActions;
-import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.transaction.support.TransactionTemplate;
 import vn.oks.TestcontainersConfiguration;
 import vn.oks.identity.application.port.out.PasswordHasher;
@@ -60,14 +58,9 @@ import vn.oks.identity.domain.UserId;
 class AuthFlowTests {
 
     private static final String PASSWORD = "correct horse battery";
-    /**
-     * Not {@code OKS_SESSION}: without a servlet container the name and the flags of the cookie are not applied to Spring
-     * Session's. {@code SessionCookieTests} checks the cookie of a real server.
-     */
-    private static final String SESSION_COOKIE = "SESSION";
-
-    private static final String CSRF_COOKIE = "XSRF-TOKEN";
-    private static final String CSRF_HEADER = "X-XSRF-TOKEN";
+    private static final String SESSION_COOKIE = TestBrowser.SESSION_COOKIE;
+    private static final String CSRF_COOKIE = TestBrowser.CSRF_COOKIE;
+    private static final String CSRF_HEADER = TestBrowser.CSRF_HEADER;
 
     @Autowired
     private MockMvc mvc;
@@ -473,81 +466,19 @@ class AuthFlowTests {
         return Base64.getEncoder().encodeToString(sessionId.getBytes(UTF_8));
     }
 
-    private static String credentials(String email, String password) {
-        return "{\"email\":%s,\"password\":%s}".formatted(quote(email), quote(password));
-    }
-
-    private static String quote(String text) {
-        return "\"" + text.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
-    }
-
-    private static String body(ResultActions result) throws Exception {
-        return result.andReturn().getResponse().getContentAsString();
-    }
-
     private static @Nullable Object valueOf(String body, String field) {
         return JsonPath.read(body, "$." + field);
     }
 
-    /** What a browser keeps between requests: the cookies it was given, sent back as they are. */
-    private final class Browser {
-
-        private final Map<String, String> cookies = new LinkedHashMap<>();
-        private final String remoteAddress;
+    /** A browser of the test: its requests come from one address. */
+    private final class Browser extends TestBrowser {
 
         Browser() {
             this("203.0.113.7");
         }
 
         Browser(String remoteAddress) {
-            this.remoteAddress = remoteAddress;
-        }
-
-        ResultActions read(String path) throws Exception {
-            return send(get(path));
-        }
-
-        /** Like the app: asks for a token first, then sends it in the header (the cookie goes along by itself). */
-        ResultActions write(String path, @Nullable String json) throws Exception {
-            String token = csrfToken();
-            MockHttpServletRequestBuilder request = post(path).header(CSRF_HEADER, token);
-            if (json != null) {
-                request.contentType(MediaType.APPLICATION_JSON).content(json);
-            }
-            return send(request);
-        }
-
-        ResultActions login(String email, String password) throws Exception {
-            return write("/api/v1/auth/login", credentials(email, password));
-        }
-
-        String csrfToken() throws Exception {
-            ResultActions result = read("/api/v1/auth/csrf").andExpect(status().isOk());
-            return JsonPath.read(body(result), "$.token");
-        }
-
-        @Nullable
-        String sessionId() {
-            String cookie = cookies.get(SESSION_COOKIE);
-            return cookie == null ? null : new String(Base64.getDecoder().decode(cookie), UTF_8);
-        }
-
-        ResultActions send(MockHttpServletRequestBuilder request) throws Exception {
-            cookies.forEach((name, value) -> request.cookie(new Cookie(name, value)));
-            request.with(mock -> {
-                mock.setRemoteAddr(remoteAddress);
-                return mock;
-            });
-            ResultActions result = mvc.perform(request);
-            for (Cookie cookie : result.andReturn().getResponse().getCookies()) {
-                // An empty value or a lifetime of zero is the server taking the cookie back.
-                if (cookie.getMaxAge() == 0 || cookie.getValue().isEmpty()) {
-                    cookies.remove(cookie.getName());
-                } else {
-                    cookies.put(cookie.getName(), cookie.getValue());
-                }
-            }
-            return result;
+            super(mvc, remoteAddress);
         }
     }
 }

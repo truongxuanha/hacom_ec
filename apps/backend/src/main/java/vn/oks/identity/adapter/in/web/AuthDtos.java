@@ -23,6 +23,20 @@ public final class AuthDtos {
         }
     }
 
+    /**
+     * The form for a new password. Whether the new one is good enough is the use case's to say; it is also what says that
+     * the current one is wrong.
+     */
+    public record ChangePasswordRequest(
+            @NotBlank String currentPassword, @NotBlank String newPassword) {
+
+        /** The passwords stay out of any log that prints the request. */
+        @Override
+        public String toString() {
+            return "ChangePasswordRequest[currentPassword=<hidden>, newPassword=<hidden>]";
+        }
+    }
+
     /** The signed-in user as shown to themselves. */
     public record MeResponse(
             UUID id,

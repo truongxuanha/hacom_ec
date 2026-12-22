@@ -49,6 +49,13 @@ class RateLimitGroupMatchingTests {
                 .containsExactly(
                         tuple("login", 20, Duration.ofMinutes(15), Key.IP, List.of("POST /api/v1/auth/login"), false),
                         tuple(
+                                "password-change",
+                                5,
+                                Duration.ofMinutes(15),
+                                Key.USER,
+                                List.of("POST /api/v1/auth/password"),
+                                false),
+                        tuple(
                                 "search-suggest",
                                 60,
                                 Duration.ofMinutes(1),
@@ -63,6 +70,8 @@ class RateLimitGroupMatchingTests {
     @ParameterizedTest
     @CsvSource({
         "POST, /api/v1/auth/login, login",
+        "POST, /api/v1/auth/password, password-change",
+        "POST, /api/v1/auth/%70assword, password-change",
         "GET, /api/v1/search/suggest, search-suggest",
         "GET, /api/v1/admin/x, admin",
         "DELETE, /api/v1/admin/x/1, admin",

@@ -103,4 +103,49 @@ class IdentityPropertiesTests {
                     assertThat(properties.bootstrap().toString()).contains("boss@oks.vn");
                 });
     }
+
+    /** An env file hands its quotes over as part of the value. */
+    @Test
+    void quotesAroundTheAddressAndTheNameOfAnEnvFileAreNotPartOfThem() {
+        runner.withPropertyValues(
+                        "oks.identity.bootstrap.email=\"owner@oks.vn\"",
+                        "oks.identity.bootstrap.name='Site Owner'",
+                        "oks.identity.bootstrap.password=\"quotes that belong to the password\"")
+                .run(context -> {
+                    IdentityProperties.Bootstrap bootstrap =
+                            context.getBean(IdentityProperties.class).bootstrap();
+                    assertThat(bootstrap.email()).isEqualTo("owner@oks.vn");
+                    assertThat(bootstrap.name()).isEqualTo("Site Owner");
+                    // A password may start and end with a quote: it is never touched.
+                    assertThat(bootstrap.password()).isEqualTo("\"quotes that belong to the password\"");
+                });
+    }
+
+    @Test
+    void aQuoteThatIsNotOneOfAPairStays() {
+        runner.withPropertyValues(
+                        "oks.identity.bootstrap.email=\"owner@oks.vn",
+                        "oks.identity.bootstrap.name=Site 'Owner'",
+                        "oks.identity.bootstrap.password=x")
+                .run(context -> {
+                    IdentityProperties.Bootstrap bootstrap =
+                            context.getBean(IdentityProperties.class).bootstrap();
+                    assertThat(bootstrap.email()).isEqualTo("\"owner@oks.vn");
+                    assertThat(bootstrap.name()).isEqualTo("Site 'Owner'");
+                });
+    }
+
+    @Test
+    void anAddressOfQuotesAloneIsNoAddress() {
+        runner.withPropertyValues(
+                        "oks.identity.bootstrap.email=\"\"",
+                        "oks.identity.bootstrap.name=''",
+                        "oks.identity.bootstrap.password=x")
+                .run(context -> {
+                    IdentityProperties.Bootstrap bootstrap =
+                            context.getBean(IdentityProperties.class).bootstrap();
+                    assertThat(bootstrap.email()).isNull();
+                    assertThat(bootstrap.name()).isEqualTo("Administrator");
+                });
+    }
 }

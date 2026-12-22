@@ -9,6 +9,7 @@ import org.springframework.security.core.AuthenticatedPrincipal;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import vn.oks.identity.adapter.in.web.security.PasswordChangeRequiredCodeResolver;
 import vn.oks.identity.application.CurrentUserView;
 
 /**
@@ -23,7 +24,7 @@ import vn.oks.identity.application.CurrentUserView;
 record OksPrincipal(UUID userId) implements AuthenticatedPrincipal, Serializable {
 
     /** Held while the user must choose a new password before doing anything else. */
-    static final String PASSWORD_CHANGE_REQUIRED = "PASSWORD_CHANGE_REQUIRED";
+    static final String PASSWORD_CHANGE_REQUIRED = PasswordChangeRequiredCodeResolver.AUTHORITY;
 
     @Override
     public String getName() {

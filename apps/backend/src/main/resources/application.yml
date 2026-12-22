@@ -111,6 +111,13 @@ oks:
           key: ip
           patterns: ["POST /api/v1/auth/login"]
           fail-open: false
+        # The current password is asked, so a session someone else holds must not be able to guess it at will.
+        - name: password-change
+          capacity: 5
+          period: 15m
+          key: user
+          patterns: ["POST /api/v1/auth/password"]
+          fail-open: false
         - name: search-suggest
           capacity: 60
           period: 1m

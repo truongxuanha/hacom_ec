@@ -17,6 +17,7 @@ import org.springframework.security.config.annotation.web.configuration.EnableWe
 import tools.jackson.databind.json.JsonMapper;
 import vn.oks.platform.observability.TraceIds;
 import vn.oks.platform.web.ProblemResponses;
+import vn.oks.shared.web.AccessDeniedCodeResolver;
 import vn.oks.shared.web.PublicEndpointContributor;
 
 /** What a module may open to anonymous {@code POST}: endpoints of its own, never the whole API or the private paths. */
@@ -107,8 +108,9 @@ class PublicPostPatternsTests {
         }
 
         @Bean
-        ProblemAccessDeniedHandler problemAccessDeniedHandler(ProblemResponses problems) {
-            return new ProblemAccessDeniedHandler(problems);
+        ProblemAccessDeniedHandler problemAccessDeniedHandler(
+                ProblemResponses problems, ObjectProvider<AccessDeniedCodeResolver> resolvers) {
+            return new ProblemAccessDeniedHandler(problems, resolvers);
         }
     }
 

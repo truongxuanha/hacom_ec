@@ -7,11 +7,16 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpMethod;
+import org.springframework.security.authorization.AuthenticatedAuthorizationManager;
+import org.springframework.security.authorization.AuthorityAuthorizationManager;
+import org.springframework.security.authorization.AuthorizationManager;
+import org.springframework.security.authorization.AuthorizationManagers;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.AccessDeniedHandler;
+import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
 import org.springframework.security.web.authentication.session.ChangeSessionIdAuthenticationStrategy;
 import org.springframework.security.web.authentication.session.CompositeSessionAuthenticationStrategy;
 import org.springframework.security.web.authentication.session.SessionAuthenticationStrategy;
@@ -74,6 +79,11 @@ class AuthWebSecurityConfiguration {
                         .permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/auth/login")
                         .permitAll()
+                        // The admin API is for a user who has chosen their own password. What such a user may still do
+                        // is
+                        // under /auth: see themselves, change the password, sign out.
+                        .requestMatchers("/api/v1/admin/**")
+                        .access(signedInWithoutAPasswordChangePending())
                         .anyRequest()
                         .authenticated())
                 // The XSRF-TOKEN cookie is readable by the SPA, which sends it back in the X-XSRF-TOKEN header. The
@@ -90,5 +100,13 @@ class AuthWebSecurityConfiguration {
                 // Logout is an endpoint of this module, not Spring Security's filter with its redirect.
                 .logout(AbstractHttpConfigurer::disable);
         return http.build();
+    }
+
+    /** Signed in, and not holding {@link PasswordChangeRequiredCodeResolver#AUTHORITY}. */
+    private static AuthorizationManager<RequestAuthorizationContext> signedInWithoutAPasswordChangePending() {
+        return AuthorizationManagers.allOf(
+                AuthenticatedAuthorizationManager.<RequestAuthorizationContext>authenticated(),
+                AuthorizationManagers.not(AuthorityAuthorizationManager.<RequestAuthorizationContext>hasAuthority(
+                        PasswordChangeRequiredCodeResolver.AUTHORITY)));
     }
 }

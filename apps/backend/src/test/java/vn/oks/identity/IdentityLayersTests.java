@@ -27,9 +27,11 @@ class IdentityLayersTests {
                 "vn.oks.identity.application.port.out",
                 "vn.oks.identity.adapter.in.web",
                 "vn.oks.identity.adapter.in.web.security",
+                "vn.oks.identity.adapter.in.startup",
                 "vn.oks.identity.adapter.out.persistence",
                 "vn.oks.identity.adapter.out.security",
-                "vn.oks.identity.adapter.out.valkey"
+                "vn.oks.identity.adapter.out.valkey",
+                "vn.oks.identity.adapter.out.session"
             })
     void layerHasClasses(String layer) {
         assertThat(CLASSES.stream()

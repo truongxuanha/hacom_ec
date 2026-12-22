@@ -42,9 +42,9 @@ public record IdentityProperties(
      * The administrator made when there is no user yet. Without both an address and a password nobody is made. Values that
      * are empty count as not set: deployment tools pass a variable that is not set as an empty one.
      *
-     * @param email address to sign in with
+     * @param email address to sign in with, without the quotes an env file may put around it
      * @param password its first password, which has to be changed at the first sign-in
-     * @param name the name shown; "Administrator" when there is none
+     * @param name the name shown, without such quotes; "Administrator" when there is none
      */
     public record Bootstrap(
             @Nullable String email,
@@ -54,9 +54,11 @@ public record IdentityProperties(
         private static final String DEFAULT_NAME = "Administrator";
 
         public Bootstrap {
-            email = blankToNull(email);
+            email = blankToNull(unquoted(email));
+            // Never unquoted: a password may start and end with a quote.
             password = blankToNull(password);
-            name = name == null || name.isBlank() ? DEFAULT_NAME : name.strip();
+            String shown = unquoted(name);
+            name = shown == null || shown.isBlank() ? DEFAULT_NAME : shown;
         }
 
         /** Without the password: this ends up in logs and diagnostics. */
@@ -64,6 +66,21 @@ public record IdentityProperties(
         public String toString() {
             return "Bootstrap[email=" + email + ", password=" + (password == null ? "not set" : "hidden") + ", name="
                     + name + "]";
+        }
+
+        /**
+         * Without the surrounding spaces and without one pair of quotes around the value: an env file hands its quotes over
+         * as part of it.
+         */
+        private static @Nullable String unquoted(@Nullable String value) {
+            if (value == null) {
+                return null;
+            }
+            String stripped = value.strip();
+            boolean quoted = stripped.length() >= 2
+                    && (stripped.startsWith("\"") && stripped.endsWith("\"")
+                            || stripped.startsWith("'") && stripped.endsWith("'"));
+            return quoted ? stripped.substring(1, stripped.length() - 1).strip() : stripped;
         }
 
         private static @Nullable String blankToNull(@Nullable String value) {
