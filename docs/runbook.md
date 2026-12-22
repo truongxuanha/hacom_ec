@@ -115,7 +115,7 @@ Valkey giữ session admin (`oks:session:*`), bucket rate limit (`oks:rl:*`), b�
 
 | Việc | Hành vi |
 |---|---|
-| Đăng nhập | `503 identity.login-unavailable` (fail-closed) |
+| Đăng nhập | `503`, fail-closed, **với hai mã khác nhau**; frontend phải ánh xạ cả hai thành "tạm thời không đăng nhập được". `platform.service-unavailable`: mã gặp ở production, vì nhóm rate limit `login` (bật, fail-closed) hỏi Valkey trước cả bước đăng nhập (`RateLimitValkeyDownTests.failsClosedForLoginWhenValkeyDown`; `ValkeyDownAtStartupTests` chạy cấu hình prod với rate limit bật và kiểm mã trạng thái `503`); mã này cũng là câu trả lời khi đã qua bước kiểm tra mật khẩu mà không lưu được session (`LoginSessionSaveFailureTests`). `identity.login-unavailable`: câu trả lời của chính use case đăng nhập, khi rate limit tắt (`oks.platform.rate-limit.enabled=false`) hoặc đã qua rate limit mà bộ đếm đăng nhập sai không hỏi được Valkey (`LoginValkeyDownTests`, chạy với rate limit tắt). Cả hai đều có `Cache-Control: no-store` và không cấp cookie session |
 | Đổi mật khẩu | `503` (nhóm `password-change` fail-closed) |
 | Request admin có cookie session | `503 platform.service-unavailable` |
 | **Khởi động hoặc khởi động lại `api`, `worker` khi Valkey ngừng** (thoát vì hết bộ nhớ, deploy, máy chủ khởi động lại lúc Valkey chưa lên) | **Vẫn khởi động.** Log một dòng `WARN` rồi thử lại mỗi 5 giây; khi Valkey trả lời, ứng dụng tự đăng ký nghe việc hết hạn session và kiểm tra `notify-keyspace-events`. Trong lúc chờ: liveness `UP`, readiness `DOWN`, đọc công khai trả bình thường, đăng nhập và mọi thứ cần Valkey `503`. `ValkeyDownAtStartupTests` giữ điều này |
