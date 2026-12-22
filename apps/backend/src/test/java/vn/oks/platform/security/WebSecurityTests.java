@@ -26,6 +26,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.MediaType;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.security.web.FilterChainProxy;
 import org.springframework.security.web.SecurityFilterChain;
@@ -126,11 +127,17 @@ class WebSecurityTests {
                 .andExpect(header().doesNotExist("Set-Cookie"));
     }
 
-    /** The identity controllers come later; until then an open request reaches Spring MVC and finds nothing. */
+    /** Open means that the request gets to the controller: here it is refused for what it holds, not for who sends it. */
     @Test
     void csrfTokenAndLoginAreOpen() throws Exception {
-        expectProblem(mvc.perform(get("/api/v1/auth/csrf")), 404, "platform.not-found");
-        expectProblem(mvc.perform(post("/api/v1/auth/login").with(csrf())), 404, "platform.not-found");
+        mvc.perform(get("/api/v1/auth/csrf")).andExpect(status().isOk());
+        expectProblem(
+                mvc.perform(post("/api/v1/auth/login")
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}")),
+                400,
+                "platform.validation-failed");
     }
 
     @Test

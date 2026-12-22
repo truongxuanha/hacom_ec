@@ -1,18 +1,25 @@
 package vn.oks.identity.adapter.in.web.security;
 
+import java.util.List;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication.Type;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpMethod;
-import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
-import org.springframework.security.config.annotation.web.configurers.CsrfConfigurer;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.AccessDeniedHandler;
+import org.springframework.security.web.authentication.session.ChangeSessionIdAuthenticationStrategy;
+import org.springframework.security.web.authentication.session.CompositeSessionAuthenticationStrategy;
+import org.springframework.security.web.authentication.session.SessionAuthenticationStrategy;
+import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
+import org.springframework.security.web.context.SecurityContextRepository;
+import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
+import org.springframework.security.web.csrf.CsrfAuthenticationStrategy;
+import org.springframework.security.web.csrf.CsrfTokenRepository;
 import org.springframework.security.web.savedrequest.NullRequestCache;
 import vn.oks.platform.web.http.PrivateApiPaths;
 
@@ -24,13 +31,39 @@ import vn.oks.platform.web.http.PrivateApiPaths;
 @Configuration(proxyBeanMethods = false)
 // The migrate role has no web server, and without one there is no HttpSecurity to build a chain from.
 @ConditionalOnWebApplication(type = Type.SERVLET)
-@EnableMethodSecurity
 class AuthWebSecurityConfiguration {
+
+    /**
+     * Where the CSRF token is kept: a cookie that the script of the app may read, which it sends back in a header. The
+     * chain and the sign-in must use the same one, or the sign-in would take back a token the chain does not know.
+     */
+    @Bean
+    CsrfTokenRepository authCsrfTokenRepository() {
+        return CookieCsrfTokenRepository.withHttpOnlyFalse();
+    }
+
+    /** The sign-in is kept in the session, where the chain looks for it. */
+    @Bean
+    SecurityContextRepository authSecurityContextRepository() {
+        return new HttpSessionSecurityContextRepository();
+    }
+
+    /**
+     * What a sign-in does to what the visitor held before it: a new session id, and a new CSRF token. Without the first
+     * whoever knew the id of the session before the sign-in would be signed in too.
+     */
+    @Bean
+    SessionAuthenticationStrategy authSessionAuthenticationStrategy(CsrfTokenRepository authCsrfTokenRepository) {
+        return new CompositeSessionAuthenticationStrategy(List.of(
+                new ChangeSessionIdAuthenticationStrategy(), new CsrfAuthenticationStrategy(authCsrfTokenRepository)));
+    }
 
     @Bean
     @Order(1)
     SecurityFilterChain adminSecurity(
             HttpSecurity http,
+            CsrfTokenRepository authCsrfTokenRepository,
+            SecurityContextRepository authSecurityContextRepository,
             AuthenticationEntryPoint problemAuthenticationEntryPoint,
             AccessDeniedHandler problemAccessDeniedHandler)
             throws Exception {
@@ -43,8 +76,10 @@ class AuthWebSecurityConfiguration {
                         .permitAll()
                         .anyRequest()
                         .authenticated())
-                // The XSRF-TOKEN cookie is readable by the SPA, which sends it back in the X-XSRF-TOKEN header.
-                .csrf(CsrfConfigurer::spa)
+                // The XSRF-TOKEN cookie is readable by the SPA, which sends it back in the X-XSRF-TOKEN header. The
+                // repository replaces the one that spa() brings, so that the sign-in can renew the token in it.
+                .csrf(csrf -> csrf.spa().csrfTokenRepository(authCsrfTokenRepository))
+                .securityContext(context -> context.securityContextRepository(authSecurityContextRepository))
                 // The SPA has its own login page. Saving the refused request would open a session for any caller.
                 .requestCache(cache -> cache.requestCache(new NullRequestCache()))
                 .exceptionHandling(exceptions -> exceptions

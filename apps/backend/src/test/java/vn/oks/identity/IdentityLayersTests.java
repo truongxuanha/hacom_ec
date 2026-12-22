@@ -22,11 +22,14 @@ class IdentityLayersTests {
     @ValueSource(
             strings = {
                 "vn.oks.identity.domain",
+                "vn.oks.identity.application.command",
                 "vn.oks.identity.application.query",
                 "vn.oks.identity.application.port.out",
-                "vn.oks.identity.adapter.in",
+                "vn.oks.identity.adapter.in.web",
+                "vn.oks.identity.adapter.in.web.security",
                 "vn.oks.identity.adapter.out.persistence",
-                "vn.oks.identity.adapter.out.security"
+                "vn.oks.identity.adapter.out.security",
+                "vn.oks.identity.adapter.out.valkey"
             })
     void layerHasClasses(String layer) {
         assertThat(CLASSES.stream()

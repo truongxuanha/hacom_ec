@@ -23,6 +23,7 @@
 		<archunit.version>1.5.1</archunit.version>
 		<springdoc.version>3.3.0</springdoc.version>
 		<uuid-creator.version>6.1.1</uuid-creator.version>
+		<mapstruct.version>1.6.3</mapstruct.version>
 		<bouncycastle.version>1.87</bouncycastle.version>
 		<bucket4j.version>8.23.0</bucket4j.version>
 		<jobrunr.version>9.1.1</jobrunr.version>
@@ -119,6 +120,13 @@
 			<groupId>com.github.f4b6a3</groupId>
 			<artifactId>uuid-creator</artifactId>
 			<version>${uuid-creator.version}</version>
+		</dependency>
+
+		<!-- Maps application views to the DTOs of the web layer; generated at compile time, nothing runs by reflection -->
+		<dependency>
+			<groupId>org.mapstruct</groupId>
+			<artifactId>mapstruct</artifactId>
+			<version>${mapstruct.version}</version>
 		</dependency>
 
 		<!-- Development only: starts the services in docker-compose.yml when the app runs with the local profile -->
@@ -412,6 +420,11 @@
 						<path>
 							<groupId>org.springframework.boot</groupId>
 							<artifactId>spring-boot-configuration-processor</artifactId>
+						</path>
+						<path>
+							<groupId>org.mapstruct</groupId>
+							<artifactId>mapstruct-processor</artifactId>
+							<version>${mapstruct.version}</version>
 						</path>
 					</annotationProcessorPaths>
 					<compilerArgs>
