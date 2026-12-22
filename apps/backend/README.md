@@ -157,6 +157,7 @@ $MVN verify
 - Package `vn.oks.identity`: test của domain, use case (không cần Spring), adapter jOOQ với PostgreSQL thật, và luồng web (`AuthFlowTests`, `PasswordFlowTests`, `SessionCookieTests` chạy server thật). `ValkeyLoginAttemptGuardTests` chứng minh bộ đếm đăng nhập sai không bị vượt khi nhiều request đến cùng lúc; `BootstrapAdminRunnerTests` chứng minh hai instance khởi động cùng lúc chỉ tạo một admin.
 - `OpenApiContractTest`: tài liệu OpenAPI sinh ra khớp file đã commit (mục [Hợp đồng OpenAPI và api-client](#hợp-đồng-openapi-và-api-client)).
 - `AotTrainingProfileTests`: lần chạy luyện AOT của image không cần database hay Valkey (mục [Image](#image)).
+- `ValkeyDownAtStartupTests`, `SessionExpiryListenerStarterTests`: `api` và `worker` ở profile `prod` khởi động được khi địa chỉ Valkey không ai nghe (liveness `UP`, đọc công khai `200`, đăng nhập `503`), tự đăng ký nghe việc hết hạn session khi Valkey lên, và kiểm tra `notify-keyspace-events`.
 
 Test dùng chung một PostgreSQL và một Valkey cho cả JVM (`vn.oks.testsupport.TestContainers`); `TestcontainersConfiguration` đặt mọi property cần thiết nên test không cần biến môi trường và không dùng dịch vụ của `docker compose`. `RateLimitSwitchTests` từng lỗi khi Valkey của `docker compose` (cổng `6380`) đang chạy, vì `application-local.yml` thay địa chỉ Valkey mà test đặt; test nay tự đặt `spring.data.redis.url` nên không còn phụ thuộc. Các test khác chưa được kiểm khi compose đang chạy: thấy test lỗi khó hiểu thì tắt Valkey của compose rồi chạy lại.
 
@@ -691,3 +692,4 @@ Code đang theo spec; chi tiết, giá trị hiện tại và cách đổi: [run
 Chủ dự án đã quyết ngày 22/12/2026: mật khẩu tối thiểu 8 ký tự; khóa đăng nhập sau 10 lần sai trong 30 phút (5 lần theo cặp email + IP); ghi audit cả lần đăng nhập bị chặn và lần có địa chỉ sai định dạng.
 
 1. Base image và cổng Trivy: `image` đang đỏ vì lỗ hổng HIGH của `eclipse-temurin:25-jre`; bốn cách xử lý ở runbook, mục 10 và 11.
+2. Rate limit cho lời gọi render phía server của Next.js (nhóm `public-read` tính cả storefront vào một hoặc hai địa chỉ): hai hướng ở runbook, mục 6; quyết định trước khi nối storefront.

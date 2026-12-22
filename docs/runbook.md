@@ -141,6 +141,10 @@ Valkey giữ session admin (`oks:session:*`), bucket rate limit (`oks:rl:*`), b�
 | Nén response (Nginx `gzip`, Cloudflare) | **Tắt cho `/api/v1/admin/**`.** Nén biến ETag mạnh thành `W/"…"`, khiến `If-Match` bị từ chối với `412` |
 | Cache của Cloudflare | Bypass cho `/api/*` và `/admin/*` (technical-design mục 7.6, 8) |
 
+**Quyết định còn mở trước khi nối storefront (rà soát cuối, I-2; chủ dự án chưa chọn).** Nhóm rate limit `public-read` (300 / phút, khóa theo địa chỉ khách) tính mọi `GET /api/v1/**`. Next.js render phía server gọi `http://api:8080` từ một hoặc hai địa chỉ container, nên **mọi lượt render của mọi khách bị tính vào một hoặc hai "khách"**. Làm nóng cache sau khi purge, một crawler, hoặc một đợt tăng lưu lượng có thể đẩy nhóm này vượt hạn mức: khi đó ứng dụng trả `429` cho chính Next.js và trang render lỗi (nhóm `public-read` chỉ cho qua khi **Valkey** lỗi, không cho qua khi hết hạn mức). Hiện chưa có lời gọi nào từ storefront, nên chưa có gì hỏng. Hai hướng, chưa chọn hướng nào:
+1. **Khóa riêng cho lời gọi nội bộ:** miễn rate limit cho mạng tin cậy hoặc cho lời gọi mang token dịch vụ, hoặc tách thành một nhóm riêng có hạn mức cao hơn (thêm vào `oks.platform.rate-limit.groups` và bộ khớp nhóm; cần code và test).
+2. **Next.js chuyển tiếp địa chỉ khách:** Next.js gửi `X-Forwarded-For` của khách và địa chỉ của Next.js được khai trong `server.tomcat.remoteip.internal-proxies` (cùng cơ chế với Nginx), nên mỗi khách là một khóa. Không cần code backend, nhưng `internal-proxies` phải liệt kê đúng Next.js và Next.js phải tin đúng Nginx/Cloudflare ở phía trước nó.
+
 ## 7. Mô hình đe dọa (tóm tắt)
 
 | # | Rủi ro | Đã có | Việc của hạ tầng hoặc việc còn lại |
@@ -191,7 +195,7 @@ Hai workflow trong `.github/workflows/`:
 
 ## 11. Quyết định còn mở (chờ chủ dự án)
 
-Câu 1 đến 3 đã được chủ dự án quyết ngày 22/12/2026 và đã vào code; câu 4 còn mở (code đang theo spec và có thể đổi bằng một thay đổi nhỏ, nêu ở từng câu).
+Câu 1 đến 3 đã được chủ dự án quyết ngày 22/12/2026 và đã vào code; câu 4 và 5 còn mở (code đang theo spec và có thể đổi bằng một thay đổi nhỏ, nêu ở từng câu).
 
 | # | Câu hỏi | Hiện tại | Đổi bằng |
 |---|---|---|---|
@@ -199,6 +203,7 @@ Câu 1 đến 3 đã được chủ dự án quyết ngày 22/12/2026 và đã v
 | 2 | ~~Ngưỡng khóa đăng nhập~~ **Đã quyết:** 10 lần sai trong 30 phút (ngoại lệ cho IP tin cậy vẫn chưa có; hai IP khóa được một tài khoản, mục 4) | 5 lần theo cặp, 10 lần theo email, 30 phút | `oks.identity.login.*` |
 | 3 | ~~Có ghi audit các lần đăng nhập bị chặn và địa chỉ sai định dạng không~~ **Đã quyết:** có (spec 8.6: email đã nhập, không bao giờ mật khẩu) | Ghi với `reason` là `throttled` hoặc `malformed-email`; giá trị sai định dạng bị cắt còn 64 ký tự và bỏ ký tự điều khiển | `Login`, `EnteredAddress` |
 | 4 | Base image và Trivy (mục 10): chọn một trong bốn cách | Cổng Trivy đúng như spec 14.1, không nới | Xem bên dưới |
+| 5 | Rate limit cho lời gọi render phía server của Next.js (mục 6, I-2): khóa riêng cho lời gọi nội bộ, hoặc Next.js chuyển tiếp địa chỉ khách và được khai trong `internal-proxies` | Chưa chọn; chưa có lời gọi nào từ storefront | Mục 6 |
 
 **Câu hỏi 4, bốn cách:**
 - (a) Chờ `eclipse-temurin:25-jre` mới rồi chạy lại `image`. Không đổi gì, nhưng không biết bao lâu.
