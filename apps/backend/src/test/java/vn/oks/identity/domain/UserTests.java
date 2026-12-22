@@ -39,16 +39,6 @@ class UserTests {
     }
 
     @Test
-    void recordsTheLatestLogin() {
-        User admin = User.createBootstrapAdmin(id, email, "Administrator", "hash");
-        Instant now = Instant.parse("2026-12-20T03:00:00Z");
-
-        admin.recordLogin(now);
-
-        assertThat(admin.lastLoginAt()).isEqualTo(now);
-    }
-
-    @Test
     void isRestoredAsItWasStored() {
         Instant lastLogin = Instant.parse("2026-12-19T01:00:00Z");
 

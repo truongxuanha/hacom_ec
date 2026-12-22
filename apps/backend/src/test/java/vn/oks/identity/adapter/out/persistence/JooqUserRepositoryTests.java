@@ -84,12 +84,70 @@ class JooqUserRepositoryTests {
         users.insert(user);
 
         user.changePassword("{argon2}new");
-        user.recordLogin(NOW.minusSeconds(60));
         users.update(user);
 
         User stored = users.findById(user.id()).orElseThrow();
         assertThat(stored).usingRecursiveComparison().ignoringFields("version").isEqualTo(user);
         assertThat(stored.version()).isEqualTo(1);
+    }
+
+    /** A sign-in is not an edit: whoever holds the user's ETag must not be turned away because that user signed in. */
+    @Test
+    void recordLoginStoresOnlyTheTimeOfTheLogin() {
+        User user = admin();
+        users.insert(user);
+        User beforeTheLogin = users.findById(user.id()).orElseThrow();
+        UUID editor = UUID.randomUUID();
+        var longAgo = NOW.minusSeconds(3600).atOffset(ZoneOffset.UTC);
+        dsl.update(USERS)
+                .set(USERS.UPDATED_AT, longAgo)
+                .set(USERS.UPDATED_BY, editor)
+                .where(USERS.ID.eq(user.id().value()))
+                .execute();
+
+        users.recordLogin(user.id(), NOW.minusSeconds(60));
+
+        var stored = dsl.selectFrom(USERS).where(USERS.ID.eq(user.id().value())).fetchSingle();
+        assertThat(stored.getLastLoginAt().toInstant()).isEqualTo(NOW.minusSeconds(60));
+        assertThat(stored.getVersion()).isZero();
+        assertThat(stored.getUpdatedAt().toInstant()).isEqualTo(longAgo.toInstant());
+        assertThat(stored.getUpdatedBy()).isEqualTo(editor);
+        // An update made from a reading taken before the login still goes through.
+        beforeTheLogin.changePassword("{argon2}new");
+        users.update(beforeTheLogin);
+        assertThat(users.findById(user.id()).orElseThrow().version()).isEqualTo(1);
+    }
+
+    @Test
+    void recordLoginNeverMovesTheLastLoginBack() {
+        User user = admin();
+        users.insert(user);
+
+        users.recordLogin(user.id(), NOW);
+        users.recordLogin(user.id(), NOW.minusSeconds(30));
+
+        assertThat(users.findById(user.id()).orElseThrow().lastLoginAt()).isEqualTo(NOW);
+    }
+
+    /** The last login belongs to {@code recordLogin}: an update made from an older reading must not take it back. */
+    @Test
+    void updateLeavesTheLastLoginAlone() {
+        User user = admin();
+        users.insert(user);
+        User olderReading = users.findById(user.id()).orElseThrow();
+        users.recordLogin(user.id(), NOW.minusSeconds(60));
+
+        olderReading.changePassword("{argon2}new");
+        users.update(olderReading);
+
+        assertThat(users.findById(user.id()).orElseThrow().lastLoginAt()).isEqualTo(NOW.minusSeconds(60));
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void recordLoginNeedsTheCallersTransaction() {
+        assertThatThrownBy(() -> users.recordLogin(UserId.newId(), NOW))
+                .isInstanceOf(IllegalTransactionStateException.class);
     }
 
     @Test

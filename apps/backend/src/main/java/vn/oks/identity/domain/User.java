@@ -25,7 +25,7 @@ public final class User {
 
     private String passwordHash;
     private boolean passwordChangeRequired;
-    private @Nullable Instant lastLoginAt;
+    private final @Nullable Instant lastLoginAt;
 
     private User(
             UserId id,
@@ -72,10 +72,6 @@ public final class User {
     public void changePassword(String newHash) {
         passwordHash = newHash;
         passwordChangeRequired = false;
-    }
-
-    public void recordLogin(Instant at) {
-        lastLoginAt = at;
     }
 
     public void assignRoles(Set<RoleCode> wanted) {

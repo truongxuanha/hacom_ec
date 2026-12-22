@@ -97,7 +97,6 @@ class JooqUserRepository implements UserRepository {
                 .set(USERS.PASSWORD_HASH, user.passwordHash())
                 .set(USERS.PASSWORD_CHANGE_REQUIRED, user.passwordChangeRequired())
                 .set(USERS.ENABLED, user.enabled())
-                .set(USERS.LAST_LOGIN_AT, lastLogin(user))
                 .set(USERS.VERSION, user.version() + 1)
                 .set(USERS.UPDATED_AT, atUtc(clock.instant()))
                 .set(USERS.UPDATED_BY, CurrentActor.id())
@@ -109,6 +108,17 @@ class JooqUserRepository implements UserRepository {
                     PlatformErrorCode.PRECONDITION_FAILED, "The user was changed in the meantime; read it again");
         }
         syncRoles(user);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void recordLogin(UserId id, Instant at) {
+        OffsetDateTime when = atUtc(at);
+        dsl.update(USERS)
+                .set(USERS.LAST_LOGIN_AT, when)
+                .where(USERS.ID.eq(id.value()))
+                .and(USERS.LAST_LOGIN_AT.isNull().or(USERS.LAST_LOGIN_AT.lt(when)))
+                .execute();
     }
 
     /** The role codes of the user row of the surrounding query, read with it in one statement. */

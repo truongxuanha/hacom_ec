@@ -81,6 +81,18 @@ oks:
     session:
       # An admin session ends after this long without a request.
       idle-timeout: 2h
+    login:
+      # Failed sign-ins are counted from the first one on, and the count ends with its window. For one address from one place
+      # (client IP address), and for one address from anywhere; either one reaching its limit stops the checking of passwords.
+      pair-threshold: 5
+      email-threshold: 20
+      window: 15m
+    # The first administrator, made at startup when there is no user yet and both an address and a password are given.
+    # Optional, so no variable is required: empty or missing means none.
+    bootstrap:
+      email: ${OKS_BOOTSTRAP_ADMIN_EMAIL:}
+      password: ${OKS_BOOTSTRAP_ADMIN_PASSWORD:}
+      name: ${OKS_BOOTSTRAP_ADMIN_NAME:Administrator}
   platform:
     flyway:
       # validate: api and worker refuse to start when the schema is behind the code.

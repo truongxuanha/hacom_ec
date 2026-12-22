@@ -14,8 +14,11 @@ public final class PasswordPolicy {
     /** Far above any passphrase, and a bound on what a request can make the server hash. */
     private static final int MAX_LENGTH = 256;
 
-    /** No password of an allowed length takes this many Java chars, composed or not. */
-    private static final int MAX_CHARS_TO_COMPOSE = 4096;
+    /**
+     * No password of an allowed length takes this many Java chars, composed or not. Nothing longer is composed, hashed or
+     * compared: it cannot be anyone's password, and it is what a request can make the server work on.
+     */
+    public static final int MAX_INPUT_CHARS = 4096;
 
     private PasswordPolicy() {}
 
@@ -25,9 +28,7 @@ public final class PasswordPolicy {
      */
     public static String normalize(String password) {
         // Composing a long run of marks takes quadratic time, and this runs on whatever a sign-in request sends.
-        return password.length() > MAX_CHARS_TO_COMPOSE
-                ? password
-                : Normalizer.normalize(password, Normalizer.Form.NFC);
+        return password.length() > MAX_INPUT_CHARS ? password : Normalizer.normalize(password, Normalizer.Form.NFC);
     }
 
     /**
