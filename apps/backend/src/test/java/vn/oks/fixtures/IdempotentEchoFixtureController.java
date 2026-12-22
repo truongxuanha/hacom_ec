@@ -19,6 +19,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.RequestEntity;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
@@ -93,9 +94,16 @@ public class IdempotentEchoFixtureController {
         this.delay = delay;
     }
 
+    /** A media type of its own, which a replay cannot guess: it is neither the default of the converter nor a fixed one. */
+    public static final MediaType VENDOR_JSON = MediaType.parseMediaType("application/vnd.oks.echo+json");
+
+    /** A header that no client needs again on a replay: the test of the allowlist looks for it. */
+    public static final String PRIVATE_HEADER = "X-Fixture-Private";
+
     /**
-     * The name steers the outcome: {@code fail} throws after writing, {@code refused} returns a 409 as a value and
-     * {@code empty} returns a 204 without body.
+     * The name steers the outcome: {@code fail} throws after writing, {@code refused} returns a 409 as a value,
+     * {@code empty} returns a 204 without body and {@code vendor} answers with the media type {@link #VENDOR_JSON}.
+     * Every 201 carries an {@code ETag} (the id of the row) and a {@link #PRIVATE_HEADER}.
      */
     @Idempotent
     @PostMapping(ECHO)
@@ -105,9 +113,15 @@ public class IdempotentEchoFixtureController {
             case "fail" -> throw new DomainException(PlatformErrorCode.CONFLICT, "The fixture was told to fail.");
             case "refused" -> ResponseEntity.status(HttpStatus.CONFLICT).body(echo);
             case "empty" -> ResponseEntity.noContent().build();
-            default ->
-                ResponseEntity.created(URI.create(ECHO + "/" + echo.id())).body(echo);
+            case "vendor" -> created(echo).contentType(VENDOR_JSON).body(echo);
+            default -> created(echo).body(echo);
         };
+    }
+
+    private static ResponseEntity.BodyBuilder created(Echo echo) {
+        return ResponseEntity.created(URI.create(ECHO + "/" + echo.id()))
+                .eTag(echo.id().toString())
+                .header(PRIVATE_HEADER, echo.id().toString());
     }
 
     /** A second endpoint, with a path variable and a body whose member order the client chooses. */

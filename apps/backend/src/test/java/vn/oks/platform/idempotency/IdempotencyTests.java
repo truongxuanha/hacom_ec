@@ -12,6 +12,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.Map;
 import java.util.UUID;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.BeforeEach;
@@ -22,6 +23,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.mock.web.MockMultipartFile;
@@ -33,6 +35,7 @@ import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.support.TransactionTemplate;
 import vn.oks.TestcontainersConfiguration;
+import vn.oks.fixtures.IdempotentEchoFixtureController;
 import vn.oks.fixtures.IdempotentEchoFixtureController.Gate;
 import vn.oks.testsupport.FixtureTables;
 
@@ -107,6 +110,59 @@ class IdempotencyTests {
         assertThat(second.getHeader("Location")).startsWith(ECHO + "/").isEqualTo(first.getHeader("Location"));
         assertThat(second.getHeader(REPLAYED)).isEqualTo("true");
         assertThat(probeCount()).isOne();
+        assertThat(gate.executions()).isOne();
+    }
+
+    /** A client that keeps the {@code ETag} of a created resource for its next conditional request needs it on a replay. */
+    @Test
+    void replayCarriesTheETagOfTheFirstResponse() throws Exception {
+        MockHttpServletResponse first = send(key, "{\"name\":\"a\"}");
+        MockHttpServletResponse second = send(key, "{\"name\":\"a\"}");
+
+        assertThat(first.getHeader(HttpHeaders.ETAG)).isNotNull();
+        assertThat(second.getHeader(REPLAYED)).isEqualTo("true");
+        assertThat(second.getHeader(HttpHeaders.ETAG)).isEqualTo(first.getHeader(HttpHeaders.ETAG));
+    }
+
+    /** What the controller chose is what the duplicate gets, and not the default of the converter. */
+    @Test
+    void replayCarriesTheContentTypeOfTheFirstResponse() throws Exception {
+        MockHttpServletResponse first = send(key, "{\"name\":\"vendor\"}");
+        MockHttpServletResponse second = send(key, "{\"name\":\"vendor\"}");
+
+        assertThat(first.getContentType()).isEqualTo(IdempotentEchoFixtureController.VENDOR_JSON.toString());
+        assertThat(second.getContentType()).isEqualTo(first.getContentType());
+        assertThat(second.getContentAsString()).isEqualTo(first.getContentAsString());
+    }
+
+    /** Only the headers of the allowlist are kept: a response may carry what must not be handed out twice. */
+    @Test
+    void replayDoesNotCarryHeadersOutsideTheAllowlist() throws Exception {
+        MockHttpServletResponse first = send(key, "{\"name\":\"a\"}");
+        MockHttpServletResponse second = send(key, "{\"name\":\"a\"}");
+
+        assertThat(first.getHeader(IdempotentEchoFixtureController.PRIVATE_HEADER))
+                .isNotNull();
+        assertThat(second.getHeader(REPLAYED)).isEqualTo("true");
+        assertThat(second.getHeader(IdempotentEchoFixtureController.PRIVATE_HEADER))
+                .isNull();
+    }
+
+    /** The rows that were stored before the headers were kept have none: they replay what they have, as they did. */
+    @Test
+    void rowStoredWithoutHeadersStillReplays() throws Exception {
+        MockHttpServletResponse first = send(key, "{\"name\":\"a\"}");
+        assertThat(dsl.execute("update platform.idempotency_keys set response_headers = null"))
+                .isOne();
+
+        MockHttpServletResponse second = send(key, "{\"name\":\"a\"}");
+
+        assertThat(second.getStatus()).isEqualTo(201);
+        assertThat(second.getHeader(REPLAYED)).isEqualTo("true");
+        assertThat(second.getContentAsString()).isEqualTo(first.getContentAsString());
+        assertThat(second.getContentType()).isEqualTo("application/json");
+        assertThat(second.getHeader(HttpHeaders.LOCATION)).isEqualTo(first.getHeader(HttpHeaders.LOCATION));
+        assertThat(second.getHeader(HttpHeaders.ETAG)).isNull();
         assertThat(gate.executions()).isOne();
     }
 
@@ -350,7 +406,7 @@ class IdempotencyTests {
 
         assertThatThrownBy(() -> store.claimOrReplay(UUID.randomUUID(), "test", "hash", expiresAt))
                 .isInstanceOf(IllegalTransactionStateException.class);
-        assertThatThrownBy(() -> store.complete(UUID.randomUUID(), "test", new StoredResponse(201, "", null)))
+        assertThatThrownBy(() -> store.complete(UUID.randomUUID(), "test", new StoredResponse(201, "", null, Map.of())))
                 .isInstanceOf(IllegalTransactionStateException.class);
         assertThat(keyCount()).isZero();
     }

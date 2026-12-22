@@ -5,9 +5,11 @@ import static vn.oks.jooq.platform.Tables.IDEMPOTENCY_KEYS;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.jooq.DSLContext;
+import org.jooq.JSONB;
 import org.jooq.impl.DSL;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -15,6 +17,8 @@ import org.springframework.dao.QueryTimeoutException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.json.JsonMapper;
 import vn.oks.shared.error.DomainException;
 import vn.oks.shared.error.PlatformErrorCode;
 import vn.oks.shared.error.RetryableDomainException;
@@ -34,10 +38,14 @@ public class IdempotencyStore {
     /** Short, because the next attempt waits for the key again and is answered as soon as the first request ends. */
     private static final Duration RETRY_AFTER = Duration.ofSeconds(1);
 
-    private final DSLContext dsl;
+    private static final TypeReference<Map<String, String>> HEADERS = new TypeReference<>() {};
 
-    IdempotencyStore(DSLContext dsl) {
+    private final DSLContext dsl;
+    private final JsonMapper json;
+
+    IdempotencyStore(DSLContext dsl, JsonMapper json) {
         this.dsl = dsl;
+        this.json = json;
     }
 
     /**
@@ -76,7 +84,8 @@ public class IdempotencyStore {
                         IDEMPOTENCY_KEYS.REQUEST_HASH,
                         IDEMPOTENCY_KEYS.RESPONSE_STATUS,
                         IDEMPOTENCY_KEYS.RESPONSE_BODY,
-                        IDEMPOTENCY_KEYS.RESPONSE_LOCATION)
+                        IDEMPOTENCY_KEYS.RESPONSE_LOCATION,
+                        IDEMPOTENCY_KEYS.RESPONSE_HEADERS)
                 .from(IDEMPOTENCY_KEYS)
                 .where(IDEMPOTENCY_KEYS.SCOPE.eq(scope), IDEMPOTENCY_KEYS.KEY.eq(key))
                 .fetchSingle();
@@ -90,7 +99,13 @@ public class IdempotencyStore {
             // Only visible to the transaction that claimed the key and has not completed it: a nested use of one key.
             throw new IllegalStateException("Idempotency key claimed twice in one transaction, scope " + scope);
         }
-        return Optional.of(new StoredResponse(status, stored.value3(), stored.value4()));
+        JSONB headers = stored.value5();
+        // Null for a row written before the column existed, and for a response without any of the replayed headers.
+        return Optional.of(new StoredResponse(
+                status,
+                stored.value3(),
+                stored.value4(),
+                headers == null ? Map.of() : json.readValue(headers.data(), HEADERS)));
     }
 
     /**
@@ -114,6 +129,7 @@ public class IdempotencyStore {
                 .setNull(IDEMPOTENCY_KEYS.RESPONSE_STATUS)
                 .setNull(IDEMPOTENCY_KEYS.RESPONSE_BODY)
                 .setNull(IDEMPOTENCY_KEYS.RESPONSE_LOCATION)
+                .setNull(IDEMPOTENCY_KEYS.RESPONSE_HEADERS)
                 .where(IDEMPOTENCY_KEYS.EXPIRES_AT.lt(DSL.currentOffsetDateTime()))
                 .execute();
     }
@@ -125,6 +141,11 @@ public class IdempotencyStore {
                 .set(IDEMPOTENCY_KEYS.RESPONSE_STATUS, response.status())
                 .set(IDEMPOTENCY_KEYS.RESPONSE_BODY, response.body())
                 .set(IDEMPOTENCY_KEYS.RESPONSE_LOCATION, response.location())
+                .set(
+                        IDEMPOTENCY_KEYS.RESPONSE_HEADERS,
+                        response.headers().isEmpty()
+                                ? null
+                                : JSONB.valueOf(json.writeValueAsString(response.headers())))
                 .where(IDEMPOTENCY_KEYS.SCOPE.eq(scope), IDEMPOTENCY_KEYS.KEY.eq(key))
                 .execute();
         if (completed != 1) {

@@ -275,7 +275,7 @@ ResponseEntity<QuoteRequestResponse> submit(@Valid @RequestBody SubmitQuoteReque
 
 Phía client:
 - Mỗi **ý định gửi** sinh một UUID mới, đặt trong header `Idempotency-Key`; gửi lại (bấm hai lần, mất mạng, timeout) thì dùng lại đúng UUID đó. Thiếu header hoặc không phải UUID dạng 36 ký tự: `400 platform.idempotency-key-missing`.
-- Gửi lại cùng key, cùng nội dung: nhận lại đúng status, body và `Location` của lần đầu, kèm `Idempotent-Replayed: true`. Các header khác không được lưu.
+- Gửi lại cùng key, cùng nội dung: nhận lại đúng status, body, `Location`, `ETag` và `Content-Type` của lần đầu (chỉ những header có trong response lần đầu), kèm `Idempotent-Replayed: true`. Các header khác (cookie, header riêng của endpoint) không được lưu, nên không được phát lại. Header được lưu ở cột `platform.idempotency_keys.response_headers` (jsonb); dòng lưu trước khi có cột này không có header, và vẫn phát lại status, body, `Location` như trước.
 - Cùng key mà nội dung khác (body, path variable hoặc tham số): `422 platform.idempotency-key-reused`.
 - `409 platform.idempotency-request-in-progress` kèm `Retry-After`: request đầu **vẫn đang chạy**, không phải đã lỗi. Đợi rồi gửi lại **cùng key**. Sinh key mới ở đây có thể tạo bản ghi thứ hai.
 - Body được so sánh sau khi đã đọc vào object, viết lại thành JSON với các khóa đã sắp xếp: khác khoảng trắng hay thứ tự khóa vẫn là cùng một request.

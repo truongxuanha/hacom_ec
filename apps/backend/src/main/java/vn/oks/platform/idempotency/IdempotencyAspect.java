@@ -8,6 +8,8 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.security.Principal;
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -57,6 +59,13 @@ class IdempotencyAspect {
     private static final String KEY_HEADER = "Idempotency-Key";
 
     private static final String REPLAYED_HEADER = "Idempotent-Replayed";
+
+    /**
+     * The headers of the first response that a replay repeats, besides {@code Location} (which has a column of its own).
+     * An allowlist: a response can carry what must not be handed out a second time (a cookie, a token), and the
+     * replay of {@code Content-Type} is what keeps a body that was not the default JSON the same.
+     */
+    private static final List<String> REPLAYED_HEADERS = List.of(HttpHeaders.ETAG, HttpHeaders.CONTENT_TYPE);
 
     /** {@code UUID.fromString} alone accepts shortened groups such as {@code 1-1-1-1-1}. */
     private static final Pattern UUID_TEXT =
@@ -203,10 +212,18 @@ class IdempotencyAspect {
             throw new IllegalStateException("An @Idempotent method answers JSON, it cannot replay a "
                     + body.getClass().getName());
         }
+        Map<String, String> headers = new LinkedHashMap<>();
+        for (String name : REPLAYED_HEADERS) {
+            String value = response.getHeaders().getFirst(name);
+            if (value != null) {
+                headers.put(name, value);
+            }
+        }
         return new StoredResponse(
                 response.getStatusCode().value(),
                 body == null ? "" : json.writeValueAsString(body),
-                response.getHeaders().getFirst(HttpHeaders.LOCATION));
+                response.getHeaders().getFirst(HttpHeaders.LOCATION),
+                headers);
     }
 
     private static ResponseEntity<byte[]> replay(StoredResponse stored) {
@@ -216,12 +233,17 @@ class IdempotencyAspect {
         if (location != null) {
             response.header(HttpHeaders.LOCATION, location);
         }
+        stored.headers().forEach(response::header);
         if (stored.body().isEmpty()) {
             return response.build();
         }
+        if (!stored.headers().containsKey(HttpHeaders.CONTENT_TYPE)) {
+            // The first response had none of its own, so it was written as JSON; so is the replay (and the rows that
+            // were stored before the headers were kept).
+            response.contentType(MediaType.APPLICATION_JSON);
+        }
         // Bytes, so no converter writes the stored JSON as a JSON string or changes its charset.
-        return response.contentType(MediaType.APPLICATION_JSON)
-                .body(stored.body().getBytes(UTF_8));
+        return response.body(stored.body().getBytes(UTF_8));
     }
 
     /** Carries a checked exception of the controller through the transaction callback, which cannot throw it. */
