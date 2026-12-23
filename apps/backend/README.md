@@ -637,6 +637,7 @@ Lần chạy luyện dùng profile `aot-training` cùng hai vai trò (`api,worke
 - jOOQ được cho sẵn dialect `postgres` (nếu không Spring Boot mở một kết nối để hỏi database).
 - Tracing và OTLP metrics tắt.
 - Profile phải **đứng cuối** trong danh sách: profile đứng sau thắng, mà vai trò `worker` bật dashboard và job server.
+- Biến `OTEL_*` do builder thêm: BuildKit trên runner GitHub đặt `OTEL_TRACES_EXPORTER=otlp`, `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=grpc` và `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=unix:///dev/otel-grpc.sock` vào môi trường của mọi bước `RUN` (build trên máy dev không có). Spring Boot ánh xạ biến `OTEL_*` thành property với độ ưu tiên cao hơn mọi file cấu hình, nên chúng bật lại việc xuất trace mà profile đã tắt, exporter OTLP gRPC từ chối endpoint `unix:` và context không tạo được (job `image` của PR đỏ vì đúng lý do này). Vì vậy lệnh `RUN` của lần chạy luyện gỡ mọi biến `OTEL_*` khỏi shell của nó trước khi chạy `java`; `ENV` của image không đổi, container chạy từ image vẫn đọc các biến `OTEL_*` do người vận hành đặt.
 
 Thành phần duy nhất còn thử kết nối là `CacheInvalidationListener`: nó subscribe từ một thread riêng, và lặng lẽ bỏ cuộc khi Valkey không trả lời (cổng 1 bị từ chối ngay), nên không làm chậm hay làm hỏng lần chạy luyện. `AotTrainingProfileTests` giữ các điều trên: context refresh không cần database hay Valkey, và không có kết nối nào tới database.
 

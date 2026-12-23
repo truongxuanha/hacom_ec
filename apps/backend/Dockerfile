@@ -46,7 +46,14 @@ COPY --from=extract /build/extracted/application/ ./
 # The aot-training profile gives the application everything it needs and connects to nothing (no PostgreSQL or Valkey
 # exists during a build); it is listed last because the profile listed last wins over the worker role's settings.
 # The cache is only valid for these jars, at these paths, on this JVM: it is made here, in the stage that runs.
-RUN java -XX:AOTCacheOutput=/app/app.aot -Dspring.context.exit=onRefresh \
+# The builder may add variables of its own to the environment of a RUN step, and BuildKit does (v0.35 on a GitHub runner; a
+# local build may not): OTEL_TRACES_EXPORTER=otlp, OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=grpc and
+# OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=unix:///dev/otel-grpc.sock. Spring Boot maps OTEL_* variables onto its properties with
+# priority over every file, so they would switch the trace export back on here, and the OTLP gRPC exporter refuses a unix:
+# endpoint, so the context would never be created. This run therefore starts without any OTEL_* variable (they are removed
+# from the shell of this RUN only: ENV is untouched, and the container started from the image reads what its operator sets).
+RUN for name in $(env | sed -n 's/^\(OTEL_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$name"; done \
+    && java -XX:AOTCacheOutput=/app/app.aot -Dspring.context.exit=onRefresh \
     -Dspring.profiles.active=api,worker,aot-training -jar application.jar
 
 USER app
