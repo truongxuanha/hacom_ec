@@ -1,0 +1,25 @@
+{
+  "name": "@oks/api-client",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Typed client of the OKS API, generated from openapi.json",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "types": "./src/index.ts",
+  "scripts": {
+    "generate": "openapi-typescript openapi.json -o src/schema.d.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"src/**/*.test.ts\"",
+    "check": "pnpm generate && git diff --exit-code src/schema.d.ts && pnpm typecheck"
+  },
+  "dependencies": {
+    "openapi-fetch": "0.17.0"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "openapi-typescript": "7.13.0",
+    "typescript": "5.9.3"
+  }
+}

@@ -1,0 +1,35 @@
+# Test-wide settings, loaded on top of the main application.yml (classpath:/config/ takes precedence over classpath:/).
+# Do not add src/test/resources/application.yml: it would shadow the main file.
+#
+# These switch auto-configuration off, so they must be static properties. Values added by a DynamicPropertyRegistrar are
+# not visible to @ConditionalOnProperty, which is evaluated before that registrar runs.
+spring:
+  datasource:
+    hikari:
+      # Cached test contexts stay alive and share one PostgreSQL (100 connections): each must keep only what it is using,
+      # not a full pool.
+      minimum-idle: 1
+      idle-timeout: 10000
+  session:
+    data:
+      redis:
+        # No background cleanup of expired sessions: its thread keeps running while a cached test context is paused and
+        # its Valkey connection stopped, and then logs errors that mean nothing.
+        cleanup-cron: "-"
+
+management:
+  tracing:
+    export:
+      # No collector in tests: do not build an OTLP span exporter that retries a connection that never succeeds.
+      enabled: false
+  otlp:
+    metrics:
+      export:
+        enabled: false
+
+oks:
+  platform:
+    rate-limit:
+      # Buckets live in the Valkey all tests share and outlast the test that filled them, so one class could be refused
+      # for what another one sent. The tests of the limiter switch it on.
+      enabled: false

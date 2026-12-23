@@ -1,0 +1,46 @@
+# Local development only. Matches the services in docker-compose.yml at the repository root.
+spring:
+  datasource:
+    # The app connects as oks_app (DML only); Flyway connects as oks_migrator (owns the schemas).
+    url: jdbc:postgresql://localhost:5434/oks
+    username: oks_app
+    password: oks_app
+  flyway:
+    user: oks_migrator
+    password: oks_migrator
+  data:
+    redis:
+      url: redis://localhost:6380
+  docker:
+    compose:
+      # Start the dev services automatically (spring-boot-docker-compose); never stop them with the app.
+      enabled: true
+      file: ../../docker-compose.yml
+      lifecycle-management: start-only
+
+# JobRunr dashboard login (http://localhost:8000). These are the variables application-worker.yml reads: setting
+# jobrunr.dashboard.* here would not work, because worker is listed after local and its file wins.
+JOBRUNR_DASHBOARD_USERNAME: admin
+JOBRUNR_DASHBOARD_PASSWORD: admin
+
+oks:
+  platform:
+    flyway:
+      mode: migrate
+
+# Logs stay in plain text locally: logging.structured.format.console is deliberately not set (prod switches it to ecs).
+management:
+  tracing:
+    sampling:
+      # Trace every request while developing.
+      probability: 1.0
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          # The OTLP receiver of the grafana/otel-lgtm service in docker-compose.yml.
+          endpoint: ${OTEL_TRACES_URL:http://localhost:4318/v1/traces}
+  otlp:
+    metrics:
+      export:
+        url: ${OTEL_METRICS_URL:http://localhost:4318/v1/metrics}

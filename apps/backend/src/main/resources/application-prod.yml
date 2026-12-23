@@ -1,0 +1,46 @@
+# Production overrides. Activate with SPRING_PROFILES_ACTIVE=prod,api or prod,worker.
+server:
+  servlet:
+    session:
+      cookie:
+        # Only sent over HTTPS.
+        secure: true
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
+logging:
+  structured:
+    format:
+      # JSON logs for Loki.
+      console: ecs
+
+---
+# Settings of the running application, left out for the migrate role in whatever order the profiles are listed: it must
+# not be turned into a validate run, nor ask for the collector variables.
+spring:
+  config:
+    activate:
+      on-profile: "!migrate"
+
+oks:
+  platform:
+    flyway:
+      # api and worker check the schema as oks_app and refuse to start when it is behind the code. spring.flyway.user is
+      # deliberately not set: they are never given the migrator's credentials.
+      mode: validate
+
+management:
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          # No defaults: the app refuses to start when the collector endpoints are not provided.
+          endpoint: ${OTEL_TRACES_URL}
+  otlp:
+    metrics:
+      export:
+        url: ${OTEL_METRICS_URL}

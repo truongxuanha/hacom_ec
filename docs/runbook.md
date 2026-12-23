@@ -1,0 +1,282 @@
+# OKS PLATFORM — RUNBOOK VẬN HÀNH BACKEND
+
+| Mục | Nội dung |
+|---|---|
+| Phạm vi | Backend `apps/backend` (vai trò `api`, `worker`, `migrate`) và hai dịch vụ nó dùng: PostgreSQL, Valkey |
+| Ngoài phạm vi | Nginx, Compose production, nơi lưu log/metric/trace và backup (thuộc task triển khai). Tài liệu này chỉ nêu điều backend đòi hỏi ở hạ tầng đó |
+| Người đọc | Người deploy và người trực vận hành |
+| Liên quan | [apps/backend/README.md](../apps/backend/README.md) (quy ước code, lệnh build), [technical-design.md](technical-design.md) (thiết kế, ADR) |
+
+Mọi giá trị trong ví dụ (`<...>`, `example.com`) là chỗ giữ chỗ. **Không đưa secret thật vào Git hay vào tài liệu.**
+
+---
+
+## 1. Thứ tự deploy
+
+Môi trường mới thì tạo role và database trước ([mục ngay dưới](#tạo-role-và-database-ở-production)). Mỗi lần deploy:
+
+1. Chạy `migrate` cho xong (mã thoát `0`).
+2. Rồi mới khởi động hoặc thay `api` và `worker`.
+
+```bash
+docker run --rm -e SPRING_PROFILES_ACTIVE=prod,migrate \
+  -e DB_URL=<jdbc-url> -e DB_MIGRATOR_USERNAME=oks_migrator -e DB_MIGRATOR_PASSWORD=<mật-khẩu> \
+  <image>:<tag>
+```
+
+- `migrate` không mở cổng, không cần Valkey hay OpenTelemetry. Mã thoát khác `0` thì **dừng deploy**: các instance đang chạy chưa bị đụng tới.
+- `api` và `worker` ở `prod` chỉ `validate` schema, bằng user `oks_app` (chỉ có DML). Khởi động khi schema cũ hơn code thì dừng ngay. Vì vậy một instance mới không bao giờ chạy trên schema thiếu.
+- Rolling deploy: migration phải tương thích ngược với bản code đang chạy (expand → migrate → contract, technical-design mục 9.5). Migration đã chạy ở môi trường thật thì không sửa.
+- Thêm vai trò (`identity.roles`): **deploy code biết vai trò đó trước**, rồi mới gán cho người dùng. Instance cũ đọc phải vai trò lạ sẽ lỗi (`RoleCode.valueOf`).
+
+### Tạo role và database ở production
+
+Làm **một lần cho mỗi môi trường, trước lần `migrate` đầu tiên**. `infra/postgres/init/01-roles.sql` chỉ dành cho máy dev và test (mật khẩu của nó nằm trong file, và Docker chỉ chạy nó ở lần khởi động đầu của volume trống): ở production không dùng. Backend không tự tạo role hay database; người vận hành PostgreSQL làm, bằng superuser hoặc tài khoản quản trị có `CREATEROLE` và `CREATEDB`.
+
+```sql
+-- Bốn câu của 01-roles.sql. Ở đó là ALTER DATABASE vì image PostgreSQL đã tạo sẵn database oks.
+CREATE ROLE oks_migrator LOGIN PASSWORD '<mật-khẩu-migrator>';
+CREATE ROLE oks_app LOGIN PASSWORD '<mật-khẩu-app>';
+CREATE DATABASE oks OWNER oks_migrator;
+GRANT CONNECT ON DATABASE oks TO oks_app;
+```
+
+- Không role nào cần `SUPERUSER`, `CREATEDB` hay `CREATEROLE`. Đã chạy `prod,migrate` bằng image trên PostgreSQL 18.7 với hai role thường như trên: mã thoát `0`, ba schema, `pg_trgm` và đủ quyền.
+- Mật khẩu là giá trị giữ chỗ: sinh ngẫu nhiên, đặt trong nơi giữ secret của hạ tầng. `oks_migrator` chỉ đưa cho bước `migrate`; `oks_app` đưa cho `api` và `worker` (bảng ở mục 2).
+- Nếu user của ứng dụng không tên `oks_app`, đặt `DB_APP_ROLE` cho bước `migrate`: câu `GRANT` trong migration dùng biến đó (`spring.flyway.placeholders.app_role`).
+
+**`oks_migrator` phải là chủ của database.** Flyway tạo các schema `platform`, `identity`, `jobrunr` (`spring.flyway.schemas`), và migration đầu tiên chạy `CREATE EXTENSION pg_trgm SCHEMA public`: cả hai cần quyền `CREATE` trên database, mà chủ database có sẵn. Đã thử với database do `postgres` làm chủ: `migrate` thoát mã `1` ngay ở bước tạo schema, `permission denied for database <tên>`.
+
+**Mọi migration, từ cái đầu tiên, phải chạy bằng đúng role `oks_migrator`.** Migration đầu (`V2026_12_19_0900__platform_baseline.sql`) chạy `ALTER DEFAULT PRIVILEGES IN SCHEMA ... GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO oks_app` (và quyền trên sequence). Câu này chỉ áp cho đối tượng do **chính role đã chạy nó** tạo sau đó. Hệ quả, đã thử trên PostgreSQL 18.7:
+- Một bảng được tạo bằng role khác (ví dụ chạy `migrate` bằng `postgres` cho một migration sau này) không có quyền nào cho `oks_app`: truy vấn đầu tiên chạm bảng đó, `api` lỗi `permission denied for table <tên>`. Kiểm bằng câu SQL ở dưới.
+- Chạy cả chuỗi migration bằng `postgres` trên database trống thì chạy được, nhưng schema và bảng thuộc `postgres` thay vì `oks_migrator`; `01-roles.sql`, README và các test đều giả định chủ là `oks_migrator`, và một migration sau chạy bằng `oks_migrator` không còn là chủ để sửa chúng. Đừng làm vậy.
+
+**`oks_app` được và không được** (từ `01-roles.sql`, các migration và `DatabaseRolesTests`; đã thử bằng chính role này):
+- Được: kết nối; `USAGE` trên `platform`, `identity`, `jobrunr`; `SELECT, INSERT, UPDATE, DELETE` trên bảng của ba schema và `USAGE, SELECT` trên sequence (default privileges); `SELECT` trên `platform.flyway_schema_history` (đọc lúc khởi động để `validate`, không bao giờ ghi); dùng hàm của `pg_trgm` trong `public`.
+- Không được: `CREATE` bảng ở `platform`, `identity`, `jobrunr`, `public` (`permission denied for schema ...`); `CREATE SCHEMA` (`permission denied for database ...`); `CREATE EXTENSION`; `DROP` hay `TRUNCATE` bảng; ghi vào `platform.flyway_schema_history`; `UPDATE` hay `DELETE` trên `identity.audit_log` (migration `V2026_12_19_1020` thu hồi hai quyền này: bảng chỉ thêm).
+
+**Kiểm sau lần `migrate` đầu tiên (và khi nghi ngờ).** Bằng `oks_migrator` (hoặc superuser), kết nối vào database `oks`:
+
+```sql
+-- Chủ database: oks_migrator.
+SELECT pg_get_userbyid(datdba) AS database_owner FROM pg_database WHERE datname = current_database();
+-- Ba dòng, chủ đều là oks_migrator.
+SELECT nspname, pg_get_userbyid(nspowner) AS owner FROM pg_namespace
+WHERE nspname IN ('platform', 'identity', 'jobrunr') ORDER BY nspname;
+-- Phải trả 0 dòng: bảng không do oks_migrator tạo, hoặc oks_app không đọc được.
+SELECT schemaname || '.' || tablename AS wrong_table, tableowner FROM pg_tables
+WHERE schemaname IN ('platform', 'identity', 'jobrunr')
+  AND (tableowner <> 'oks_migrator'
+       OR NOT has_table_privilege('oks_app', format('%I.%I', schemaname, tablename), 'SELECT'));
+```
+
+Rồi bằng `oks_app`: câu đầu phải trả một số, câu sau phải lỗi `permission denied for schema platform`.
+
+```bash
+psql "postgresql://oks_app@<host>:5432/oks" \
+  -c "SELECT count(*) FROM platform.flyway_schema_history" \
+  -c "CREATE TABLE platform.must_fail(id int)"
+```
+
+## 2. Biến môi trường theo vai trò
+
+`prod` không có giá trị mặc định cho secret hay địa chỉ dịch vụ: thiếu biến bắt buộc thì ứng dụng dừng ngay lúc khởi động.
+
+| Biến | `api` | `worker` | `migrate` | Mặc định |
+|---|:-:|:-:|:-:|---|
+| `SPRING_PROFILES_ACTIVE` | `prod,api` | `prod,worker` | `prod,migrate` | không |
+| `DB_URL` | bắt buộc | bắt buộc | bắt buộc | không |
+| `DB_USERNAME`, `DB_PASSWORD` (user `oks_app`) | bắt buộc | bắt buộc | không dùng | không |
+| `DB_MIGRATOR_USERNAME`, `DB_MIGRATOR_PASSWORD` (user `oks_migrator`) | **không đưa** | **không đưa** | bắt buộc | không |
+| `DB_POOL_SIZE` | tùy chọn | tùy chọn | không dùng | `10` |
+| `DB_APP_ROLE` (user nhận quyền DML trong migration) | không dùng | không dùng | tùy chọn | `oks_app` |
+| `VALKEY_URL` | bắt buộc | bắt buộc | không dùng | không |
+| `OTEL_TRACES_URL`, `OTEL_METRICS_URL` | bắt buộc | bắt buộc | không dùng | không |
+| `JOBRUNR_DASHBOARD_USERNAME`, `JOBRUNR_DASHBOARD_PASSWORD` | không dùng | **bắt buộc** | không dùng | không |
+| `JOBRUNR_WORKER_COUNT` | không dùng | tùy chọn | không dùng | `5` |
+| `OKS_BOOTSTRAP_ADMIN_EMAIL`, `OKS_BOOTSTRAP_ADMIN_PASSWORD`, `OKS_BOOTSTRAP_ADMIN_NAME` | chỉ lần khởi động đầu, mục 3 | không dùng | không dùng | rỗng; tên mặc định `Administrator` |
+| `SERVER_PORT`, `MANAGEMENT_PORT` | tùy chọn | tùy chọn | không dùng | `8080`, `8081` |
+
+- `worker` không có thông tin đăng nhập dashboard thì **không khởi động** (`DashboardCredentialsCheck`): dashboard JobRunr không bao giờ chạy với mật khẩu mặc định ở `prod`.
+- `JOBRUNR_WORKER_COUNT` phải thấp hơn `DB_POOL_SIZE`: mỗi job đang chạy có thể giữ một kết nối.
+- `migrate` chỉ cần `DB_URL`, `DB_MIGRATOR_USERNAME` và `DB_MIGRATOR_PASSWORD`; nó không đọc `DB_USERNAME`, `DB_PASSWORD`, `VALKEY_URL` hay `OTEL_*`.
+
+## 3. Admin đầu tiên
+
+- Khi `api` khởi động mà **chưa có user nào** và có cả `OKS_BOOTSTRAP_ADMIN_EMAIL` lẫn `OKS_BOOTSTRAP_ADMIN_PASSWORD`, nó tạo một Administrator có cờ `passwordChangeRequired = true`. Hai instance cùng khởi động thì chỉ một người tạo được (advisory lock của PostgreSQL).
+- Mật khẩu chỉ được đọc **ở lần khởi động đầu**, khi chưa có user. Có user rồi thì các biến này bị bỏ qua, dù chứa gì.
+- Địa chỉ không hợp lệ hoặc mật khẩu yếu (theo chính sách ở mục 4) trong lúc chưa có user: ứng dụng **không khởi động** và thông báo lỗi không chứa mật khẩu.
+- Cặp dấu nháy bao quanh email hoặc tên (file env hay đưa nó vào giá trị) được bỏ đi; mật khẩu thì không bao giờ bị bỏ nháy.
+- Sau lần khởi động đầu:
+  1. Đăng nhập bằng tài khoản đó và **đổi mật khẩu ngay**. Cho tới lúc đổi, mọi API admin trả `403 identity.password-change-required`, trừ `me`, `password` và `logout`.
+  2. Gỡ `OKS_BOOTSTRAP_ADMIN_PASSWORD` khỏi cấu hình deploy (và khỏi mọi nơi lưu bản sao như file env, biến CI).
+- Hiện chưa có chức năng đặt lại mật khẩu hay quản lý người dùng (thuộc task admin). Đừng để mất mật khẩu của tài khoản duy nhất.
+
+## 4. Đăng nhập: chính sách, khóa tài khoản, mở khóa
+
+| Mục | Giá trị | Cấu hình |
+|---|---|---|
+| Mật khẩu mới | 8 đến 256 ký tự (quyết định của chủ dự án 22/12/2026; chuẩn hóa Unicode NFC, đếm theo ký tự người đọc thấy); không bắt buộc loại ký tự; không được trùng email hoặc phần trước `@`; phải khác mật khẩu hiện tại; không có danh sách mật khẩu hay bị lộ | hằng số trong `PasswordPolicy` |
+| Khóa theo cặp (email, địa chỉ IP) | 5 lần sai | `oks.identity.login.pair-threshold` |
+| Khóa theo email, từ mọi nơi | 10 lần sai (quyết định của chủ dự án 22/12/2026) | `oks.identity.login.email-threshold` |
+| Cửa sổ đếm | 30 phút kể từ lần sai đầu, **không** kéo dài thêm khi có lần sai tiếp | `oks.identity.login.window` |
+| Hết hạn mức | `429 identity.too-many-attempts` kèm `Retry-After`; lần thử đúng mật khẩu cũng bị từ chối | |
+| Đổi mật khẩu | 5 lần / 15 phút theo user, nhóm rate limit `password-change`, **fail-closed**: Valkey ngừng thì không đổi được mật khẩu | `oks.platform.rate-limit.groups` |
+
+Mở khóa sớm hơn 30 phút: xóa key đếm trong Valkey. Key chứa SHA-256 của email (đã chữ thường, bỏ khoảng trắng hai đầu), không chứa email.
+
+```bash
+# Một tài khoản (cả hai loại key của email đó):
+hash=$(printf '%s' 'admin@example.com' | sha256sum | cut -d' ' -f1)
+valkey-cli -u "$VALKEY_URL" --scan --pattern "oks:login:fail:*${hash}*" | xargs -r valkey-cli -u "$VALKEY_URL" DEL
+
+# Mọi tài khoản:
+valkey-cli -u "$VALKEY_URL" --scan --pattern 'oks:login:fail:*' | xargs -r valkey-cli -u "$VALKEY_URL" DEL
+```
+
+Dạng key: `oks:login:fail:pair:<sha256-email>:<ip>` và `oks:login:fail:email:<sha256-email>`.
+
+Rate limit (`oks:rl:<nhóm>:<ip|user>`) là cơ chế khác, nằm ở request trước cả bước kiểm tra mật khẩu. Đổi hạn mức của một nhóm thì bucket đang có trên Valkey giữ hạn mức cũ cho tới khi hết hạn; cần áp ngay hoặc cần mở khóa một địa chỉ bị `429 platform.rate-limited` thì xóa `oks:rl:<nhóm>:*` (cùng cách như trên).
+
+**Điểm cần biết:** vì khóa theo email từ mọi nơi, một người ngoài có thể khóa tài khoản admin 30 phút chỉ bằng 2 địa chỉ IP, mỗi địa chỉ thử sai 5 lần (đủ 10 lần). Đây là hệ quả của ngưỡng chủ dự án chọn ngày 22/12/2026 (trước đó là 4 địa chỉ IP), không phải lỗi; ngoại lệ cho IP tin cậy chưa có.
+
+## 5. Valkey
+
+Valkey giữ session admin (`oks:session:*`), bucket rate limit (`oks:rl:*`), bộ đếm đăng nhập sai (`oks:login:fail:*`) và cache L2 (`oks:cache:*`). Không có dữ liệu nghiệp vụ: mất toàn bộ thì admin phải đăng nhập lại và bộ đếm về 0, không hỏng dữ liệu.
+
+**Cấu hình bắt buộc hoặc nên có**
+
+| Việc | Lý do và cách làm |
+|---|---|
+| Chỉ mở trong mạng nội bộ, chỉ `api` và `worker` tới được | Xem mục 7, rủi ro R1: ai ghi được vào Valkey thì chạy được mã trên `api` |
+| Bật xác thực (và TLS nếu đi qua máy khác) | Mọi client của ứng dụng đọc cùng `spring.data.redis.url`, nên đặt vào `VALKEY_URL`: `redis://:<mật-khẩu>@valkey:6379`, hoặc `rediss://...` cho TLS |
+| `notify-keyspace-events` có `E`, `g`, `x` (giá trị `Egx`) | **Đặt ở server; ứng dụng không tự đặt** (`spring.session.data.redis.configure-action: none`): tự `CONFIG SET` lúc khởi động thì `api` và `worker` không khởi động được khi Valkey ngừng, hoặc khi tài khoản Valkey không có quyền `CONFIG`. Spring Session cần sự kiện này để dọn chỉ mục session của từng người dùng khi session hết hạn. Cách đặt: dòng `notify-keyspace-events Egx` trong `valkey.conf`, hoặc `valkey-server --notify-keyspace-events Egx` (như `docker-compose.yml`), hoặc tham số cấu hình của dịch vụ do nhà cung cấp quản lý (ví dụ parameter group); `CONFIG SET` bằng tay chỉ sống tới lần Valkey khởi động lại nếu không ghi vào file cấu hình. Kiểm: `valkey-cli CONFIG GET notify-keyspace-events` phải có `E`, `g`, `x` (hoặc `A`). Sau khi nối được Valkey, ứng dụng đọc giá trị này và ghi `WARN` khi thiếu (`INFO` khi tài khoản không đọc được `CONFIG`). **Nếu thiếu:** đăng nhập và hết hạn session vẫn đúng (khóa session có TTL của Valkey), nhưng mục của session đã hết hạn nằm lại trong chỉ mục `oks:session:index:*` của người dùng cho tới khi có việc xóa, và `SessionExpiredEvent` không phát ra. Đây là rác nhỏ (một id mỗi lần đăng nhập), không phải lỗ hổng; suy ra từ thiết kế của Spring Session, chưa đo |
+| `maxmemory` đặt rõ | Mặc định Valkey không giới hạn bộ nhớ: cache L2 lớn dần có thể làm cả máy hết RAM |
+| `maxmemory-policy` | Xem bên dưới |
+| Không dùng Valkey Cluster | Một số lệnh dùng nhiều key (`CROSSSLOT`). Dùng một instance (có thể có replica để failover) |
+| Không cần bật lưu bền (AOF/RDB) | Mất dữ liệu chỉ làm admin đăng nhập lại. Có bật cũng không sai |
+
+**`maxmemory-policy`: đây là quyết định vận hành, mặc định hiện tại là `noeviction`** (đã đọc từ Valkey 9.2 chạy bằng `docker-compose.yml`).
+- Đã quan sát trên instance dev: session, `oks:rl:*`, `oks:login:fail:*` và giá trị cache có TTL; còn chỉ mục của Spring Session (`oks:session:index:*`, một số `oks:session:expirations:*`) và `oks:cache-epoch:*` thì không (Spring Session tự dọn chỉ mục của nó).
+- `noeviction`: khi đầy bộ nhớ, lệnh ghi bị từ chối. Đăng nhập trả `503` (tạo session không được), rate limit nhóm công khai cho qua, cache rơi về L1. Ồn ào nhưng không sai bảo mật.
+- Chính sách có eviction: **session và bộ đếm đăng nhập sai cũng có thể bị xóa**, không chỉ cache. Session bị xóa thì admin bị đăng xuất; bộ đếm bị xóa thì tài khoản bị khóa được thử lại sớm hơn. Nếu buộc phải chọn, dùng `volatile-lru` (chỉ evict key có TTL, không đụng chỉ mục session và `oks:cache-epoch:*`); tránh `allkeys-*`.
+- Khuyến nghị: đặt `maxmemory` đủ rộng để không bao giờ phải evict, giữ `noeviction`, và cảnh báo khi dùng trên 80%. Muốn cache evict được mà session thì không: dùng hai instance Valkey riêng, việc này hiện chưa hỗ trợ (chỉ có một `VALKEY_URL`).
+
+**Khi Valkey ngừng**
+
+| Việc | Hành vi |
+|---|---|
+| Đăng nhập | `503`, fail-closed, **với hai mã khác nhau**; frontend phải ánh xạ cả hai thành "tạm thời không đăng nhập được". `platform.service-unavailable`: mã gặp ở production, vì nhóm rate limit `login` (bật, fail-closed) hỏi Valkey trước cả bước đăng nhập (`RateLimitValkeyDownTests.failsClosedForLoginWhenValkeyDown`; `ValkeyDownAtStartupTests` chạy cấu hình prod với rate limit bật và kiểm mã trạng thái `503`); mã này cũng là câu trả lời khi đã qua bước kiểm tra mật khẩu mà không lưu được session (`LoginSessionSaveFailureTests`). `identity.login-unavailable`: câu trả lời của chính use case đăng nhập, khi rate limit tắt (`oks.platform.rate-limit.enabled=false`) hoặc đã qua rate limit mà bộ đếm đăng nhập sai không hỏi được Valkey (`LoginValkeyDownTests`, chạy với rate limit tắt). Cả hai đều có `Cache-Control: no-store` và không cấp cookie session |
+| Đổi mật khẩu | `503` (nhóm `password-change` fail-closed) |
+| Request admin có cookie session | `503 platform.service-unavailable` |
+| **Khởi động hoặc khởi động lại `api`, `worker` khi Valkey ngừng** (thoát vì hết bộ nhớ, deploy, máy chủ khởi động lại lúc Valkey chưa lên) | **Vẫn khởi động.** Log một dòng `WARN` rồi thử lại mỗi 5 giây; khi Valkey trả lời, ứng dụng tự đăng ký nghe việc hết hạn session và kiểm tra `notify-keyspace-events`. Trong lúc chờ: liveness `UP`, readiness `DOWN`, đọc công khai trả bình thường, đăng nhập và mọi thứ cần Valkey `503`. `ValkeyDownAtStartupTests` giữ điều này |
+| Đọc công khai, form công khai | Rate limit cho qua; response vẫn trả |
+| Cache | L1 vẫn phục vụ đến khi hết TTL (mặc định 30 giây), không lỗi request |
+| Mỗi request chạm Valkey | Chờ tới 2 giây (`spring.data.redis.timeout`) rồi lỗi |
+| Readiness (`/actuator/health/readiness`, cổng 8081) | `DOWN`, vì readiness gồm `redis` (spec mục 11) |
+
+**Đừng dùng readiness để quyết định dừng chuyển traffic tới instance.** Khi Valkey ngừng, readiness `DOWN` ở mọi instance cùng lúc: nếu load balancer loại hết, một sự cố chỉ làm hỏng đăng nhập (và được ứng dụng xử lý có kiểm soát) biến thành mất toàn bộ trang công khai. Dùng readiness để quyết định khởi động có xong chưa (rolling deploy, `depends_on`), và dùng liveness cho việc khởi động lại. Nếu cần đổi, bỏ `redis` khỏi `management.endpoint.health.group.readiness.include`.
+
+**Sau khi nâng phiên bản ứng dụng hoặc Spring Security:** session lưu bằng JDK serialization, nên class đổi hình thì session cũ không đọc được. `TolerantSessionSerializer` coi nó là chưa đăng nhập (một dòng `WARN` không kèm stack trace) và người dùng đăng nhập lại; không có request nào lỗi.
+
+## 6. Proxy và mạng
+
+| Việc | Yêu cầu |
+|---|---|
+| Cổng 8080 (REST) | Chỉ Nginx tới được. Không publish ra ngoài |
+| Cổng 8081 (actuator: health, `/actuator/prometheus`) | Chỉ mạng giám sát. Không đi qua Nginx. Ứng dụng nghe trên mọi địa chỉ (`*:8081`), nên giới hạn bằng mạng, không bằng ứng dụng |
+| Cổng 8000 (dashboard JobRunr, chỉ `worker`) | Chỉ mạng nội bộ của người vận hành. Ứng dụng nghe trên mọi địa chỉ (`*:8000`), có basic auth (không có thông tin đăng nhập thì `401`). Ở máy dev, `application-local.yml` đặt `admin`/`admin`: máy dev trong mạng chung thì ai cùng mạng cũng vào được |
+| `server.tomcat.remoteip.internal-proxies` | **Thu hẹp** còn địa chỉ của Nginx. Mặc định của Tomcat tin cả loopback lẫn mọi dải mạng private. Chỉ proxy được khai ở đây mới được thay địa chỉ khách và scheme bằng `X-Forwarded-For`/`X-Forwarded-Proto` |
+| `X-Forwarded-For` | Địa chỉ cuối cùng không thuộc `internal-proxies` được coi là địa chỉ khách. Đứng sau Cloudflare mà Nginx không khôi phục địa chỉ thật của khách (module `real_ip` với dải IP Cloudflare) thì ứng dụng thấy địa chỉ của Cloudflare, và rate limit tính theo địa chỉ đó cho mọi khách. Cách cấu hình Nginx thuộc task triển khai; đây là điều backend cần ở đó |
+| `X-Forwarded-Proto: https` | Nginx phải gửi. Thiếu thì cookie `XSRF-TOKEN` không có `Secure` (đã kiểm: có header từ proxy tin cậy thì cookie có `Secure`, không có thì không). Cookie `OKS_SESSION` luôn `Secure` ở `prod` |
+| Nén response (Nginx `gzip`, Cloudflare) | **Tắt cho `/api/v1/admin/**`.** Nén biến ETag mạnh thành `W/"…"`, khiến `If-Match` bị từ chối với `412` |
+| Cache của Cloudflare | Bypass cho `/api/*` và `/admin/*` (technical-design mục 7.6, 8) |
+
+**Quyết định còn mở trước khi nối storefront (rà soát cuối, I-2; chủ dự án chưa chọn).** Nhóm rate limit `public-read` (300 / phút, khóa theo địa chỉ khách) tính mọi `GET /api/v1/**`. Next.js render phía server gọi `http://api:8080` từ một hoặc hai địa chỉ container, nên **mọi lượt render của mọi khách bị tính vào một hoặc hai "khách"**. Làm nóng cache sau khi purge, một crawler, hoặc một đợt tăng lưu lượng có thể đẩy nhóm này vượt hạn mức: khi đó ứng dụng trả `429` cho chính Next.js và trang render lỗi (nhóm `public-read` chỉ cho qua khi **Valkey** lỗi, không cho qua khi hết hạn mức). Hiện chưa có lời gọi nào từ storefront, nên chưa có gì hỏng. Hai hướng, chưa chọn hướng nào:
+1. **Khóa riêng cho lời gọi nội bộ:** miễn rate limit cho mạng tin cậy hoặc cho lời gọi mang token dịch vụ, hoặc tách thành một nhóm riêng có hạn mức cao hơn (thêm vào `oks.platform.rate-limit.groups` và bộ khớp nhóm; cần code và test).
+2. **Next.js chuyển tiếp địa chỉ khách:** Next.js gửi `X-Forwarded-For` của khách và địa chỉ của Next.js được khai trong `server.tomcat.remoteip.internal-proxies` (cùng cơ chế với Nginx), nên mỗi khách là một khóa. Không cần code backend, nhưng `internal-proxies` phải liệt kê đúng Next.js và Next.js phải tin đúng Nginx/Cloudflare ở phía trước nó.
+
+## 7. Mô hình đe dọa (tóm tắt)
+
+| # | Rủi ro | Đã có | Việc của hạ tầng hoặc việc còn lại |
+|---|---|---|---|
+| R1 | **Session là object Java serialize (JDK) trong Valkey.** Ai ghi được vào Valkey thì có thể làm ứng dụng giải mã một object độc hại: chạy mã trên `api` | Chỉ ứng dụng ghi session; `OksPrincipal` chỉ giữ UUID người dùng | **Bắt buộc:** Valkey trong mạng riêng, có xác thực, không publish cổng (mục 5). **Chưa làm:** bộ lọc giải mã (`jdk.serialFilter` / `ObjectInputFilter`) chỉ cho phép các class của session; cần thiết kế và kiểm bằng test trước khi bật, vì một danh sách thiếu sẽ làm hỏng mọi đăng nhập. Nên làm trước khi đưa admin ra internet |
+| R2 | Đoán mật khẩu | Argon2id (OWASP tối thiểu), khóa theo cặp và theo email, rate limit `login` 20 / 15 phút / IP (nhóm rate limit, khác với bộ đếm lần sai 10 / 30 phút), đếm nguyên tử bằng một script Lua nên request đến cùng lúc không vượt hạn mức, người dùng không tồn tại vẫn tốn một lần băm | Hai địa chỉ IP làm khóa được một tài khoản (mục 4) |
+| R3 | CSRF | `csrf.spa()`: cookie `XSRF-TOKEN` và header `X-XSRF-TOKEN` ở mọi request ghi (kể cả đăng nhập); `SameSite=Lax`; không bật CORS | Nginx gửi `X-Forwarded-Proto` (mục 6) |
+| R4 | Cố định session, dùng lại session sau đổi mật khẩu | Đăng nhập đổi id session và token CSRF; đổi mật khẩu hủy mọi session khác và cấp lại id cho session hiện tại | Chưa có: hủy mọi session khi tài khoản bị khóa hoặc đổi vai trò (thuộc task quản lý người dùng; công cụ có sẵn: `SessionRevoker.revokeAllExcept(user, null)`) |
+| R5 | Giả mạo địa chỉ khách để né rate limit | Chỉ tin `X-Forwarded-For` từ proxy khai báo; IPv6 gộp theo /64 | Thu hẹp `internal-proxies` (mục 6) |
+| R6 | Lộ thông tin trong lỗi | Lỗi RFC 9457 có nội dung chung cho `5xx`; stack trace chỉ trong log; `detail` không lặp giá trị client gửi | Log có thể chứa email người dùng (nhật ký audit cũng vậy): giới hạn quyền đọc log |
+| R7 | Tài khoản ứng dụng bị chiếm qua lỗi SQL | `oks_app` chỉ có DML; `identity.audit_log` chỉ thêm, không sửa hay xóa được bằng `oks_app` | Mật khẩu `oks_migrator` chỉ đưa cho bước `migrate` |
+| R8 | Dashboard JobRunr và actuator lộ ra ngoài | Basic auth cho dashboard; actuator chỉ `health`, `info`, `prometheus` | Giữ cổng 8000, 8081 ngoài internet (mục 6) |
+| R9 | Hàng loạt đăng nhập từ nhiều IP làm cạn bộ nhớ hoặc CPU do Argon2 | Mỗi lần băm 19 MiB; số lần băm đồng thời bị chặn (semaphore theo số CPU) | Khi bị tấn công kiểu này, các request đăng nhập xếp hàng chờ. Chưa có số đo tải |
+| R10 | Thiếu dấu vết | Đăng nhập thành công/thất bại (kèm lý do: `wrong-password`, `unknown-user`, `disabled`, `throttled` là lần bị chặn vì thử quá nhiều, `malformed-email` là địa chỉ không phải email), đăng xuất, đổi mật khẩu, tạo admin đầu tiên đều có dòng audit trong cùng transaction. Giá trị ghi cho địa chỉ sai định dạng bị cắt còn 64 ký tự, bỏ ký tự điều khiển, và không bao giờ là mật khẩu vừa gửi | Số dòng bị chặn bởi rate limit `login` (20 lần / 15 phút / IP). Một địa chỉ sai định dạng vẫn có thể là mật khẩu gõ nhầm vào ô email: 64 ký tự đầu của nó nằm trong audit log (quyền đọc log và bảng audit cần được giới hạn). Khi PostgreSQL ngừng, lần bị chặn hay sai định dạng cũng trả `500` như mọi lần đăng nhập thất bại khác |
+
+## 8. Việc nền (JobRunr)
+
+- Chỉ `worker` chạy job. `api` chỉ tạo job, trong cùng transaction với dữ liệu nghiệp vụ (commit thì có job, rollback thì không).
+- Muốn chạy được job phải có ít nhất một `worker` đang chạy. Tiến trình chỉ có `api` thì job nằm trong hàng đợi.
+- Job định kỳ đăng ký ở `worker` (hiện có job dọn `idempotency_keys` hết hạn). Chạy theo giờ Việt Nam (`Asia/Ho_Chi_Minh`) dù container chạy giờ UTC.
+- **Xóa hoặc đổi tên một job định kỳ trong code không xóa lịch cũ** trong bảng JobRunr: lịch cũ vẫn kích hoạt rồi lỗi vì thiếu handler. Xóa lịch đó ở dashboard (mục Recurring Jobs) hoặc bằng `BackgroundJob.deleteRecurringJob(id)` trong một bản vá.
+- Handler phải idempotent: JobRunr thử lại tối đa 10 lần với backoff tăng dần rồi chuyển job vào trạng thái lỗi để xử lý tay.
+- Nâng JobRunr: sinh lại script DDL và đặt phần mới vào một migration **mới** (xem [README backend, mục Việc nền](../apps/backend/README.md#việc-nền-jobrunr)).
+
+## 9. Image và JVM
+
+- Image `eclipse-temurin:25-jre`, chạy bằng user `app` (uid 999), có AOT cache của JVM tại `/app/app.aot` (khởi động nhanh hơn khoảng 39%, số đo ở README backend).
+- **`JAVA_TOOL_OPTIONS` đặt ở lúc chạy sẽ thay cả chuỗi của image**. Phải giữ `-XX:AOTCache=/app/app.aot` (và các cờ heap `-XX:MaxRAMPercentage=75`, dừng khi hết bộ nhớ) trong giá trị mới. Thiếu cờ cache thì JVM vẫn chạy bình thường nhưng chậm hơn, không báo lỗi gì.
+- Cache chỉ đúng với đúng các jar, đường dẫn và JVM đã dùng khi build. Image mới tự có cache mới, không cần làm gì thêm.
+- **Build image phụ thuộc ngày build:** stage chạy có `apt-get upgrade` (không cài gói mới), nên cùng một commit build ở hai ngày khác nhau có thể có gói hệ điều hành khác phiên bản; base vẫn là digest đã ghim. `ARG PACKAGE_UPGRADE_STAMP` (CI truyền ngày UTC) làm layer đó không bị cache giữ cũ. Cần tái hiện đúng một image thì dùng chính image đã đẩy lên GHCR (tag theo commit), đừng build lại.
+- `spring-boot-docker-compose` (tự bật compose khi dev) không nằm trong jar đóng gói; chỉ có ở lúc dev.
+
+## 10. CI và cài đặt GitHub
+
+Hai workflow trong `.github/workflows/`:
+
+| Workflow | Job | Chạy khi đụng tới | Làm gì |
+|---|---|---|---|
+| `backend` | `verify` | `apps/backend/**`, `apps/packages/api-client/openapi.json`, `infra/**`, chính workflow | `./mvnw -B verify`: format, NullAway, mọi test, kiến trúc, độ phủ, hợp đồng OpenAPI; upload báo cáo và jar |
+| `backend` | `image` | như trên | Build image từ đúng jar vừa qua `verify`, quét Trivy (fail khi có lỗ hổng HIGH/CRITICAL đã có bản vá, trừ 5 lỗ hổng của `/usr/bin/pebble` có hạn đến 05/01/2027, xem bên dưới); trên `main` mới đẩy image lên `ghcr.io/<chủ>/<repo>/backend:<commit sha>` |
+| `api-client` | `check` | `apps/packages/**`, `package.json`, `pnpm-*.yaml`, `.nvmrc`, chính workflow | `pnpm install --frozen-lockfile`, sinh client, typecheck, kiểm file sinh ra không lệch bản đã commit, chạy test của client |
+
+- Không cần repository secret: đăng nhập GHCR dùng `GITHUB_TOKEN` của workflow. Chủ repo chỉ cần bật Actions. Gói image được tạo ở lần đẩy đầu; quyền truy cập và độ hiển thị đặt trong cài đặt gói.
+- Mọi action được ghim bằng mã commit đầy đủ, ghi phiên bản trong comment; Dependabot (Maven, npm, GitHub Actions, Docker; hằng tuần) cập nhật cả hai. Dependabot bỏ qua bản major của `typescript` (openapi-typescript 7 cần `typescript ^5`), `@types/node` (theo major của Node trong `.nvmrc`) và `eclipse-temurin` (major của JDK đổi cùng `java.version` và `setup-java`).
+- **Branch protection (cài đặt của chủ repo, chưa làm):** tên check là `verify` và `image` (workflow `backend`), `check` (workflow `api-client`). Cả hai workflow có bộ lọc `paths:`, nên PR không đụng tới đường dẫn nào thì **không có check nào được tạo**. Đánh dấu chúng là bắt buộc như hiện tại sẽ chặn vĩnh viễn các PR chỉ sửa tài liệu. Chọn một: không đánh dấu bắt buộc; hoặc thêm một job luôn chạy làm cổng gộp rồi đánh dấu job đó.
+- **Cổng Trivy của `image` (R107, đã quyết 22/12/2026):** xanh nhờ hai việc, mô tả ở mục con ngay dưới. Đo ngày 22/12/2026 trên `eclipse-temurin:25-jre` mới nhất: 6 lỗ hổng HIGH ở gói hệ điều hành (glibc `CVE-2026-136270`, `passwd`/`login.defs` `CVE-2026-150246`) do `apt-get upgrade` ở stage chạy xóa, và 5 lỗ hổng HIGH trong thư viện Go của `/usr/bin/pebble` (CVE-2026-97044, 97048, 97049, 97050, 97053; sửa ở Go 1.27.5) do ngoại lệ có hạn bỏ qua. Phần phụ thuộc Java của ứng dụng: 0 lỗ hổng. **Ngoại lệ hết hạn 05/01/2027.**
+- Quét theo lịch chưa có: lỗ hổng mới xuất hiện không cần commit mới. Nên thêm job chạy hằng tuần (build lại và quét).
+- Test của backend (Testcontainers) kéo `postgres` và `valkey` từ Docker Hub không đăng nhập. Nếu gặp giới hạn tốc độ thì thêm `docker/login-action` với token Docker Hub (một secret chủ repo phải tạo).
+
+### Cổng Trivy và ngoại lệ pebble
+
+Cổng giữ nguyên như spec 14.1 và 15.8: `severity: HIGH,CRITICAL`, `ignore-unfixed: true`, `exit-code: 1`, hai scanner mặc định. Không đổi gì ở đó.
+
+**Hai việc làm cho cổng xanh:**
+1. `apt-get upgrade` ở stage chạy của `apps/backend/Dockerfile` (có `ARG PACKAGE_UPGRADE_STAMP` ngay trước, `backend.yml` truyền ngày UTC): xóa các lỗ hổng gói hệ điều hành có bản vá. Hệ quả: build phụ thuộc ngày build (mục 9).
+2. `apps/backend/.trivyignore.yaml`, nối vào bước Trivy bằng đầu vào `trivyignores` của `aquasecurity/trivy-action` (một file `.trivyignore.yaml`, đường dẫn tính từ gốc repo): 5 mục, mỗi mục chỉ cho đúng một CVE ở đúng file `usr/bin/pebble`, kèm `statement` và `expired_at: 2027-01-05`. `pebble` là trình quản lý service của Canonical có sẵn trong base image, không phải gói dpkg (nên `apt` không sửa được), thư viện Go của nó là 1.27.3 và bản sửa là 1.27.5. Đã kiểm trong image: `ENTRYPOINT` là `java -jar`, không script nào gọi `pebble`, thư mục `/var/lib/pebble/default/layers` rỗng (không khai báo service nào), ứng dụng không gọi nó. Không xóa file này khỏi image: đó là quyết định riêng của chủ dự án.
+
+**Sau 05/01/2027 cổng đỏ trở lại, đúng như thiết kế.** Chưa có quét theo lịch (mục trên), nên nó hiện ra ở lần chạy `image` đầu tiên sau ngày đó (PR hoặc push có đụng tới `apps/backend/**`). Khi thấy `image` đỏ với đúng 5 CVE trên ở `usr/bin/pebble`, đó là hạn xem lại đã đến, không phải lỗi chập chờn. Việc phải làm, theo thứ tự (nên làm trước ngày hết hạn một vài ngày):
+1. Xem base image đã có bản sửa chưa, không cần build image. Chạy ở bất kỳ máy nào có Docker:
+   ```bash
+   docker run --rm aquasec/trivy:0.70.0 image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed eclipse-temurin:25-jre
+   ```
+   Mục `usr/bin/pebble (gobinary)` không còn trong kết quả (hoặc không còn 5 CVE ở trên) nghĩa là base mới đã có Go từ 1.27.5. Lúc ghi mục này kết quả là 6 lỗ hổng hệ điều hành (do `apt-get upgrade` xóa) và 5 lỗ hổng `pebble`.
+2. **Base mới đã sửa:** để Dependabot (docker) đổi tag và digest, hoặc làm tay (`docker pull eclipse-temurin:25-jre`, lấy dòng `Digest:` điền vào cả hai `FROM`). Trong cùng PR xóa `apps/backend/.trivyignore.yaml` và dòng `trivyignores:` ở bước `Scan the image` của `backend.yml`, rồi sửa các chỗ nhắc ngoại lệ (comment ở Dockerfile và `backend.yml`, README backend mục CI, mục này). Cổng chạy lại không còn ngoại lệ nào.
+3. **Base mới vẫn chưa sửa:** gia hạn là một commit có chủ đích, không phải việc tự động. Đổi `expired_at` của cả 5 mục sang một ngày mới gần (hai tuần là hợp lý), sửa ngày ở comment của `.trivyignore.yaml` và `backend.yml`, README backend và mục này; ghi lý do trong commit (ví dụ `build(image): extend the pebble Trivy exception to <ngày>`). Nếu thấy phải gia hạn nhiều lần, quay lại hướng đổi base image (distroless hoặc chiseled, thiết kế lại image của task 18 và kiểm lại AOT cache) hoặc xóa `pebble` khỏi image (chủ dự án quyết).
+4. Không thêm mục nào khác vào file ignore, không bỏ `ignore-unfixed` hay đổi mức độ, không chạy `apt-get upgrade` ở stage `extract`. CVE khác mới xuất hiện ở `pebble` hoặc nơi khác phải đọc từng cái và quyết riêng, vì file này được viết cho đúng 5 CVE đó.
+
+## 11. Quyết định còn mở (chờ chủ dự án)
+
+Câu 1 đến 4 đã được chủ dự án quyết ngày 22/12/2026 và đã vào code; câu 5 còn mở (code đang theo spec và có thể đổi bằng một thay đổi nhỏ, nêu ở mục 6).
+
+| # | Câu hỏi | Hiện tại | Đổi bằng |
+|---|---|---|---|
+| 1 | ~~Độ dài mật khẩu tối thiểu~~ **Đã quyết:** 8 ký tự (NIST SP 800-63B-4 yêu cầu 15 và danh sách mật khẩu hay bị lộ khi mật khẩu là yếu tố duy nhất; chủ dự án chọn 8, không có danh sách chặn) | 8 ký tự, không có danh sách | Một hằng số `PasswordPolicy.MIN_LENGTH` cộng test. Danh sách chặn là phần việc thêm |
+| 2 | ~~Ngưỡng khóa đăng nhập~~ **Đã quyết:** 10 lần sai trong 30 phút (ngoại lệ cho IP tin cậy vẫn chưa có; hai IP khóa được một tài khoản, mục 4) | 5 lần theo cặp, 10 lần theo email, 30 phút | `oks.identity.login.*` |
+| 3 | ~~Có ghi audit các lần đăng nhập bị chặn và địa chỉ sai định dạng không~~ **Đã quyết:** có (spec 8.6: email đã nhập, không bao giờ mật khẩu) | Ghi với `reason` là `throttled` hoặc `malformed-email`; giá trị sai định dạng bị cắt còn 64 ký tự và bỏ ký tự điều khiển | `Login`, `EnteredAddress` |
+| 4 | ~~Base image và Trivy~~ **Đã quyết:** cách (b) và (c) bên dưới | `apt-get upgrade` ở stage chạy; ngoại lệ có hạn cho `pebble` đến 05/01/2027; cổng Trivy không nới | Mục 10, "Cổng Trivy và ngoại lệ pebble" |
+| 5 | Rate limit cho lời gọi render phía server của Next.js (mục 6, I-2): khóa riêng cho lời gọi nội bộ, hoặc Next.js chuyển tiếp địa chỉ khách và được khai trong `internal-proxies` | Chưa chọn; chưa có lời gọi nào từ storefront | Mục 6 |
+
+**Câu hỏi 4, đã quyết (22/12/2026): làm (b) và (c).** Bốn cách đã đưa ra:
+- (a) Chờ `eclipse-temurin:25-jre` mới rồi chạy lại `image`: không chọn (không biết bao lâu).
+- (b) **Đã làm:** `apt-get update && apt-get upgrade` ở stage cuối của Dockerfile, kèm `ARG PACKAGE_UPGRADE_STAMP` làm mất cache (CI truyền ngày UTC): hết 6 lỗ hổng gói hệ điều hành. Cái giá: build không tái hiện được theo thời gian (cùng commit, hai ngày khác nhau có thể khác gói).
+- (c) **Đã làm:** `apps/backend/.trivyignore.yaml` có hạn dùng cho 5 lỗ hổng của `pebble`. Cái giá: sau 05/01/2027 cổng đỏ trở lại cho tới khi có người xem lại (mục 10).
+- (d) Đổi base image (distroless hoặc chiseled): không chọn; vẫn là hướng khi ngoại lệ phải gia hạn nhiều lần.

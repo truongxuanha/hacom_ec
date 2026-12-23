@@ -1,0 +1,7 @@
+# Role api: serves REST requests, so slow statements are cut off early.
+# Locally the api and worker profiles are both active; the one listed last (worker) wins.
+spring:
+  datasource:
+    hikari:
+      data-source-properties:
+        options: "-c statement_timeout=5s"

@@ -1,0 +1,44 @@
+# Weekly dependency updates. Commit messages follow the repository's conventional-commit style.
+version: 2
+updates:
+  - package-ecosystem: maven
+    directory: /apps/backend
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "build(deps)"
+
+  # The workspace root has no dependencies of its own; Dependabot follows pnpm-workspace.yaml to apps/packages/*.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "build(deps)"
+    ignore:
+      # openapi-typescript 7 generates through the TypeScript compiler API and declares typescript ^5 as a peer: a new
+      # major of typescript breaks the generation. Move it together with a new major of openapi-typescript, by hand.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
+      # The Node types follow the Node major in .nvmrc, not the newest release.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "ci(deps)"
+
+  - package-ecosystem: docker
+    directory: /apps/backend
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "build(deps)"
+    ignore:
+      # The JDK major is a decision made together with java.version in pom.xml and java-version in backend.yml. A new
+      # base image of the same major needs nothing else: the build trains the JVM's AOT cache again by itself.
+      - dependency-name: "eclipse-temurin"
+        update-types: ["version-update:semver-major"]

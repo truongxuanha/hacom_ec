@@ -1,0 +1,540 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+	<modelVersion>4.0.0</modelVersion>
+
+	<parent>
+		<groupId>org.springframework.boot</groupId>
+		<artifactId>spring-boot-starter-parent</artifactId>
+		<version>4.2.1</version>
+		<relativePath/>
+	</parent>
+
+	<groupId>vn.oks</groupId>
+	<artifactId>backend</artifactId>
+	<version>0.0.1-SNAPSHOT</version>
+	<name>oks-backend</name>
+	<description>OKS platform backend: modular monolith running as the api or worker role</description>
+
+	<properties>
+		<java.version>25</java.version>
+		<spring-modulith.version>2.2.0</spring-modulith.version>
+		<jmolecules-bom.version>2026.0.0</jmolecules-bom.version>
+		<archunit.version>1.5.1</archunit.version>
+		<springdoc.version>3.3.0</springdoc.version>
+		<uuid-creator.version>6.1.1</uuid-creator.version>
+		<mapstruct.version>1.6.3</mapstruct.version>
+		<bouncycastle.version>1.87</bouncycastle.version>
+		<bucket4j.version>8.23.0</bucket4j.version>
+		<jobrunr.version>9.1.1</jobrunr.version>
+		<testcontainers-jooq-codegen.version>0.0.5</testcontainers-jooq-codegen.version>
+
+		<!-- Quality gates -->
+		<jspecify.version>1.0.0</jspecify.version>
+		<error-prone.version>2.54.0</error-prone.version>
+		<nullaway.version>0.14.4</nullaway.version>
+		<spotless.version>3.12.0</spotless.version>
+		<palantir-java-format.version>2.103.0</palantir-java-format.version>
+		<jacoco.version>0.8.16</jacoco.version>
+		<maven-enforcer-plugin.version>3.7.0</maven-enforcer-plugin.version>
+
+		<!-- Filled in by the JaCoCo agent; surefire's argLine below appends to it, so it must exist even when JaCoCo is skipped -->
+		<argLine></argLine>
+	</properties>
+
+	<dependencies>
+		<!-- Nullness annotations (@NullMarked); NullAway enforces them at compile time -->
+		<dependency>
+			<groupId>org.jspecify</groupId>
+			<artifactId>jspecify</artifactId>
+			<version>${jspecify.version}</version>
+		</dependency>
+
+		<!-- Web, validation, security -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-webmvc</artifactId>
+		</dependency>
+		<!-- @Aspect support, used by the platform's @Idempotent -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-aspectj</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-validation</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-security</artifactId>
+		</dependency>
+
+		<!-- Argon2id password hashing: Spring Security's encoder computes it with BouncyCastle -->
+		<dependency>
+			<groupId>org.bouncycastle</groupId>
+			<artifactId>bcprov-jdk18on</artifactId>
+			<version>${bouncycastle.version}</version>
+		</dependency>
+
+		<!-- Valkey (Redis protocol, Lettuce client) holds the admin sessions; see identity/adapter/in/web/security -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-data-redis</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-session-data-redis</artifactId>
+		</dependency>
+
+		<!-- Two-level cache (platform/cache): Caffeine in each process, Valkey shared by all of them -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-cache</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>com.github.ben-manes.caffeine</groupId>
+			<artifactId>caffeine</artifactId>
+		</dependency>
+
+		<!-- Persistence: jOOQ is the only data access technology; code is generated from the migrated schema -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-jooq</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-flyway</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.flywaydb</groupId>
+			<artifactId>flyway-database-postgresql</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.postgresql</groupId>
+			<artifactId>postgresql</artifactId>
+			<scope>runtime</scope>
+		</dependency>
+
+		<!-- Time-ordered UUIDv7 identifiers -->
+		<dependency>
+			<groupId>com.github.f4b6a3</groupId>
+			<artifactId>uuid-creator</artifactId>
+			<version>${uuid-creator.version}</version>
+		</dependency>
+
+		<!-- Maps application views to the DTOs of the web layer; generated at compile time, nothing runs by reflection -->
+		<dependency>
+			<groupId>org.mapstruct</groupId>
+			<artifactId>mapstruct</artifactId>
+			<version>${mapstruct.version}</version>
+		</dependency>
+
+		<!-- Development only: starts the services in docker-compose.yml when the app runs with the local profile -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-docker-compose</artifactId>
+			<optional>true</optional>
+		</dependency>
+
+		<!-- Modulith: module boundaries (no event publication registry; background work uses JobRunr) -->
+		<dependency>
+			<groupId>org.springframework.modulith</groupId>
+			<artifactId>spring-modulith-starter-core</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.modulith</groupId>
+			<artifactId>spring-modulith-starter-insight</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.modulith</groupId>
+			<artifactId>spring-modulith-runtime</artifactId>
+			<scope>runtime</scope>
+		</dependency>
+
+		<!--
+			Background jobs: JobRunr. spring-modulith-events-jobrunr is here only for its storage provider, which lets the insert of
+			a job take part in the running Spring transaction; its event externalization is not switched on.
+		-->
+		<dependency>
+			<groupId>org.jobrunr</groupId>
+			<artifactId>jobrunr-spring-boot-4-starter</artifactId>
+			<version>${jobrunr.version}</version>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.modulith</groupId>
+			<artifactId>spring-modulith-events-jobrunr</artifactId>
+		</dependency>
+
+		<!-- Rate limiting: token buckets whose state is kept in Valkey, through Lettuce (version from the Boot BOM) -->
+		<dependency>
+			<groupId>com.bucket4j</groupId>
+			<artifactId>bucket4j_jdk17-lettuce</artifactId>
+			<version>${bucket4j.version}</version>
+		</dependency>
+
+		<!-- jMolecules: annotations only (no runtime behaviour). package-info.java files carry them; ArchitectureTests verifies them -->
+		<dependency>
+			<groupId>org.jmolecules</groupId>
+			<artifactId>jmolecules-ddd</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.jmolecules</groupId>
+			<artifactId>jmolecules-hexagonal-architecture</artifactId>
+		</dependency>
+
+		<!-- Observability -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-actuator</artifactId>
+		</dependency>
+		<!-- Traces and metrics over OTLP (Micrometer Tracing bridged to OpenTelemetry); the OTLP endpoints are set per profile -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-opentelemetry</artifactId>
+		</dependency>
+		<!-- Prometheus stays for pull-based scraping on the management port -->
+		<dependency>
+			<groupId>io.micrometer</groupId>
+			<artifactId>micrometer-registry-prometheus</artifactId>
+			<scope>runtime</scope>
+		</dependency>
+
+		<!-- OpenAPI spec, used to generate the TypeScript api-client -->
+		<dependency>
+			<groupId>org.springdoc</groupId>
+			<artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+			<version>${springdoc.version}</version>
+		</dependency>
+
+		<!-- Test -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-webmvc-test</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-flyway-test</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-jooq-test</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-security-test</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-actuator-test</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-testcontainers</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.modulith</groupId>
+			<artifactId>spring-modulith-starter-test</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<!--
+			Architecture tests: ArchUnit plus the jMolecules rule library. The jMolecules version comes from the BOM (0.34.0, built
+			for ArchUnit 1.5 and jMolecules 2.1). Do not pin 1.6.0: that is a 2022 artifact built against ArchUnit 0.23 and Spring 5.
+		-->
+		<dependency>
+			<groupId>com.tngtech.archunit</groupId>
+			<artifactId>archunit-junit5</artifactId>
+			<version>${archunit.version}</version>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.jmolecules.integrations</groupId>
+			<artifactId>jmolecules-archunit</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.testcontainers</groupId>
+			<artifactId>testcontainers-junit-jupiter</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.testcontainers</groupId>
+			<artifactId>testcontainers-postgresql</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<!-- Background jobs finish on another thread: tests wait for their effect -->
+		<dependency>
+			<groupId>org.awaitility</groupId>
+			<artifactId>awaitility</artifactId>
+			<scope>test</scope>
+		</dependency>
+	</dependencies>
+
+	<dependencyManagement>
+		<dependencies>
+			<!-- Modulith is compiled against an older JobRunr; this pins the one version everything runs on -->
+			<dependency>
+				<groupId>org.jobrunr</groupId>
+				<artifactId>jobrunr</artifactId>
+				<version>${jobrunr.version}</version>
+			</dependency>
+			<dependency>
+				<groupId>org.springframework.modulith</groupId>
+				<artifactId>spring-modulith-bom</artifactId>
+				<version>${spring-modulith.version}</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
+			<dependency>
+				<groupId>org.jmolecules</groupId>
+				<artifactId>jmolecules-bom</artifactId>
+				<version>${jmolecules-bom.version}</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
+			<!-- Modulith, jMolecules and the JUnit 5 engine all pull ArchUnit; pin the core library so they cannot drift apart -->
+			<dependency>
+				<groupId>com.tngtech.archunit</groupId>
+				<artifactId>archunit</artifactId>
+				<version>${archunit.version}</version>
+			</dependency>
+		</dependencies>
+	</dependencyManagement>
+
+	<build>
+		<plugins>
+			<plugin>
+				<groupId>org.springframework.boot</groupId>
+				<artifactId>spring-boot-maven-plugin</artifactId>
+			</plugin>
+
+			<!--
+				Generates jOOQ code from the real schema: starts a throwaway PostgreSQL container (needs Docker), applies every
+				migration with Flyway, then reads the result. Output goes to target/generated-sources/jooq and is added to the
+				compile source roots by the plugin; it is never committed.
+				The keys under <flyway> are prefixed with "flyway." by the plugin (defaultSchema -> flyway.defaultSchema).
+			-->
+			<plugin>
+				<groupId>org.testcontainers</groupId>
+				<artifactId>testcontainers-jooq-codegen-maven-plugin</artifactId>
+				<version>${testcontainers-jooq-codegen.version}</version>
+				<executions>
+					<execution>
+						<id>generate-jooq</id>
+						<phase>generate-sources</phase>
+						<goals>
+							<goal>generate</goal>
+						</goals>
+					</execution>
+				</executions>
+				<configuration>
+					<database>
+						<type>POSTGRES</type>
+						<containerImage>postgres:18-alpine</containerImage>
+					</database>
+					<flyway>
+						<locations>filesystem:${project.basedir}/src/main/resources/db/migration</locations>
+						<defaultSchema>platform</defaultSchema>
+						<schemas>platform,identity,jobrunr</schemas>
+						<placeholders.app_role>oks_app</placeholders.app_role>
+						<!--
+							The codegen container has no app role; create it so GRANT statements succeed. It runs on every new connection,
+							hence the duplicate_object guard. The dollar quote is named ($body$) because Maven collapses "$$" to "$" in plugin
+							configuration. Flyway 13 deprecates initSql (an afterConnect callback replaces it); it still works in 13.13.0.
+						-->
+						<initSql>DO $body$ BEGIN CREATE ROLE oks_app; EXCEPTION WHEN duplicate_object THEN NULL; END $body$;</initSql>
+					</flyway>
+					<jooq>
+						<generator>
+							<database>
+								<name>org.jooq.meta.postgres.PostgresDatabase</name>
+								<schemata>
+									<schema>
+										<inputSchema>platform</inputSchema>
+									</schema>
+									<schema>
+										<inputSchema>identity</inputSchema>
+									</schema>
+								</schemata>
+								<excludes>flyway_schema_history</excludes>
+							</database>
+							<generate>
+								<!-- Foundation schemas hold no tables until later tasks add them; still emit Platform and Identity. -->
+								<emptySchemas>true</emptySchemas>
+							</generate>
+							<target>
+								<packageName>vn.oks.jooq</packageName>
+								<directory>target/generated-sources/jooq</directory>
+							</target>
+						</generator>
+					</jooq>
+				</configuration>
+			</plugin>
+
+			<!-- Fail fast on the wrong JDK or Maven; the build needs JDK 25 -->
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-enforcer-plugin</artifactId>
+				<version>${maven-enforcer-plugin.version}</version>
+				<executions>
+					<execution>
+						<id>enforce-toolchain</id>
+						<goals>
+							<goal>enforce</goal>
+						</goals>
+						<configuration>
+							<rules>
+								<requireJavaVersion>
+									<version>[25,26)</version>
+								</requireJavaVersion>
+								<requireMavenVersion>
+									<version>[3.9.0,)</version>
+								</requireMavenVersion>
+							</rules>
+						</configuration>
+					</execution>
+				</executions>
+			</plugin>
+
+			<!-- Error Prone + NullAway run inside javac. They need the JDK export flags listed in .mvn/jvm.config -->
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-compiler-plugin</artifactId>
+				<configuration>
+					<annotationProcessorPaths>
+						<path>
+							<groupId>com.google.errorprone</groupId>
+							<artifactId>error_prone_core</artifactId>
+							<version>${error-prone.version}</version>
+						</path>
+						<path>
+							<groupId>com.uber.nullaway</groupId>
+							<artifactId>nullaway</artifactId>
+							<version>${nullaway.version}</version>
+						</path>
+						<path>
+							<groupId>org.springframework.boot</groupId>
+							<artifactId>spring-boot-configuration-processor</artifactId>
+						</path>
+						<path>
+							<groupId>org.mapstruct</groupId>
+							<artifactId>mapstruct-processor</artifactId>
+							<version>${mapstruct.version}</version>
+						</path>
+					</annotationProcessorPaths>
+					<compilerArgs>
+						<arg>-XDcompilePolicy=simple</arg>
+						<arg>--should-stop=ifError=FLOW</arg>
+						<arg>-Xplugin:ErrorProne -XepDisableWarningsInGeneratedCode -XepExcludedPaths:.*/target/generated-sources/.* -Xep:NullAway:ERROR -XepOpt:NullAway:OnlyNullMarked=true -XepOpt:NullAway:JSpecifyMode=true</arg>
+					</compilerArgs>
+				</configuration>
+			</plugin>
+
+			<!-- Exposes the resolved jar paths as properties (${org.mockito:mockito-core:jar}) for the test JVM agent below -->
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-dependency-plugin</artifactId>
+				<executions>
+					<execution>
+						<id>resolve-test-agent-paths</id>
+						<goals>
+							<goal>properties</goal>
+						</goals>
+					</execution>
+				</executions>
+			</plugin>
+
+			<!--
+				Quiet the JDK 25 test JVM:
+				- Mockito as an explicit agent (no dynamic self-attach, no dynamic agent loading warnings)
+				- native access for JNA (used by Testcontainers)
+				- CDS off: Mockito appends its dispatcher to the bootstrap classpath, which makes the JVM warn about class data sharing
+				@{argLine} keeps the JaCoCo agent.
+			-->
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-surefire-plugin</artifactId>
+				<configuration>
+					<argLine>@{argLine} -Xshare:off --enable-native-access=ALL-UNNAMED -javaagent:${org.mockito:mockito-core:jar}</argLine>
+				</configuration>
+			</plugin>
+
+			<!-- Formatting is checked in verify; run spotless:apply to fix it -->
+			<plugin>
+				<groupId>com.diffplug.spotless</groupId>
+				<artifactId>spotless-maven-plugin</artifactId>
+				<version>${spotless.version}</version>
+				<configuration>
+					<java>
+						<palantirJavaFormat>
+							<version>${palantir-java-format.version}</version>
+						</palantirJavaFormat>
+						<removeUnusedImports/>
+					</java>
+				</configuration>
+				<executions>
+					<execution>
+						<id>spotless-check</id>
+						<phase>verify</phase>
+						<goals>
+							<goal>check</goal>
+						</goals>
+					</execution>
+				</executions>
+			</plugin>
+
+			<!-- Coverage gate: business code (domain and application packages of each module) needs 80% line coverage -->
+			<plugin>
+				<groupId>org.jacoco</groupId>
+				<artifactId>jacoco-maven-plugin</artifactId>
+				<version>${jacoco.version}</version>
+				<executions>
+					<execution>
+						<id>jacoco-prepare-agent</id>
+						<goals>
+							<goal>prepare-agent</goal>
+						</goals>
+					</execution>
+					<execution>
+						<id>jacoco-report</id>
+						<phase>verify</phase>
+						<goals>
+							<goal>report</goal>
+						</goals>
+					</execution>
+					<execution>
+						<id>jacoco-check</id>
+						<phase>verify</phase>
+						<goals>
+							<goal>check</goal>
+						</goals>
+						<configuration>
+							<!-- Class filter: rule-level includes would match the bundle name, not classes -->
+							<includes>
+								<include>vn/oks/*/domain/**</include>
+								<include>vn/oks/*/application/**</include>
+							</includes>
+							<rules>
+								<rule>
+									<element>BUNDLE</element>
+									<limits>
+										<limit>
+											<counter>LINE</counter>
+											<value>COVEREDRATIO</value>
+											<minimum>0.80</minimum>
+										</limit>
+									</limits>
+								</rule>
+							</rules>
+						</configuration>
+					</execution>
+				</executions>
+			</plugin>
+		</plugins>
+	</build>
+</project>

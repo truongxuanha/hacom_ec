@@ -1,0 +1,17 @@
+# Role worker: background jobs (import, image processing, reindex) may run long statements.
+spring:
+  datasource:
+    hikari:
+      data-source-properties:
+        options: "-c statement_timeout=5min"
+
+jobrunr:
+  background-job-server:
+    enabled: true
+    # Jobs running at once. A job may hold a DB connection while it runs, so keep this below the pool (DB_POOL_SIZE, 10).
+    worker-count: ${JOBRUNR_WORKER_COUNT:5}
+  dashboard:
+    # Port 8000, for the internal network only; never routed through Nginx. Behind basic authentication.
+    enabled: true
+    username: ${JOBRUNR_DASHBOARD_USERNAME}
+    password: ${JOBRUNR_DASHBOARD_PASSWORD}

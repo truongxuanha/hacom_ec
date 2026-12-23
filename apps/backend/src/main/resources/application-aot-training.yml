@@ -1,0 +1,48 @@
+# Training run for the JVM's AOT cache, used only while the container image is built (see the Dockerfile). It starts the
+# application with the api and worker roles, lets Spring finish creating its context (-Dspring.context.exit=onRefresh)
+# and stops. At that point of the build there is no PostgreSQL, no Valkey and no collector, and no variable is given:
+# everything the application needs is set here, and nothing may connect to anything.
+#
+# Keep this profile LAST in the list (api,worker,aot-training): a profile listed later wins, and the worker role switches
+# on the dashboard and the job server that are switched off here.
+spring:
+  datasource:
+    # Nothing listens on port 1, so an accidental use fails instead of reaching a real server.
+    url: jdbc:postgresql://127.0.0.1:1/none
+    username: none
+    password: none
+  data:
+    redis:
+      url: redis://127.0.0.1:1
+  flyway:
+    enabled: false
+  jooq:
+    # Without it Spring Boot opens a connection to ask the database which dialect it speaks.
+    sql-dialect: postgres
+  session:
+    data:
+      redis:
+        # Also the setting of application.yml: nothing may connect when the context starts.
+        configure-action: none
+        # The indexed repository (application.yml) has a listener container for key events, which
+        # SessionExpiryListenerStarter keeps subscribing from a thread of its own until a Valkey answers: a connection
+        # attempt this run must not make. The plain repository keeps sessions without listening to anything.
+        repository-type: default
+
+jobrunr:
+  database:
+    # The SQL storage provider opens a connection as soon as it is created, to find out which database it talks to.
+    type: mem
+  background-job-server:
+    enabled: false
+  dashboard:
+    enabled: false
+
+management:
+  tracing:
+    export:
+      enabled: false
+  otlp:
+    metrics:
+      export:
+        enabled: false

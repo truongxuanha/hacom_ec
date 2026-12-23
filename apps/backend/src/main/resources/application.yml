@@ -1,0 +1,207 @@
+# Common settings for every environment and role.
+# Secrets and environment-specific values come from environment variables, never from this file.
+spring:
+  application:
+    name: oks-backend
+  autoconfigure:
+    exclude:
+      # No generated in-memory user; admin login is provided by the identity module.
+      - org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration
+      # spring-modulith-events-jobrunr is here for its JobRunr storage provider only. It brings the event modules of
+      # Spring Modulith with it; without this the application would expect an Event Publication Registry, which we do
+      # not use: work is enqueued as a job in the business transaction instead.
+      - org.springframework.modulith.events.config.EventPublicationAutoConfiguration
+  modulith:
+    events:
+      externalization:
+        enabled: false
+  profiles:
+    # Used when SPRING_PROFILES_ACTIVE is not set: local development runs both roles in one process.
+    default: local,api,worker
+  threads:
+    virtual:
+      enabled: true
+  data:
+    redis:
+      url: ${VALKEY_URL}
+      # Short, so an unreachable Valkey is noticed quickly instead of after the client's 60s default.
+      timeout: 2s
+      connect-timeout: 1s
+      repositories:
+        # Valkey holds sessions and counters, no domain data: nothing to scan for.
+        enabled: false
+  session:
+    timeout: ${oks.identity.session.idle-timeout}
+    data:
+      redis:
+        # Indexed: the sessions of one user can be found, to end them when the account changes.
+        repository-type: indexed
+        namespace: oks:session
+        # The default (notify-keyspace-events) would open a connection to Valkey when the application starts, to run
+        # CONFIG SET: with Valkey down, or with an account that may not run CONFIG, the application would not start, and
+        # the public pages would be down for as long as Valkey is. The server is configured instead, with
+        # notify-keyspace-events Egx (docker-compose.yml, runbook section 5).
+        configure-action: none
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+    hikari:
+      # Keep the pool small: virtual threads do not raise the number of DB connections available.
+      maximum-pool-size: ${DB_POOL_SIZE:10}
+  flyway:
+    # Migrations live in one sub-directory per module (db/migration/<module>/); Flyway scans recursively.
+    locations: classpath:db/migration
+    # One schema per module. The history table lives in the default schema.
+    default-schema: platform
+    schemas: platform,identity,jobrunr
+    placeholders:
+      # Role that receives DML grants in migrations (${app_role}).
+      app_role: ${DB_APP_ROLE:oks_app}
+  docker:
+    compose:
+      # spring-boot-docker-compose is a development convenience and fails when no compose file is found,
+      # so only the local profile turns it on (see application-local.yml).
+      enabled: false
+  web:
+    # Error messages (validation included) are always English, whatever the client's Accept-Language or the server's
+    # locale: they are for developers, and the frontends translate by error code.
+    locale: en
+    locale-resolver: fixed
+
+# The OpenAPI document (/v3/api-docs; switched off in prod). Our controllers answer with JSON; without this, springdoc
+# describes a response it cannot tell the type of for "*/*", and the generated client has no type to give it.
+springdoc:
+  default-produces-media-type: application/json
+
+# Background jobs. Every role can enqueue them; only the worker role runs them (application-worker.yml).
+jobrunr:
+  database:
+    # The tables come from our Flyway migration (db/migration/jobrunr), run by the migrator user.
+    skip-create: true
+    table-prefix: jobrunr.
+  jobs:
+    metrics:
+      enabled: true
+  miscellaneous:
+    allow-anonymous-data-usage: false
+
+oks:
+  identity:
+    session:
+      # An admin session ends after this long without a request.
+      idle-timeout: 2h
+    login:
+      # Failed sign-ins are counted from the first one on, and the count ends with its window. For one address from one place
+      # (client IP address), and for one address from anywhere; either one reaching its limit stops the checking of passwords.
+      # Owner decision of 2026-12-22: 10 failures of one address from anywhere within 30 minutes lock it for the rest of the window.
+      pair-threshold: 5
+      email-threshold: 10
+      window: 30m
+    # The first administrator, made at startup when there is no user yet and both an address and a password are given.
+    # Optional, so no variable is required: empty or missing means none.
+    bootstrap:
+      email: ${OKS_BOOTSTRAP_ADMIN_EMAIL:}
+      password: ${OKS_BOOTSTRAP_ADMIN_PASSWORD:}
+      name: ${OKS_BOOTSTRAP_ADMIN_NAME:Administrator}
+  platform:
+    flyway:
+      # validate: api and worker refuse to start when the schema is behind the code.
+      # migrate: the migrate role and local development apply pending migrations.
+      mode: validate
+    # Token buckets per client, kept in Valkey. A request counts against the first group with a matching pattern
+    # ("<METHOD|*> <path>"), and against no other. When Valkey cannot be asked, fail-open decides.
+    rate-limit:
+      # The kill switch. Only false switches limiting off; a value that is neither true nor false stops the application.
+      enabled: true
+      groups:
+        # Every attempt counts, before the password is looked at; failed passwords are limited separately by identity.
+        - name: login
+          capacity: 20
+          period: 15m
+          key: ip
+          patterns: ["POST /api/v1/auth/login"]
+          fail-open: false
+        # The current password is asked, so a session someone else holds must not be able to guess it at will.
+        - name: password-change
+          capacity: 5
+          period: 15m
+          key: user
+          patterns: ["POST /api/v1/auth/password"]
+          fail-open: false
+        - name: search-suggest
+          capacity: 60
+          period: 1m
+          key: ip
+          patterns: ["GET /api/v1/search/suggest"]
+          fail-open: true
+        # Public forms. A module adds its endpoint here, as the default of the patterns placeholder. The placeholders are
+        # there because a list cannot be overridden element by element: this is how a profile changes this one group.
+        - name: public-submit
+          capacity: ${oks.platform.rate-limit.public-submit.capacity:5}
+          period: ${oks.platform.rate-limit.public-submit.period:10m}
+          key: ip
+          patterns: ${oks.platform.rate-limit.public-submit.patterns:}
+          fail-open: true
+        - name: admin
+          capacity: 600
+          period: 1m
+          key: user
+          patterns: ["* /api/v1/admin/**"]
+          fail-open: true
+        - name: public-read
+          capacity: 300
+          period: 1m
+          key: ip
+          patterns: ["GET /api/v1/**"]
+          fail-open: true
+
+server:
+  port: ${SERVER_PORT:8080}
+  shutdown: graceful
+  # X-Forwarded-For and X-Forwarded-Proto replace the client address and scheme, but only when the request comes from a
+  # trusted proxy (server.tomcat.remoteip.internal-proxies; by default loopback and private network addresses).
+  forward-headers-strategy: native
+  servlet:
+    session:
+      cookie:
+        name: OKS_SESSION
+        http-only: true
+        same-site: lax
+
+logging:
+  structured:
+    json:
+      # Spring Boot's ECS format writes the tracing MDC entries under their MDC names; ECS (and so Loki and Elastic
+      # dashboards) correlate on trace.id and span.id. Only applies when a structured format is on (ecs in prod).
+      rename:
+        traceId: trace.id
+        spanId: span.id
+
+management:
+  server:
+    # Internal port for health checks and metrics; never routed through Nginx.
+    port: ${MANAGEMENT_PORT:8081}
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        # Readiness gates traffic: the instance only takes requests while it can reach its database and Valkey.
+        readiness:
+          include: readinessState,db,redis
+        # Liveness decides restarts, so it must not depend on any external service.
+        liveness:
+          include: livenessState
+  tracing:
+    sampling:
+      # Share of requests that are exported as traces; the trace id is generated and logged for every request regardless.
+      # The OTLP endpoints are not set here: application-local.yml and application-prod.yml own them, so other profiles
+      # (tests, tools) do not need the OTEL_* variables. That only silences traces, which are not exported without an
+      # endpoint. OTLP metrics stay on in every profile (default collector http://localhost:4318/v1/metrics) unless
+      # management.otlp.metrics.export.enabled=false.
+      probability: 0.1

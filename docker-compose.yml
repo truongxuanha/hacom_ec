@@ -1,0 +1,56 @@
+# Local development services only.
+# Production compose files will live in infrastructure/docker.
+name: oks-dev
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    # Spring Boot's docker-compose support would otherwise derive the connection from these variables
+    # (superuser) and bypass the oks_app / oks_migrator users configured in application-local.yml.
+    labels:
+      org.springframework.boot.ignore: "true"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: oks
+    ports:
+      # Bound to localhost only; 5432/5433 are left free for other local databases.
+      - "127.0.0.1:5434:5432"
+    volumes:
+      # PostgreSQL 18 images keep data under /var/lib/postgresql/<major>/docker.
+      - oks-pg-data:/var/lib/postgresql
+      # Creates oks_migrator and oks_app on first start of an empty data volume.
+      - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d oks"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  valkey:
+    image: valkey/valkey:9.2-alpine
+    # The application does not set this itself (spring.session.data.redis.configure-action is none): Spring Session
+    # needs the events of keys to tidy the index of the sessions of a user (runbook, section 5). Recreate the container
+    # (docker compose up -d valkey) after pulling a change of this line.
+    command: ["valkey-server", "--notify-keyspace-events", "Egx"]
+    # Connection settings come from application-local.yml (spring.data.redis.url).
+    labels:
+      org.springframework.boot.ignore: "true"
+    ports:
+      - "127.0.0.1:6380:6379"
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  otel-lgtm:
+    # Grafana, Tempo, Loki and Prometheus in one container, with an OTLP receiver.
+    image: grafana/otel-lgtm:0.44.0
+    ports:
+      - "127.0.0.1:3000:3000" # Grafana
+      - "127.0.0.1:4317:4317" # OTLP gRPC
+      - "127.0.0.1:4318:4318" # OTLP HTTP
+
+volumes:
+  oks-pg-data:

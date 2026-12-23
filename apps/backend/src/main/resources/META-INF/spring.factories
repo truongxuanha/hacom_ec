@@ -1,0 +1,2 @@
+org.springframework.boot.sql.init.dependency.DependsOnDatabaseInitializationDetector=\
+vn.oks.platform.jobs.StorageProviderDatabaseInitializationDetector
