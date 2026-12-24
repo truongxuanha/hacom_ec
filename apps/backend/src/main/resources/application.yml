@@ -54,7 +54,7 @@ spring:
     locations: classpath:db/migration
     # One schema per module. The history table lives in the default schema.
     default-schema: platform
-    schemas: platform,identity,jobrunr
+    schemas: platform,identity,routing,catalog,jobrunr
     placeholders:
       # Role that receives DML grants in migrations (${app_role}).
       app_role: ${DB_APP_ROLE:oks_app}
@@ -73,6 +73,10 @@ spring:
 # describes a response it cannot tell the type of for "*/*", and the generated client has no type to give it.
 springdoc:
   default-produces-media-type: application/json
+  model-converters:
+    # Describes a member marked @Nullable as one that can be null, instead of promising the client a value.
+    java-nullable-property-customizer:
+      enabled: true
 
 # Background jobs. Every role can enqueue them; only the worker role runs them (application-worker.yml).
 jobrunr:
@@ -104,6 +108,25 @@ oks:
       email: ${OKS_BOOTSTRAP_ADMIN_EMAIL:}
       password: ${OKS_BOOTSTRAP_ADMIN_PASSWORD:}
       name: ${OKS_BOOTSTRAP_ADMIN_NAME:Administrator}
+  # Refreshing cached pages after a change (runbook, section 8). Read by the worker only; the api just stores the jobs.
+  # Outside prod everything may be left empty: without a storefront the worker skips the jobs, without Cloudflare the purge.
+  delivery:
+    # One address per storefront instance, comma separated, as the worker reaches it: http://storefront-1:3000
+    storefront-origins: ${OKS_STOREFRONT_ORIGINS:}
+    # Sent to the storefront in X-OKS-Revalidate-Key; it has the same key. 32 characters or more.
+    revalidate-key: ${OKS_REVALIDATE_KEY:}
+    # The address of the site for its visitors, https://example.com. Needed with Cloudflare, which purges by full URL.
+    public-base-url: ${OKS_PUBLIC_BASE_URL:}
+    # How long one instance is asked for refreshed pages in one job; the purge of Cloudflare waits for all instances. The
+    # pages that are left are rendered for their next visitor.
+    warm-up-limit: 30s
+    cloudflare:
+      # Both or none. The token needs the permission Cache Purge for this one zone, and no other.
+      zone-id: ${CLOUDFLARE_ZONE_ID:}
+      api-token: ${CLOUDFLARE_API_TOKEN:}
+  migration:
+    # Catalogue file the worker imports each time it starts (README, "Nhập danh mục và sản phẩm từ file"). Empty means none.
+    catalog-file: ${OKS_CATALOG_FILE:}
   platform:
     flyway:
       # validate: api and worker refuse to start when the schema is behind the code.
@@ -114,6 +137,10 @@ oks:
     rate-limit:
       # The kill switch. Only false switches limiting off; a value that is neither true nor false stops the application.
       enabled: true
+      # A request with this key in X-OKS-Internal-Key is not counted against public-read; every other group counts it as usual.
+      # For the server of the storefront, which reads for all visitors from one address. Empty means no such caller; a key has
+      # 32 characters or more.
+      internal-key: ${OKS_INTERNAL_KEY:}
       groups:
         # Every attempt counts, before the password is looked at; failed passwords are limited separately by identity.
         - name: login

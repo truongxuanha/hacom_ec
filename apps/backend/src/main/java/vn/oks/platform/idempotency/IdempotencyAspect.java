@@ -39,6 +39,7 @@ import org.springframework.web.servlet.HandlerMapping;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import tools.jackson.databind.cfg.JsonNodeFeature;
 import tools.jackson.databind.json.JsonMapper;
+import vn.oks.platform.security.Sha256;
 import vn.oks.shared.error.DomainException;
 import vn.oks.shared.error.PlatformErrorCode;
 
@@ -105,7 +106,7 @@ class IdempotencyAspect {
         HttpServletRequest request = currentRequest();
         UUID key = key(request);
         String scope = scope(request);
-        String requestHash = RequestFingerprint.sha256Hex(content(call, request));
+        String requestHash = Sha256.hex(content(call, request));
 
         try {
             return transaction.execute(status -> {

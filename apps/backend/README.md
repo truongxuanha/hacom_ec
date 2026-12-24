@@ -12,8 +12,8 @@ Profile còn lại: môi trường `local` (máy dev) và `prod`; `aot-training`
 
 Tài liệu liên quan:
 - Thiết kế và các quyết định kiến trúc (ADR): [docs/technical-design.md](../../docs/technical-design.md).
-- Vận hành (thứ tự deploy, biến môi trường theo vai trò, Valkey, proxy, mô hình đe dọa, CI, câu hỏi còn mở): [docs/runbook.md](../../docs/runbook.md).
-- Spec và plan của nền móng này: [spec](../../docs/superpowers/specs/2026-12-19-backend-foundation-design.md), [plan](../../docs/superpowers/plans/2026-12-19-backend-foundation.md).
+- Vận hành (thứ tự deploy, biến môi trường theo vai trò, Valkey, proxy, mô hình đe dọa, CI, các quyết định của chủ dự án): [docs/runbook.md](../../docs/runbook.md).
+- Spec: [nền móng backend](../../docs/superpowers/specs/2026-12-19-backend-foundation-design.md), [lát cắt trang sản phẩm](../../docs/superpowers/specs/2026-12-24-product-detail-slice-design.md).
 
 ## Lệnh build
 
@@ -75,20 +75,22 @@ PostgreSQL có hai user, do `infra/postgres/init/01-roles.sql` tạo ở lần k
 
 Script đó chỉ dành cho máy dev và test. Ở production, người vận hành PostgreSQL tự tạo hai role và database (database phải do `oks_migrator` làm chủ, và mọi migration phải chạy bằng role đó): xem [runbook, Tạo role và database ở production](../../docs/runbook.md#tạo-role-và-database-ở-production).
 
-Sửa script khởi tạo hoặc muốn làm lại database từ đầu: `docker compose down -v` (xóa volume), rồi `docker compose up -d --wait`.
+Sửa script khởi tạo hoặc muốn làm lại database từ đầu: `docker compose down -v` (xóa volume), rồi `docker compose up -d --wait postgres valkey`.
 
 ```bash
 # Máy có JDK 25: ứng dụng tự khởi động docker compose (profile local, chế độ start-only)
 ./mvnw spring-boot:run
 
 # Máy chỉ có Docker: container Maven không có lệnh docker, nên bật dịch vụ trước và tắt tính năng tự khởi động
-docker compose up -d --wait
+docker compose up -d --wait postgres valkey
 $MVN spring-boot:run -Dspring-boot.run.arguments=--spring.docker.compose.enabled=false
 
 # Kiểm tra (cổng 8080, management 8081)
 curl localhost:8081/actuator/health
 open http://localhost:8080/swagger-ui.html
 ```
+
+**Cổng 3000:** Grafana (`otel-lgtm`) và storefront dùng chung cổng này. Cách thứ nhất ở trên bật mọi dịch vụ, kể cả Grafana. Cần chạy storefront ở cổng 3000 thì dùng cách thứ hai (có JDK 25 cũng dùng được, với `$MVN` là `./mvnw`). Cần cả trace thì `docker compose up -d --wait` và [cho storefront cổng khác](../storefront/README.md#chạy).
 
 Profile `local` chạy Flyway ở chế độ `migrate`. Các profile khác mặc định `validate`: ứng dụng dừng ngay khi schema cũ hơn code.
 
@@ -124,11 +126,11 @@ $MVN spring-boot:run '-Dspring-boot.run.arguments=--spring.docker.compose.enable
 
 Các bước: lấy CSRF → đăng nhập (`passwordChangeRequired` là `true`) → `me` → đổi mật khẩu → `me` (`false`) → đăng xuất → `me` (`401`) → đăng nhập sai 5 lần (`401` mỗi lần) → đăng nhập đúng mật khẩu nhưng vẫn nhận `429` kèm `Retry-After`.
 
-Kịch bản **đổi mật khẩu của admin và khóa tài khoản đó 30 phút**, nên mỗi lần chạy cần database mới (`docker compose down -v`, rồi `docker compose up -d --wait`) và Valkey không còn bộ đếm của lần trước. Muốn mở khóa sớm: [runbook, mục 4](../../docs/runbook.md#4-đăng-nhập-chính-sách-khóa-tài-khoản-mở-khóa). Chạy lại trên database đã dùng thì bước đăng nhập đầu tiên `FAIL` và script gợi ý tạo lại database.
+Kịch bản **đổi mật khẩu của admin và khóa tài khoản đó 30 phút**, nên mỗi lần chạy cần database mới (`docker compose down -v`, rồi `docker compose up -d --wait postgres valkey`) và Valkey không còn bộ đếm của lần trước. Muốn mở khóa sớm: [runbook, mục 4](../../docs/runbook.md#4-đăng-nhập-chính-sách-khóa-tài-khoản-mở-khóa). Chạy lại trên database đã dùng thì bước đăng nhập đầu tiên `FAIL` và script gợi ý tạo lại database.
 
 ### Xem trace và log
 
-Container `grafana/otel-lgtm` nhận OTLP ở cổng `4317`/`4318`; mở Grafana ở `http://localhost:3000` → Explore → nguồn Tempo, tìm `service.name = oks-backend` (ví dụ span `http post /api/v1/auth/login`). Ở `local` mọi request đều được lấy mẫu (`probability: 1.0`); ở `prod` là 10%.
+Container `grafana/otel-lgtm` nhận OTLP ở cổng `4317`/`4318`; bật bằng `docker compose up -d --wait otel-lgtm`; mở Grafana ở `http://localhost:3000` → Explore → nguồn Tempo, tìm `service.name = oks-backend` (ví dụ span `http post /api/v1/auth/login`). Ở `local` mọi request đều được lấy mẫu (`probability: 1.0`); ở `prod` là 10%.
 
 Log ở `local` là chữ thường dễ đọc. Để xem log JSON chuẩn ECS như ở `prod`, thêm `--logging.structured.format.console=ecs` (hoặc biến `LOGGING_STRUCTURED_FORMAT_CONSOLE=ecs`): mỗi dòng log trong một request có `trace.id` và `span.id`, và `trace.id` đó chính là mã trace trên Grafana. Đã kiểm: một dòng log của `POST /api/v1/auth/login` có `trace.id` trùng với trace của span đó trong Tempo.
 
@@ -146,17 +148,21 @@ $MVN verify
 - `OksApplicationTests`: khởi động toàn bộ ứng dụng với PostgreSQL thật, kiểm tra Flyway và cấu hình bảo mật nền.
 - `DatabaseRolesTests`, `StatementTimeoutTests`, `FlywayModeTests`: kiểm tra phân quyền hai user DB, timeout theo vai trò và hai chế độ Flyway.
 - `JooqTransactionTests`, `JooqConfigurationTests`, `ChildRowsSynchronizerTests`: jOOQ dùng chung transaction của Spring, dialect PostgreSQL, và helper đồng bộ danh sách con.
+- `OptimisticLockTests`, `AuditColumnsTests`, `UtcTests`, `AdvisoryLockTests`, `SavepointTests`, `SecretsTests`, `Sha256Tests`, `OutgoingHttpTests`, `TextsTests`: các [phần dùng chung](#phần-dùng-chung). `AdvisoryLockTests` viết thẳng số khóa bằng SQL, vì bản cũ và bản mới của ứng dụng phải chờ nhau trong lúc deploy.
 - `ProblemDetailsTests`, `ProblemResponsesTests`, `MoneyJsonTests` và test trong `vn.oks.shared`: hình dạng response lỗi, JSON của tiền và phân trang, quy tắc của cursor và sort.
 - `WebSecurityTests`, `SessionSecurityTests`, `SecurityProfileConfigurationTests`: bốn chain bảo mật, CSRF, session thật trên Valkey, cấu hình cookie và timeout. `SessionSecurityTests` chạy server thật vì MockMvc không phản ánh đúng session filter và cookie.
 - `PublicPostPatternsTests`: ứng dụng không khởi động khi module đăng ký pattern `POST` công khai quá rộng hoặc trỏ vào phần riêng tư.
 - `ContainerErrorTests`: lỗi không tới được Spring MVC (`sendError`, exception trong filter, firewall, connector của Tomcat), cũng chạy server thật.
-- `IdempotencyTests`, `ConcurrentIdempotencyTests`, `RequestFingerprintTests`: chống gửi trùng. Bản đồng thời chạy server thật và dùng `pg_stat_activity` để chứng minh request trùng đang chờ khóa của request đầu.
-- `RateLimitTests`, `RateLimitValkeyDownTests`, `RateLimitValkeyOutageTests`, `ClientIpTests`, `RateLimitSwitchTests`: hạn mức theo nhóm, fail-open/fail-closed khi Valkey ngừng, địa chỉ khách (kể cả `X-Forwarded-For` giả từ nguồn không tin cậy), công tắc khẩn.
+- `IdempotencyTests`, `ConcurrentIdempotencyTests`: chống gửi trùng. Bản đồng thời chạy server thật và dùng `pg_stat_activity` để chứng minh request trùng đang chờ khóa của request đầu.
+- `RateLimitTests`, `RateLimitValkeyDownTests`, `RateLimitValkeyOutageTests`, `ClientIpTests`, `RateLimitSwitchTests`, `TrustedCallerTests`: hạn mức theo nhóm, fail-open/fail-closed khi Valkey ngừng, địa chỉ khách (kể cả `X-Forwarded-For` giả từ nguồn không tin cậy), công tắc khẩn, key nội bộ của storefront.
 - `TransactionalEnqueueTests`, `ApiRoleDoesNotProcessJobsTests`, `JobRunrProfileConfigurationTests`, `DashboardCredentialsCheckTests`, `IdempotencyCleanupJobHandlerTests`: job tạo trong cùng transaction (commit thì có job, rollback thì không), vai trò `api` không chạy job, job dọn khóa idempotency.
 - `TwoLevelCacheTests`, `CrossProcessInvalidationTests`, `CacheOutageTests`, `CacheValkeyDownTests`: cache hai tầng, hủy L1 ở tiến trình khác trong vòng 1 giây, cache vẫn phục vụ khi Valkey ngừng.
 - `MigrateRoleTests`, `FlywayModeTests`, `DatabaseRolesTests`: vai trò `migrate` thoát mã `0`, `api` ở `prod` dừng khi schema cũ hơn code, `oks_app` chạy DDL bị từ chối.
 - `ObservabilityTests`, `OtelProfileConfigurationTests`, `TraceIdsTests`: `trace.id` trong log JSON, readiness và liveness, endpoint Prometheus ở cổng quản trị, cấu hình OTLP theo profile.
 - Package `vn.oks.identity`: test của domain, use case (không cần Spring), adapter jOOQ với PostgreSQL thật, và luồng web (`AuthFlowTests`, `PasswordFlowTests`, `SessionCookieTests` chạy server thật). `ValkeyLoginAttemptGuardTests` chứng minh bộ đếm đăng nhập sai không bị vượt khi nhiều request đến cùng lúc; `BootstrapAdminRunnerTests` chứng minh hai instance khởi động cùng lúc chỉ tạo một admin.
+- Package `vn.oks.catalog`: domain, repository và read model `product_page_view` trên PostgreSQL thật, API công khai (`ProductApiTests`), API admin (`AdminProductApiTests`), ghi cùng nhau hoặc không ghi gì và hai người sửa cùng lúc (`AdminProductTransactionTests`), làm sạch HTML (`JsoupHtmlSanitizerTests`). `ConcurrentPageRebuildTests` chứng minh sửa sản phẩm và đổi tên thương hiệu cùng lúc thì trang vẫn có cả hai thay đổi. `CatalogImportTests`: nhập lại không đổi gì, bản ghi hỏng không chặn bản khác, hai lần nhập cùng lúc.
+- Package `vn.oks.migration`: đọc file nhập (`CatalogFileTests`), và chạy runner với cả file dữ liệu dev `tools/seed/catalog-dev.json` (`CatalogFileRunnerTests`).
+- Package `vn.oks.delivery`: chia tag thành job (`EnqueueRefreshTests`), job tạo trong transaction của thay đổi (`ProductsChangedListenerTests`), và cả job chạy với hai storefront giả và một Cloudflare giả (`RefreshPagesJobHandlerTests`): thứ tự, lỗi từng bước, key và token không lọt vào lỗi hay log.
 - `OpenApiContractTest`: tài liệu OpenAPI sinh ra khớp file đã commit (mục [Hợp đồng OpenAPI và api-client](#hợp-đồng-openapi-và-api-client)).
 - `AotTrainingProfileTests`: lần chạy luyện AOT của image không cần database hay Valkey (mục [Image](#image)).
 - `ValkeyDownAtStartupTests`, `SessionExpiryListenerStarterTests`: `api` và `worker` ở profile `prod` khởi động được khi địa chỉ Valkey không ai nghe (liveness `UP`, đọc công khai `200`, đăng nhập `503`), tự đăng ký nghe việc hết hạn session khi Valkey lên, và kiểm tra `notify-keyspace-events`.
@@ -165,6 +171,35 @@ Test dùng chung một PostgreSQL và một Valkey cho cả JVM (`vn.oks.testsup
 
 **Controller chỉ dùng cho test** (`src/test/java/vn/oks/fixtures/`, `@Profile("fixtures")`, `@Hidden` trong springdoc) có đường dẫn bắt đầu bằng `/api/v1/_fixtures/`, `/api/v1/admin/_fixtures/` hoặc `/api/v1/auth/_fixtures/`. Chúng không có trong tài liệu OpenAPI (`OpenApiContractTest` chạy không có profile `fixtures`).
 
+## Phần dùng chung
+
+Xem bảng này trước khi viết helper mới trong một module. Phần dùng chung là hàm và object nhỏ, không có `BaseRepository` hay `BaseService`. `domain` chỉ được dùng `shared`.
+
+| Cần | Có sẵn | Dùng khi nào |
+|---|---|---|
+| Báo lỗi nghiệp vụ | `shared.error`: `DomainException`, `RetryableDomainException`, `ErrorCode` | Từ chối một yêu cầu; mỗi module có enum mã lỗi riêng |
+| Chữ người dùng nhập | `shared.text.Texts`: `required`, `line`, `text`, `isStorable` | Constructor của object domain: bỏ khoảng trắng hai đầu, kiểm độ dài và ký tự cấm |
+| Tiền | `shared.money.Money` | Mọi số tiền, trong domain và trong JSON |
+| Phân trang, sắp xếp | `shared.paging` | Mọi danh sách; `Page` cho trang công khai, `CursorPage` cho admin |
+| Việc nền | `shared.jobs`: `BackgroundJobs`, `BackgroundJobHandler` | Việc nặng, việc gọi ra ngoài, việc phải làm sau khi commit |
+| Nhật ký thao tác | `shared.audit.AuditRecorder` | Mọi thao tác ghi của admin |
+| Chỉ chạy ở một vai trò | `shared.runtime`: `@ApiRole`, `@WorkerRole` | Bean chỉ dành cho `api` hoặc `worker` |
+| Mở `POST` công khai | `shared.web.PublicEndpointContributor` | Biểu mẫu công khai |
+| `version`, `created_*`, `updated_*` | `platform.persistence.AuditColumns`: `ofInsert`, `ofUpdate` | Mọi `INSERT`, `UPDATE` vào bảng aggregate |
+| Khóa lạc quan | `platform.persistence.OptimisticLock`: `requireUpdated`, `requireSameVersion` | Sau `UPDATE ... WHERE version = ?`; khi so version client gửi với version vừa đọc |
+| Giờ cho cột `timestamptz` | `platform.persistence.Utc`: `now(clock)`, `at(instant)` | Ghi hoặc so sánh cột thời gian ngoài các cột của `AuditColumns` |
+| Khóa theo việc, không theo dòng | `platform.persistence.AdvisoryLock` | Khóa dòng không đủ (dòng chưa tồn tại, nhiều bảng). Khóa mới thêm vào enum; mỗi thực thể một khóa thì `acquireFor(dsl, "<schema>.<bảng>:" + id)`. Không đổi số hay chuỗi đã dùng. Phải gọi trong transaction, nếu không thì `IllegalStateException` |
+| Phần việc được phép hỏng | `platform.persistence.Savepoint` | Nhập theo lô: bản ghi hỏng không kéo theo cả transaction. Phải gọi trong transaction, nếu không thì `IllegalStateException` |
+| Dấu vân tay của dữ liệu | `platform.security.Sha256`: `hex` | So sánh nội dung hoặc làm khóa mà không lưu dữ liệu gốc. Không dùng cho mật khẩu |
+| Danh sách con của aggregate | `platform.persistence.ChildRowsSynchronizer` | Biến thể, ảnh, vai trò… (mục [Quy ước jOOQ](#quy-ước-jooq)) |
+| Người đang thao tác | `platform.persistence.CurrentActor` | Cột hoặc bản ghi cần biết ai làm, ngoài `AuditColumns` |
+| Key, token trong cấu hình | `platform.security.Secrets`: `isUsableKey`, `isUsableToken`, `matches`, `masked` | Kiểm khi khởi động, so với giá trị client gửi, và viết `toString` của lớp cấu hình |
+| Gọi hệ thống khác qua HTTP | `platform.http.OutgoingHttp`: `client`, `status`, `reason` | Mọi request đi ra: có timeout, không theo redirect, lỗi không lộ dữ liệu |
+| `ETag`, `If-Match` | `platform.web.http`: `ETags`, `IfMatch` | `GET` có version; `PUT` và endpoint hành động |
+| Chống gửi trùng | `platform.idempotency.Idempotent` | `POST` tạo bản ghi |
+| Rate limit, IP khách | `platform.ratelimit`: nhóm trong `application.yml`, `ClientIp` | Endpoint công khai mới; bộ đếm riêng theo địa chỉ |
+| Cache | `platform.cache` qua `@Cacheable(sync = true)` | Dữ liệu công khai đọc nhiều (mục [Cache](#cache)) |
+
 ## Quy ước jOOQ
 
 jOOQ là cách truy cập dữ liệu duy nhất; không dùng JPA hay ORM khác.
@@ -172,7 +207,7 @@ jOOQ là cách truy cập dữ liệu duy nhất; không dùng JPA hay ORM khác
 **Sinh code.** Plugin `testcontainers-jooq-codegen-maven-plugin` chạy ở pha `generate-sources`:
 1. Bật một PostgreSQL 18 tạm bằng Docker.
 2. Áp dụng mọi migration trong `src/main/resources/db/migration/` bằng Flyway.
-3. Đọc schema `platform` và `identity` rồi sinh code vào `target/generated-sources/jooq`, package `vn.oks.jooq.<schema>` (ví dụ `vn.oks.jooq.platform.Platform`).
+3. Đọc schema `platform`, `identity`, `routing` và `catalog` rồi sinh code vào `target/generated-sources/jooq`, package `vn.oks.jooq.<schema>` (ví dụ `vn.oks.jooq.platform.Platform`).
 
 Code sinh ra nằm trong `target/` nên **không commit**; mỗi lần build tự sinh lại từ migration. Thêm hoặc sửa bảng thì viết migration, rồi chạy lại `$MVN generate-sources` (IDE cần nạp lại Maven project để thấy lớp mới). Package `vn.oks.jooq` không có `@NullMarked`, nên NullAway và Error Prone bỏ qua code sinh ra.
 
@@ -181,24 +216,31 @@ Code sinh ra nằm trong `target/` nên **không commit**; mỗi lần build t�
 **Cấu trúc adapter** (mỗi module, xem mục Cấu trúc module):
 - Adapter ghi đặt ở `adapter/out/persistence`; truy vấn đọc đặt ở `adapter/out/query`.
 - Map record sang domain bằng hàm `toDomain` tĩnh trong adapter. Domain không biết `Record`.
+- `version`, `created_*`, `updated_*` điền bằng `AuditColumns` (`platform.persistence`), người thao tác lấy từ `CurrentActor`.
 - Không trả `Record` hay lớp sinh ra khỏi adapter; trả đối tượng domain hoặc DTO của read model.
 
 **Khóa lạc quan.** Mỗi aggregate có cột `version`. Ghi bằng một câu lệnh có điều kiện:
 
 ```java
 int updated = dsl.update(PRODUCTS)
-        .set(PRODUCTS.NAME, name)
-        .set(PRODUCTS.VERSION, PRODUCTS.VERSION.plus(1))
-        .where(PRODUCTS.ID.eq(id).and(PRODUCTS.VERSION.eq(expectedVersion)))
+        .set(PRODUCTS.NAME, product.content().name())
+        .set(AuditColumns.ofUpdate(PRODUCTS, product.version(), clock)) // version + 1, updated_at, updated_by
+        .where(PRODUCTS.ID.eq(product.id().value()).and(PRODUCTS.VERSION.eq(product.version())))
         .execute();
-if (updated == 0) {
-    throw new DomainException(PlatformErrorCode.PRECONDITION_FAILED, "The product was changed by someone else.");
-}
+OptimisticLock.requireUpdated(updated, "product"); // 412 platform.precondition-failed
 ```
+
+Use case nhận version từ client (`If-Match`) còn phải gọi `OptimisticLock.requireSameVersion(...)` ngay sau khi đọc, vì câu `UPDATE` ở trên chỉ so với version vừa đọc trong transaction.
 
 **Đọc dữ liệu.**
 - Dữ liệu lồng nhau lấy bằng `multiset(...)` trong cùng một truy vấn, không gọi N lần.
 - Phân trang bằng keyset: `orderBy(...).seek(...)`, không dùng `offset` cho danh sách lớn.
+
+**Read model của trang sản phẩm.** `catalog.product_page_view` do `ProductPageProjector` dựng, trong cùng transaction với thao tác ghi. Repository không tự gọi nó: use case ghi xong thì gọi `rebuild…`, rồi phát `ProductsChanged` với danh sách nhận về. `Change.categoryIds` chỉ có danh mục khi danh sách sản phẩm liên quan của trang khác phải đổi: sản phẩm xuất hiện, biến mất hoặc chuyển danh mục (cả danh mục cũ và mới), đổi thẻ (`ProductCardView`) hoặc đổi thương hiệu. Sửa mô tả thì chỉ trang đó được làm mới, vì tag `category:` làm mới mọi trang của danh mục. Thêm một thứ vào thẻ hoặc vào điều kiện, thứ tự của `findRelated` thì sửa cả `sameInLists` trong `JooqProductPageProjector`.
+
+Đổi `ProductPageView` hoặc `ProductCardView` là đổi định dạng JSON đang lưu, nên phải dựng lại mọi trang. **Chưa có lệnh nào làm việc đó: phải viết trước lần đổi đầu tiên.**
+
+**Ghi sản phẩm.** `UpdateProduct` là mẫu cho thứ tự trong một transaction: kiểm dữ liệu, `TaxonomyRepository.lockAgainstChanges`, kiểm tham chiếu, `SlugRegistry.assign`, repository cùng dòng audit (`ProductStorage.store`), `rebuild`, phát event. Mọi use case của `catalog` khóa theo cùng một thứ tự để không deadlock: khóa phân loại (chung khi ghi sản phẩm, độc quyền khi ghi thương hiệu hoặc danh mục), rồi slug, rồi dòng sản phẩm theo thứ tự id. Trong một lần `assign`, slug cũ và slug mới được khóa theo thứ tự chữ cái, nên hai sản phẩm muốn đổi slug cho nhau đều nhận `routing.slug-taken`. Một lô nhập gán nhiều slug trong một transaction nên vẫn có thể deadlock với một lần sửa; khi đó bên thua thử lại (mục [Quy ước web](#quy-ước-web) và [Quy tắc nhập](#quy-tắc-nhập)). Tham chiếu kiểm sau khóa phân loại, nên thương hiệu hoặc danh mục vừa bị xóa cho 422 thay vì lỗi khóa ngoại. Slug đi trước sản phẩm để người đến sau nhận `routing.slug-taken` thay vì lỗi trùng khóa. Slug hoặc trạng thái hiển thị đổi thì `Change.slugs` phải có mọi slug của sản phẩm (`SlugRegistry.slugsOf`), vì slug cũ cũng đang được cache. Mô tả HTML luôn đi qua `HtmlSanitizer` trước khi lưu, vì storefront chèn thẳng vào trang. Nhập từ file (`ImportCatalog`) theo cùng thứ tự đó và dùng chung `ProductStorage` với `UpdateProduct`; lô có thương hiệu hoặc danh mục thì lấy khóa độc quyền (`lockForChanges`) ngay từ đầu.
 
 **Danh sách con.** Aggregate sở hữu danh sách con (biến thể, ảnh…) thì ghi bằng `ChildRowsSynchronizer.sync(dsl, table, parentScope, keyFields, desired)` trong transaction của use case:
 - Thêm dòng mới, sửa dòng đổi, xóa dòng không còn trong `desired`.
@@ -225,6 +267,7 @@ if (updated == 0) {
 **Lỗi (RFC 9457).** Mọi lỗi từ controller và từ Spring MVC trả về `application/problem+json`, có `Cache-Control: no-store`, gồm `type` (`urn:oks:error:<code>`), `title`, `status`, `detail`, `instance`, `code`, `traceId` (bỏ qua khi không có) và `errors` (chỉ khi lỗi kiểm tra dữ liệu, mỗi phần tử gồm `field`, `code`, `message`).
 - Code nghiệp vụ ném `DomainException(ErrorCode, detail)`. Mỗi module có enum riêng cài đặt `ErrorCode`, mã dạng `<module>.<tên-kebab>`. `detail` được gửi cho client, nên không chứa secret hay chi tiết nội bộ.
 - Lỗi tự hết sau một lúc thì ném `RetryableDomainException(code, detail, retryAfter)`: response có thêm header `Retry-After`.
+- Database dừng câu lệnh vì chờ transaction khác quá `statement_timeout`, hoặc vì deadlock (`PessimisticLockingFailureException`, `QueryTimeoutException`): `503 platform.service-unavailable` kèm `Retry-After: 1`. Không có gì được ghi, client gửi lại đúng request đó. Vẫn có một dòng `ERROR` trong log, vì câu lệnh lúc nào cũng quá chậm cũng rơi vào đây.
 - Controller không tự bắt exception để dựng response lỗi. Lỗi không lường trước thành `platform.internal-error` với nội dung chung, chi tiết chỉ ghi vào log. `AccessDeniedException` và `AuthenticationException` được để cho security filter chain trả 401/403.
 - Lỗi của Spring MVC không có mã riêng (405, 406, 415, tham số sai kiểu…) giữ nguyên HTTP status và mang mã `platform.malformed-request`. Tham số hoặc header sai kiểu thì `detail` chỉ nêu tên, không lặp lại giá trị client gửi (có thể là token hay dữ liệu cá nhân).
 - `ResponseStatusException` với status 4xx: `reason` **được gửi cho client** trong `detail`, nên viết bằng tiếng Anh và không chứa secret hay chi tiết nội bộ. Status 5xx luôn trả nội dung chung.
@@ -233,6 +276,7 @@ if (updated == 0) {
   - Filter gọi `sendError` hoặc ném exception: `ProblemErrorController` (`/error`) chỉ dựa vào status; message của `sendError` không được gửi đi.
   - Security firewall từ chối URL, method, header hoặc tham số đáng ngờ: `400`.
   - Tomcat từ chối ngay ở connector (`%2F`, `%00`, dòng request sai, header quá lớn): `ProblemErrorReportValve` thay trang HTML của Tomcat.
+- Body lớn hơn 2 MB: `413 platform.content-too-large` (`RequestBodyLimitFilter`), trước khi body được đọc hết, kể cả khi client không báo trước kích thước. Giới hạn từng trường vẫn đặt ở DTO.
 - `ProblemDetailsAdvice` bắt `Exception` và có độ ưu tiên thấp nhất: `@RestControllerAdvice` khác muốn xử lý exception riêng phải khai báo `@Order` cao hơn.
 - `detail` và `message` luôn bằng tiếng Anh (`spring.web.locale=en`, bỏ qua `Accept-Language`); frontend dịch theo `code`.
 
@@ -258,7 +302,7 @@ Với cursor: `@RequestParam(required = false) @Nullable String cursor` và `@Re
 
 **Khóa lạc quan và cache HTTP** (`vn.oks.platform.web.http`):
 - `GET` một tài nguyên admin: `return ETags.versioned(body, version);` → `200` kèm `ETag: "<version>"`.
-- `PUT` và endpoint hành động khai báo tham số `IfMatch ifMatch`. Thiếu header (hoặc `*`) → `428`; giá trị không phải ETag mạnh `"<số>"` (kể cả `W/"3"`) → `412`. Tham số này chỉ đọc header: use case phải so `ifMatch.version()` với version đang lưu (nên đặt ngay trong câu `UPDATE ... WHERE version = ?`) và ném `DomainException(PlatformErrorCode.PRECONDITION_FAILED, ...)` khi lệch.
+- `PUT` và endpoint hành động khai báo tham số `IfMatch ifMatch`. Thiếu header (hoặc `*`) → `428`; giá trị không phải ETag mạnh `"<số>"` (kể cả `W/"3"`) → `412`. Tham số này chỉ đọc header: use case phải so `ifMatch.version()` với version đang lưu (đặt ngay trong câu `UPDATE ... WHERE version = ?`, hoặc gọi `OptimisticLock.requireSameVersion(...)`), lệch thì trả `412`.
 - `GET` công khai: lấy version trước, rồi `return ETags.conditional(request, ETags.of(version), () -> load());` (`request` là tham số kiểu `WebRequest`). `If-None-Match` khớp thì trả `304` và không chạy `load()`.
 - `/api/v1/admin/**` và `/api/v1/auth/**` luôn là `Cache-Control: no-store`, không endpoint nào đổi được: `PrivateNoStoreFilter` đặt header trước khi request được xử lý và bỏ qua mọi giá trị đặt sau đó (kể cả `ResponseEntity...cacheControl(...)`, `StreamingResponseBody`, hay ghi thẳng `HttpServletResponse`).
 - `GET`/`HEAD` công khai thành công (2xx, 304) mặc định là `public, max-age=60`. Response lỗi của đường dẫn công khai là `no-store`, kể cả lỗi trả về dạng giá trị (`ResponseEntity.status(404)`). Endpoint công khai muốn khác thì tự đặt, ví dụ `ResponseEntity.ok().cacheControl(...)`.
@@ -352,6 +396,7 @@ Bucket4j với bucket lưu trên Valkey (key `oks:rl:<nhóm>:<ip|user>`, phần 
 - Module thêm biểu mẫu công khai: ghi pattern vào giá trị mặc định của `patterns` ở nhóm `public-submit`, ví dụ `${oks.platform.rate-limit.public-submit.patterns:POST /api/v1/quote-requests}` (nhiều pattern cách nhau bằng dấu phẩy).
 - Theo dõi: counter `oks.ratelimit.rejected` và `oks.ratelimit.backend-errors` (tag `group`).
 - Công tắc khẩn `oks.platform.rate-limit.enabled` (mặc định `true`): chỉ `false` mới tắt limiter, kể cả giới hạn đăng nhập, và lúc khởi động có log `WARN`. Giá trị khác `true`/`false` (rỗng, `yes`, `off`, `0`, gõ sai) làm ứng dụng không khởi động được. Riêng trong file YAML, `off`/`no`/`on`/`yes` không đặt trong nháy được YAML đọc thành `false`/`true` trước khi tới ứng dụng.
+- **Key nội bộ của storefront** (`oks.platform.rate-limit.internal-key`, biến `OKS_INTERNAL_KEY`): server Next.js gọi API thay cho mọi khách từ một địa chỉ, nên gửi key này trong header `X-OKS-Internal-Key` để không bị tính vào `public-read`. Chỉ nhóm này được miễn; key không mở thêm quyền nào. Key sai, rỗng hoặc server chưa cấu hình thì request vẫn được phục vụ và bị tính như thường. Key phải có ít nhất 32 ký tự ASCII nhìn thấy được, không có dấu cách; sai thì ứng dụng không khởi động (thông báo lỗi không in key). `api` ở `prod` mà thiếu key thì vẫn khởi động, với một dòng `WARN` nêu tên biến. Phần cần làm ở Nginx: [runbook, mục 6](../../docs/runbook.md#6-proxy-và-mạng).
 - Test tắt limiter (`oks.platform.rate-limit.enabled=false`); test nào cần thì tự bật.
 
 **IP khách** (`ClientIp`): IPv4 tính nguyên địa chỉ. IPv6 gộp theo mạng /64 (ví dụ `2001:db8:1:2:0:0:0:0/64`), vì một thuê bao thường được cấp cả /64 và đổi địa chỉ tùy ý trong đó. IPv4-mapped (`::ffff:a.b.c.d`) tính như IPv4. `X-Forwarded-For` và `X-Forwarded-Proto` chỉ được tin khi request đến từ proxy khai trong `server.tomcat.remoteip.internal-proxies`. Mặc định của Tomcat gồm loopback và mọi dải mạng private, nên khi deploy phải thu hẹp theo mạng của Nginx và không để cổng 8080 lộ ra ngoài mạng đó.
@@ -372,7 +417,7 @@ Module `identity` là module mẫu (hexagonal) và cũng là nơi có đăng nh�
 
 - **Đăng nhập** đổi id session và token CSRF (chống session fixation); câu trả lời đã mang cookie `XSRF-TOKEN` mới. **Đổi mật khẩu** cũng cấp id session và token CSRF mới cho session hiện tại, nên bản sao cookie ở nơi khác hết hiệu lực.
 - **Cờ `passwordChangeRequired`:** admin tạo từ biến môi trường phải đổi mật khẩu ở lần đăng nhập đầu. Cho tới lúc đổi, mọi API admin trả `403 identity.password-change-required`, trừ `me`, `password` và `logout`.
-- **Mật khẩu:** Argon2id (tham số tối thiểu của OWASP: 19 MiB, 2 vòng, 1 luồng; tham số nằm trong từng hash nên đổi được về sau), chuẩn hóa NFC. Mới: 8 đến 256 ký tự (quyết định của chủ dự án 22/12/2026), không trùng email hay phần trước `@`, khác mật khẩu hiện tại. Chi tiết và các câu hỏi còn mở: [runbook, mục 4](../../docs/runbook.md#4-đăng-nhập-chính-sách-khóa-tài-khoản-mở-khóa).
+- **Mật khẩu:** Argon2id (tham số tối thiểu của OWASP: 19 MiB, 2 vòng, 1 luồng; tham số nằm trong từng hash nên đổi được về sau), chuẩn hóa NFC. Mới: 8 đến 256 ký tự (quyết định của chủ dự án 22/12/2026), không trùng email hay phần trước `@`, khác mật khẩu hiện tại. Chi tiết: [runbook, mục 4](../../docs/runbook.md#4-đăng-nhập-chính-sách-khóa-tài-khoản-mở-khóa).
 - **Email** lưu dạng chữ thường, đã bỏ khoảng trắng hai đầu; `"  Admin@Example.com "` và `admin@example.com` là một tài khoản ở đăng nhập, ở tạo admin đầu tiên và ở bộ đếm lần sai.
 - **Khóa đăng nhập sai:** 5 lần cho cùng một email từ cùng một IP, hoặc 10 lần cho cùng một email từ mọi nơi (quyết định của chủ dự án 22/12/2026; hai IP, mỗi nơi sai 5 lần, là đủ để khóa), trong 30 phút kể từ lần sai đầu (`oks.identity.login.*`); quá hạn mức thì cả lần nhập đúng mật khẩu cũng nhận `429`. Bộ đếm nằm trên Valkey (`oks:login:fail:*`), đếm nguyên tử bằng một script Lua, nên các request đến cùng lúc không vượt được hạn mức.
 - **Phân quyền:** vai trò tạo sẵn bằng migration (`ADMINISTRATOR`, `PRODUCT_MANAGER`, `CONTENT_EDITOR`, `CONTENT_APPROVER`, `SALES`; tên là `RoleCode`), quyền dạng `<module>:<hành-động>` (`identity:manage`, `catalog:read`, `catalog:write`, `content:write`, `content:publish`, `quotation:manage`). `ADMINISTRATOR` có mọi quyền; quyền của các vai trò còn lại được chốt cùng module sở hữu quyền. Quyền được nạp vào session **lúc đăng nhập**: đổi vai trò của ai thì phải hủy session của người đó (`SessionRevoker.revokeAllExcept(user, null)`); việc này thuộc task quản lý người dùng. Thêm vai trò mới: deploy code biết vai trò đó trước khi gán cho ai.
@@ -444,6 +489,73 @@ Hạn dùng chỉnh riêng cho từng cache: `oks.platform.cache.<tên>.l1-ttl` 
 - **Không dùng với Valkey Cluster** (lệnh nhiều key bị `CROSSSLOT`). `maxmemory` và chính sách evict: runbook, mục 5.
 - Metric: `oks.cache.gets` (tag `cache`, `level`, `result`), `oks.cache.errors`.
 
+## Nhập danh mục và sản phẩm từ file
+
+Worker nhập một file JSON khi khởi động nếu có `oks.migration.catalog-file` (biến `OKS_CATALOG_FILE`); không có thì không làm gì. File xuất từ Sapo sau này được chuyển sang đúng định dạng này. Dữ liệu dev có sẵn ở `tools/seed/catalog-dev.json`:
+
+```bash
+# Trong apps/backend, sau khi bật postgres và valkey của docker compose
+$MVN spring-boot:run '-Dspring-boot.run.arguments=--spring.docker.compose.enabled=false --oks.migration.catalog-file=../../tools/seed/catalog-dev.json'
+```
+
+Log in hai dòng tổng kết (`brands and categories: …` và `products: …`: số tạo mới, cập nhật, không đổi, bị từ chối), thêm một dòng `WARN` cho mỗi bản ghi bị từ chối và mỗi cảnh báo.
+
+### Định dạng file
+
+```json
+{
+  "formatVersion": 1,
+  "brands": [{ "sourceId": "Threebond", "name": "Threebond" }],
+  "categories": [{ "sourceId": "keo", "name": "Keo", "slug": "keo", "parentSourceId": null, "position": 0 }],
+  "products": [
+    {
+      "sourceId": "123",
+      "name": "Keo A",
+      "slug": "keo-a",
+      "status": "PUBLISHED",
+      "brandSourceId": "Threebond",
+      "primaryCategorySourceId": "keo",
+      "categorySourceIds": ["keo"],
+      "summary": null,
+      "descriptionHtml": "<p>…</p>",
+      "specifications": [{ "label": "Dung tích", "value": "50 ml" }],
+      "variants": [{ "sourceId": "456", "name": "Mặc định", "sku": null, "price": { "amount": "125000", "currency": "VND" }, "priceVisible": true }],
+      "media": [{ "url": "https://…/a.jpg", "alt": null, "width": null, "height": null }],
+      "documents": [{ "name": "TDS", "url": "https://…/tds.pdf" }],
+      "seoTitle": null,
+      "seoDescription": null
+    }
+  ]
+}
+```
+
+- **Phải có đủ mọi trường**, kể cả khi trống: `null` cho giá trị, `[]` cho danh sách. Thiếu trường, thừa trường hay sai kiểu thì cả file bị từ chối, vì một tên trường viết sai sẽ âm thầm xóa trắng trường đó ở mọi sản phẩm.
+- `sourceId` là mã ở hệ thống cũ và là khóa để nhận ra bản ghi khi nhập lại; tối đa 200 ký tự. Sản phẩm có hai biến thể trở lên thì mỗi biến thể phải có `sourceId`.
+- `status` là `DRAFT` hoặc `PUBLISHED`. `price` là `null` hoặc có số tiền bằng 0 thì là "liên hệ". Danh mục cha đứng trước hay sau con đều được.
+- Mô tả đi qua cùng `HtmlSanitizer` như API admin. Ảnh `http://` trên CDN của Sapo (`bizweb.dktcdn.net`) được đổi sang `https://`; ảnh `http://` ở nơi khác, và ảnh nằm trong phần tử bị bỏ (như `noscript`, `object`), không được giữ và có cảnh báo nêu tên sản phẩm.
+
+### Quy tắc nhập
+
+- **File thắng.** Bản ghi có trong file thì ghi đè nội dung hiện có, kể cả phần admin đã sửa. Sản phẩm không có trong file thì để nguyên, không xóa.
+- Nhập lại file cũ không ghi gì: mọi bản ghi là `unchanged`, `revision` không đổi, không phát event. Sản phẩm và biến thể giữ nguyên id.
+- Nhiều bản ghi cùng loại có cùng `sourceId`: bản ghi đứng đầu được dùng, các bản ghi sau bị từ chối. Runner giữ chúng trong cùng một lô, nên lô có thể dài hơn 50 một chút.
+- Thương hiệu và danh mục nằm trong một transaction riêng, chạy trước. Sản phẩm chia lô 50, mỗi lô một transaction và tối đa một `ProductsChanged`.
+- Bản ghi hỏng (slug đã có chủ, tham chiếu không tồn tại, dữ liệu sai) bị từ chối; các bản ghi khác của lô vẫn được lưu, và worker chạy tiếp.
+- Lô bị database dừng vì deadlock hoặc chờ quá lâu thì được chạy lại một lần trong transaction mới, với một dòng `WARN`. Lần hai vẫn lỗi thì coi như cả lô lỗi.
+- File không đọc được, sai định dạng, hoặc cả lô lỗi (ví dụ mất kết nối database) thì **worker dừng khởi động** kèm lý do. Các lô trước đó đã được lưu; khởi động lại với cùng file để làm tiếp.
+- Cả file nằm trong bộ nhớ suốt lúc nhập, không đọc theo dòng: file lớn thì phải xem lại heap của `worker`.
+- Hai worker nhập cùng một file mới cùng lúc: người đến sau có thể thấy bản ghi bị từ chối (`routing.slug-taken` hoặc `platform.conflict`), không có dữ liệu ghi dở. Chỉ đặt biến cho một instance, và gỡ ra khi nhập xong, vì mỗi lần khởi động đều nhập lại và ghi đè.
+
+### Tạo lại dữ liệu dev
+
+`tools/seed/make_seed.py` (chỉ dùng thư viện chuẩn, không tải gì) đọc các trang sản phẩm đã lưu và trang `/collections/all`, rồi thêm 3 sản phẩm có tên ghi rõ "Dữ liệu mẫu". Trang không có giá, SKU hay thông số thì để trống. Địa chỉ email ngoài `oks.com.vn` được thay bằng `email@example.com`, để địa chỉ riêng của ai đó không nằm trong repo. Các trang này không cho biết mã danh mục và thương hiệu của Sapo, nên `sourceId` của danh mục là slug, của thương hiệu là tên. File xuất thật từ Sapo có mã khác sẽ **trùng slug với dữ liệu dev**: nhập nó vào một database mới.
+
+```bash
+# Ở thư mục gốc repo
+python3 -I tools/seed/make_seed.py --pages <thư-mục-*.html> --collections <collections-all.html> --out tools/seed/catalog-dev.json
+python3 -I -m unittest discover -s tools/seed -p 'test_*.py'
+```
+
 ## Quan sát hệ thống
 
 | Gì | Cách |
@@ -477,24 +589,28 @@ pnpm -F @oks/api-client check
 - **DTO response mới** phải đánh dấu mọi thành phần `@Schema(requiredMode = REQUIRED)` (xem `AuthDtos.MeResponse`): springdoc không suy ra `required` từ `@NullMarked`, và thiếu thì client TypeScript có mọi trường là tùy chọn. `OpenApiContractTest` báo lỗi và nói phải thêm gì khi một schema `*Response` thiếu.
 - Mọi operation liệt kê đủ 11 mã lỗi (`400, 401, 403, 404, 409, 412, 422, 428, 429, 500, 503`) với schema `Problem`: đồng nhất, không theo từng endpoint. Có endpoint đưa ra 412 hay 428 mà thực tế không bao giờ gặp (ví dụ đăng nhập); khi một module cần thu hẹp thì làm trong `OpenApiConfiguration`.
 - Gói export thẳng mã nguồn TypeScript (`"exports": "./src/index.ts"`, không có bước build): nơi dùng (storefront, admin) tự biên dịch. Client gửi `credentials: "include"` và tự gắn header `X-XSRF-TOKEN` từ cookie `XSRF-TOKEN` vào mọi request không phải `GET`/`HEAD`. **Người chưa đăng nhập phải gọi `GET /api/v1/auth/csrf` một lần** trước request ghi đầu tiên, vì cookie chỉ được tạo khi có người hỏi.
-- Chưa có endpoint nào trả `Money`. Khi có, schema của `Money.amount` phải được ép thành `string` (springdoc mặc định sinh `number`), để client TypeScript không nhận số thực và mất độ chính xác.
+- Thành phần có thể là `null` thì đánh dấu `@Nullable` trên DTO: schema ghi thêm kiểu `null` (`java-nullable-property-customizer` trong `application.yml`) và client TypeScript buộc nơi dùng phải xử lý. `REQUIRED` vẫn cần, vì trường luôn có mặt trong JSON.
+- `Money.amount` là `string` trong hợp đồng (`OpenApiConfiguration` thay schema mà springdoc suy ra), để client TypeScript không nhận số thực và mất độ chính xác.
 - Chưa có: `securitySchemes` (cookie session, `X-XSRF-TOKEN`) trong tài liệu, và thẻ (`tag`) đặt tên cho từng nhóm endpoint (đang là `auth-controller`).
 
 ## Cấu trúc module
 
+Đã có code: `catalog`, `routing`, `identity`, `delivery`, `migration`, `shared`, `platform`. Các module còn lại mới có `package-info.java`.
+
 | Package | Trách nhiệm |
 |---|---|
-| `catalog` | Sản phẩm, biến thể, danh mục, thương hiệu, thuộc tính, read model cho storefront |
+| `catalog` | Sản phẩm, biến thể, danh mục, thương hiệu, làm sạch HTML mô tả, read model `product_page_view` cho storefront |
 | `content` | Bài viết, trang tĩnh, banner, nhóm trang chủ |
 | `quotation` | Yêu cầu báo giá (RFQ) |
 | `search` | `SearchPort`, Meilisearch, fallback PostgreSQL |
+| `routing` | Slug một cấp dùng chung toàn site, slug cũ chuyển hướng về slug hiện tại |
 | `media` | Upload, presigned URL, biến thể ảnh |
 | `identity` | Tài khoản admin, phân quyền, bảo mật web, audit log |
 | `notification` | Email, Zalo OA, Telegram |
 | `delivery` | Revalidate Next.js, warm-up, purge Cloudflare |
-| `migration` | Import Sapo, mapping, redirect |
-| `shared` | Kiểu dùng chung (vai trò runtime, lỗi, phân trang, tiền, hợp đồng web), không chứa nghiệp vụ và không phụ thuộc Spring |
-| `platform` | Hạ tầng kỹ thuật dùng chung (cấu hình Flyway và jOOQ, helper ghi dữ liệu, lỗi HTTP, bảo mật công khai, chống gửi trùng, quan sát hệ thống), không chứa nghiệp vụ |
+| `migration` | Nhập danh mục và sản phẩm từ file JSON; sau này đọc export của Sapo và redirect cũ |
+| `shared` | Kiểu dùng chung (vai trò runtime, lỗi, phân trang, tiền, quy tắc chữ nhập vào, hợp đồng web), không chứa nghiệp vụ và không phụ thuộc Spring |
+| `platform` | Hạ tầng kỹ thuật dùng chung (cấu hình Flyway và jOOQ, helper ghi dữ liệu, gọi HTTP ra ngoài, khóa bí mật, lỗi HTTP, bảo mật công khai, chống gửi trùng, quan sát hệ thống), không chứa nghiệp vụ |
 
 Quy ước: class ở package gốc của module là API công khai của module; phần cài đặt đặt trong package con (ví dụ `internal`). Bean chỉ chạy ở một vai trò thì gắn `@ApiRole` hoặc `@WorkerRole`.
 
@@ -591,13 +707,17 @@ Biến môi trường dùng ở staging/production. Bảng theo từng vai trò,
 | `JOBRUNR_DASHBOARD_USERNAME`, `JOBRUNR_DASHBOARD_PASSWORD` | Đăng nhập dashboard JobRunr; bắt buộc cho `worker`, không có mặc định ở `prod` |
 | `JOBRUNR_WORKER_COUNT` | Chỉ cho `worker`: số job chạy đồng thời (mặc định 5). Mỗi job đang chạy có thể giữ một kết nối, nên để thấp hơn `DB_POOL_SIZE` |
 | `OKS_BOOTSTRAP_ADMIN_EMAIL`, `OKS_BOOTSTRAP_ADMIN_PASSWORD`, `OKS_BOOTSTRAP_ADMIN_NAME` | Admin đầu tiên, chỉ đọc khi chưa có user nào (tên mặc định `Administrator`). **Gỡ mật khẩu khỏi cấu hình sau lần khởi động đầu** |
+| `OKS_INTERNAL_KEY` | Key storefront gửi để không bị tính vào rate limit `public-read` (mục [Rate limit](#rate-limit)); rỗng là không có |
+| `OKS_CATALOG_FILE` | Chỉ cho `worker`: file nhập khi khởi động (mục [Nhập danh mục và sản phẩm từ file](#nhập-danh-mục-và-sản-phẩm-từ-file)); rỗng là không nhập. **Gỡ sau khi nhập xong** |
+| `OKS_STOREFRONT_ORIGINS`, `OKS_REVALIDATE_KEY` | Chỉ cho `worker`: địa chỉ từng instance storefront và key để làm mới cache của chúng. Bắt buộc ở `prod`; để trống ở máy dev thì `worker` bỏ qua việc làm mới. Giới hạn thời gian warm-up cho mỗi instance là `oks.delivery.warm-up-limit`, mặc định `30s` ([runbook, mục 8](../../docs/runbook.md#làm-mới-trang-sau-khi-sửa-sản-phẩm)) |
+| `CLOUDFLARE_ZONE_ID`, `CLOUDFLARE_API_TOKEN`, `OKS_PUBLIC_BASE_URL` | Chỉ cho `worker`: purge Cloudflare. Đặt cả ba hoặc không đặt |
 | `SERVER_PORT`, `MANAGEMENT_PORT` | Mặc định 8080 và 8081 |
 
 Profile `prod` tắt Swagger/OpenAPI, đặt cookie session `Secure` và ghi log dạng JSON. Mỗi module có `@ConfigurationProperties` dạng record với tiền tố `oks.<module>`, có kiểm tra giá trị khi khởi động; giá trị sai thì ứng dụng không khởi động. `spring.autoconfigure.exclude` đã có trong `application.yml` (tắt `UserDetailsServiceAutoConfiguration` và `EventPublicationAutoConfiguration`): đặt cùng khóa ở nơi khác sẽ **thay** cả danh sách, không nối thêm.
 
 ## Migration và vai trò `migrate`
 
-- File migration: `src/main/resources/db/migration/<module>/V<yyyy>_<MM>_<dd>_<HHmm>__<module>_<mô_tả>.sql`. Version theo thời gian để nhiều module thêm migration song song không đụng số. Mỗi module một schema (`platform`, `identity`, `jobrunr`); bảng lịch sử Flyway ở `platform.flyway_schema_history`. Không có khóa ngoại giữa các schema. Câu `GRANT` dùng placeholder `${app_role}`.
+- File migration: `src/main/resources/db/migration/<module>/V<yyyy>_<MM>_<dd>_<HHmm>__<module>_<mô_tả>.sql`. Version theo thời gian để nhiều module thêm migration song song không đụng số. Mỗi module một schema (`platform`, `identity`, `routing`, `catalog`, `jobrunr`), và migration đầu tiên của schema mới phải tự `CREATE SCHEMA IF NOT EXISTS` (mẫu: `routing`), vì Flyway chỉ tạo schema khai trong `spring.flyway.schemas` ở database chưa migrate lần nào; bảng lịch sử Flyway ở `platform.flyway_schema_history`. Không có khóa ngoại giữa các schema. Câu `GRANT` dùng placeholder `${app_role}`.
 - Đã chạy ở môi trường thật thì **không sửa**; thay đổi phá tương thích làm theo expand → migrate → contract (technical-design mục 9.5).
 - Cột chung của bảng aggregate: `id uuid` (UUIDv7 do domain sinh bằng `UuidCreator.getTimeOrderedEpoch()`), `version bigint`, `created_at`/`updated_at timestamptz`, `created_by`/`updated_by uuid null`. Mọi cột thời gian là `timestamptz`; code lấy giờ từ bean `Clock`.
 - **Chạy `migrate`:** cùng image, `SPRING_PROFILES_ACTIVE=prod,migrate`, ba biến `DB_URL`, `DB_MIGRATOR_USERNAME`, `DB_MIGRATOR_PASSWORD` (ví dụ ở mục Image). Tiến trình chạy Flyway rồi thoát: mã `0` là thành công, khác `0` thì dừng deploy. Nó không mở cổng và không cần Valkey hay OpenTelemetry. `MigrateRoleTests` kiểm: mã thoát `0`, `api` và `worker` ở `prod` dừng khi schema cũ hơn code, `oks_app` chạy DDL bị từ chối.
@@ -677,11 +797,11 @@ docker run --rm -e SPRING_PROFILES_ACTIVE=prod,migrate \
 
 ## CI
 
-Hai workflow GitHub Actions ở `.github/workflows/` (chi tiết, tên check và cài đặt repo: [runbook, mục 10](../../docs/runbook.md#10-ci-và-cài-đặt-github)):
+Hai workflow GitHub Actions của backend và client ở `.github/workflows/` (chi tiết, tên check và cài đặt repo: [runbook, mục 10](../../docs/runbook.md#10-ci-và-cài-đặt-github)):
 
 | Workflow | Làm gì |
 |---|---|
-| `backend.yml` | Job `verify`: `./mvnw -B verify` (format, NullAway, mọi test, kiến trúc, độ phủ, hợp đồng OpenAPI). Job `image`: build image từ **đúng jar vừa qua `verify`**, quét Trivy (fail khi có lỗ hổng HIGH/CRITICAL đã có bản vá, trừ 5 lỗ hổng của `/usr/bin/pebble` trong `apps/backend/.trivyignore.yaml`, hết hạn 05/01/2027); trên `main` mới đẩy image lên GHCR, tag theo commit SHA |
+| `backend.yml` | Job `verify`: test của `tools/seed`, rồi `./mvnw -B verify` (format, NullAway, mọi test, kiến trúc, độ phủ, hợp đồng OpenAPI). Job `image`: build image từ **đúng jar vừa qua `verify`**, quét Trivy (fail khi có lỗ hổng HIGH/CRITICAL đã có bản vá, trừ 5 lỗ hổng của `/usr/bin/pebble` trong `apps/backend/.trivyignore.yaml`, hết hạn 05/01/2027); trên `main` mới đẩy image lên GHCR, tag theo commit SHA |
 | `api-client.yml` | Job `check`: `pnpm install --frozen-lockfile`, sinh client, kiểm file sinh ra không lệch bản đã commit, typecheck, chạy test của client |
 
 - Cả hai có bộ lọc `paths:`: PR không đụng tới đường dẫn nào thì workflow không chạy.
@@ -692,10 +812,10 @@ Hai workflow GitHub Actions ở `.github/workflows/` (chi tiết, tên check và
 - Chạy lại ở máy mình đúng như CI: `$MVN -B verify` rồi `docker build -t oks-backend .` (mục Image); `pnpm -F @oks/api-client check` và `pnpm -F @oks/api-client test` cho client.
 - Chưa kiểm được ở máy dev (chỉ chạy được trên GitHub): bộ lọc `paths:`, cache `gha`, upload/download artifact, đăng nhập và đẩy lên `ghcr.io`, Dependabot.
 
-## Quyết định còn mở
+## Quyết định của chủ dự án
 
-Code đang theo spec; chi tiết, giá trị hiện tại và cách đổi: [runbook, mục 11](../../docs/runbook.md#11-quyết-định-còn-mở-chờ-chủ-dự-án).
+Hiện không còn câu hỏi nào mở. Các quyết định đã chốt, giá trị hiện tại và cách đổi: [runbook, mục 11](../../docs/runbook.md#11-quyết-định-của-chủ-dự-án).
 
 Chủ dự án đã quyết ngày 22/12/2026: mật khẩu tối thiểu 8 ký tự; khóa đăng nhập sau 10 lần sai trong 30 phút (5 lần theo cặp email + IP); ghi audit cả lần đăng nhập bị chặn và lần có địa chỉ sai định dạng. Cùng ngày, chủ dự án chọn cách xử lý lỗ hổng của base image: `apt-get upgrade` ở stage chạy của image và ngoại lệ có hạn (đến 05/01/2027) cho `/usr/bin/pebble` ở cổng Trivy (mục CI).
 
-1. Rate limit cho lời gọi render phía server của Next.js (nhóm `public-read` tính cả storefront vào một hoặc hai địa chỉ): hai hướng ở runbook, mục 6; quyết định trước khi nối storefront.
+Rate limit cho lời gọi render phía server của Next.js đã chốt ngày 24/12/2026: key nội bộ (mục [Rate limit](#rate-limit)).

@@ -1,11 +1,11 @@
-# OKS PLATFORM — RUNBOOK VẬN HÀNH BACKEND
+# OKS PLATFORM — RUNBOOK VẬN HÀNH
 
 | Mục | Nội dung |
 |---|---|
-| Phạm vi | Backend `apps/backend` (vai trò `api`, `worker`, `migrate`) và hai dịch vụ nó dùng: PostgreSQL, Valkey |
-| Ngoài phạm vi | Nginx, Compose production, nơi lưu log/metric/trace và backup (thuộc task triển khai). Tài liệu này chỉ nêu điều backend đòi hỏi ở hạ tầng đó |
+| Phạm vi | Backend `apps/backend` (vai trò `api`, `worker`, `migrate`), hai dịch vụ nó dùng (PostgreSQL, Valkey), và website công khai `apps/storefront` ([mục 12](#12-storefront)) |
+| Ngoài phạm vi | Nginx, Compose production, nơi lưu log/metric/trace và backup (thuộc task triển khai). Tài liệu này chỉ nêu điều ứng dụng đòi hỏi ở hạ tầng đó |
 | Người đọc | Người deploy và người trực vận hành |
-| Liên quan | [apps/backend/README.md](../apps/backend/README.md) (quy ước code, lệnh build), [technical-design.md](technical-design.md) (thiết kế, ADR) |
+| Liên quan | [apps/backend/README.md](../apps/backend/README.md) và [apps/storefront/README.md](../apps/storefront/README.md) (quy ước code, lệnh build), [technical-design.md](technical-design.md) (thiết kế, ADR) |
 
 Mọi giá trị trong ví dụ (`<...>`, `example.com`) là chỗ giữ chỗ. **Không đưa secret thật vào Git hay vào tài liệu.**
 
@@ -17,6 +17,7 @@ Môi trường mới thì tạo role và database trước ([mục ngay dưới]
 
 1. Chạy `migrate` cho xong (mã thoát `0`).
 2. Rồi mới khởi động hoặc thay `api` và `worker`.
+3. Thay storefront sau `api`, vì nó đọc API mới. Instance mới có cache trống, nên thay từng instance một.
 
 ```bash
 docker run --rm -e SPRING_PROFILES_ACTIVE=prod,migrate \
@@ -41,31 +42,31 @@ CREATE DATABASE oks OWNER oks_migrator;
 GRANT CONNECT ON DATABASE oks TO oks_app;
 ```
 
-- Không role nào cần `SUPERUSER`, `CREATEDB` hay `CREATEROLE`. Đã chạy `prod,migrate` bằng image trên PostgreSQL 18.7 với hai role thường như trên: mã thoát `0`, ba schema, `pg_trgm` và đủ quyền.
+- Không role nào cần `SUPERUSER`, `CREATEDB` hay `CREATEROLE`. Đã chạy `prod,migrate` bằng image trên PostgreSQL 18.7 với hai role thường như trên: mã thoát `0`, đủ schema, `pg_trgm` và đủ quyền.
 - Mật khẩu là giá trị giữ chỗ: sinh ngẫu nhiên, đặt trong nơi giữ secret của hạ tầng. `oks_migrator` chỉ đưa cho bước `migrate`; `oks_app` đưa cho `api` và `worker` (bảng ở mục 2).
 - Nếu user của ứng dụng không tên `oks_app`, đặt `DB_APP_ROLE` cho bước `migrate`: câu `GRANT` trong migration dùng biến đó (`spring.flyway.placeholders.app_role`).
 
-**`oks_migrator` phải là chủ của database.** Flyway tạo các schema `platform`, `identity`, `jobrunr` (`spring.flyway.schemas`), và migration đầu tiên chạy `CREATE EXTENSION pg_trgm SCHEMA public`: cả hai cần quyền `CREATE` trên database, mà chủ database có sẵn. Đã thử với database do `postgres` làm chủ: `migrate` thoát mã `1` ngay ở bước tạo schema, `permission denied for database <tên>`.
+**`oks_migrator` phải là chủ của database.** Flyway tạo các schema `platform`, `identity`, `routing`, `catalog`, `jobrunr` (`spring.flyway.schemas`), và migration đầu tiên chạy `CREATE EXTENSION pg_trgm SCHEMA public`: cả hai cần quyền `CREATE` trên database, mà chủ database có sẵn. Đã thử với database do `postgres` làm chủ: `migrate` thoát mã `1` ngay ở bước tạo schema, `permission denied for database <tên>`.
 
 **Mọi migration, từ cái đầu tiên, phải chạy bằng đúng role `oks_migrator`.** Migration đầu (`V2026_12_19_0900__platform_baseline.sql`) chạy `ALTER DEFAULT PRIVILEGES IN SCHEMA ... GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO oks_app` (và quyền trên sequence). Câu này chỉ áp cho đối tượng do **chính role đã chạy nó** tạo sau đó. Hệ quả, đã thử trên PostgreSQL 18.7:
 - Một bảng được tạo bằng role khác (ví dụ chạy `migrate` bằng `postgres` cho một migration sau này) không có quyền nào cho `oks_app`: truy vấn đầu tiên chạm bảng đó, `api` lỗi `permission denied for table <tên>`. Kiểm bằng câu SQL ở dưới.
 - Chạy cả chuỗi migration bằng `postgres` trên database trống thì chạy được, nhưng schema và bảng thuộc `postgres` thay vì `oks_migrator`; `01-roles.sql`, README và các test đều giả định chủ là `oks_migrator`, và một migration sau chạy bằng `oks_migrator` không còn là chủ để sửa chúng. Đừng làm vậy.
 
 **`oks_app` được và không được** (từ `01-roles.sql`, các migration và `DatabaseRolesTests`; đã thử bằng chính role này):
-- Được: kết nối; `USAGE` trên `platform`, `identity`, `jobrunr`; `SELECT, INSERT, UPDATE, DELETE` trên bảng của ba schema và `USAGE, SELECT` trên sequence (default privileges); `SELECT` trên `platform.flyway_schema_history` (đọc lúc khởi động để `validate`, không bao giờ ghi); dùng hàm của `pg_trgm` trong `public`.
-- Không được: `CREATE` bảng ở `platform`, `identity`, `jobrunr`, `public` (`permission denied for schema ...`); `CREATE SCHEMA` (`permission denied for database ...`); `CREATE EXTENSION`; `DROP` hay `TRUNCATE` bảng; ghi vào `platform.flyway_schema_history`; `UPDATE` hay `DELETE` trên `identity.audit_log` (migration `V2026_12_19_1020` thu hồi hai quyền này: bảng chỉ thêm).
+- Được: kết nối; `USAGE` trên năm schema đó; `SELECT, INSERT, UPDATE, DELETE` trên bảng của chúng và `USAGE, SELECT` trên sequence (default privileges); `SELECT` trên `platform.flyway_schema_history` (đọc lúc khởi động để `validate`, không bao giờ ghi); dùng hàm của `pg_trgm` trong `public`.
+- Không được: `CREATE` bảng ở bất kỳ schema nào, kể cả `public` (`permission denied for schema ...`); `CREATE SCHEMA` (`permission denied for database ...`); `CREATE EXTENSION`; `DROP` hay `TRUNCATE` bảng; ghi vào `platform.flyway_schema_history`; `UPDATE` hay `DELETE` trên `identity.audit_log` (migration `V2026_12_19_1020` thu hồi hai quyền này: bảng chỉ thêm).
 
 **Kiểm sau lần `migrate` đầu tiên (và khi nghi ngờ).** Bằng `oks_migrator` (hoặc superuser), kết nối vào database `oks`:
 
 ```sql
 -- Chủ database: oks_migrator.
 SELECT pg_get_userbyid(datdba) AS database_owner FROM pg_database WHERE datname = current_database();
--- Ba dòng, chủ đều là oks_migrator.
+-- Năm dòng, chủ đều là oks_migrator.
 SELECT nspname, pg_get_userbyid(nspowner) AS owner FROM pg_namespace
-WHERE nspname IN ('platform', 'identity', 'jobrunr') ORDER BY nspname;
+WHERE nspname IN ('platform', 'identity', 'routing', 'catalog', 'jobrunr') ORDER BY nspname;
 -- Phải trả 0 dòng: bảng không do oks_migrator tạo, hoặc oks_app không đọc được.
 SELECT schemaname || '.' || tablename AS wrong_table, tableowner FROM pg_tables
-WHERE schemaname IN ('platform', 'identity', 'jobrunr')
+WHERE schemaname IN ('platform', 'identity', 'routing', 'catalog', 'jobrunr')
   AND (tableowner <> 'oks_migrator'
        OR NOT has_table_privilege('oks_app', format('%I.%I', schemaname, tablename), 'SELECT'));
 ```
@@ -95,9 +96,21 @@ psql "postgresql://oks_app@<host>:5432/oks" \
 | `JOBRUNR_DASHBOARD_USERNAME`, `JOBRUNR_DASHBOARD_PASSWORD` | không dùng | **bắt buộc** | không dùng | không |
 | `JOBRUNR_WORKER_COUNT` | không dùng | tùy chọn | không dùng | `5` |
 | `OKS_BOOTSTRAP_ADMIN_EMAIL`, `OKS_BOOTSTRAP_ADMIN_PASSWORD`, `OKS_BOOTSTRAP_ADMIN_NAME` | chỉ lần khởi động đầu, mục 3 | không dùng | không dùng | rỗng; tên mặc định `Administrator` |
+| `OKS_INTERNAL_KEY` (key của storefront cho rate limit, mục 6) | đặt khi có storefront; thiếu thì storefront bị `429` khi có nhiều trang chưa cache, và `api` ghi một dòng `WARN` lúc khởi động | không dùng | không dùng | rỗng: không có key |
+| `OKS_CATALOG_FILE` ([file nhập danh mục và sản phẩm](../apps/backend/README.md#nhập-danh-mục-và-sản-phẩm-từ-file)) | không dùng | chỉ khi cần nhập, ở một instance; gỡ sau khi xong | không dùng | rỗng: không nhập |
+| `OKS_STOREFRONT_ORIGINS` (địa chỉ từng instance storefront, cách nhau bằng dấu phẩy; mục 8) | không dùng | **bắt buộc** | không dùng | không |
+| `OKS_REVALIDATE_KEY` (key để yêu cầu storefront làm mới cache; mục 8) | không dùng | **bắt buộc** | không dùng | không |
+| `CLOUDFLARE_ZONE_ID`, `CLOUDFLARE_API_TOKEN` | không dùng | khi có Cloudflare; đặt cả hai hoặc không đặt | không dùng | rỗng: không purge |
+| `OKS_PUBLIC_BASE_URL` (địa chỉ khách dùng, ví dụ `https://example.com`) | không dùng | bắt buộc khi có Cloudflare | không dùng | rỗng |
 | `SERVER_PORT`, `MANAGEMENT_PORT` | tùy chọn | tùy chọn | không dùng | `8080`, `8081` |
 
 - `worker` không có thông tin đăng nhập dashboard thì **không khởi động** (`DashboardCredentialsCheck`): dashboard JobRunr không bao giờ chạy với mật khẩu mặc định ở `prod`.
+- `OKS_INTERNAL_KEY`: tạo bằng `openssl rand -hex 32`, đặt cùng một giá trị cho `api` và server Next.js. Phải có ít nhất 32 ký tự ASCII nhìn thấy được, không có dấu cách hay xuống dòng; sai thì ứng dụng **không khởi động**, và thông báo lỗi chỉ nêu tên biến, không in giá trị. Đây là secret: không đưa vào biến `NEXT_PUBLIC_*` hay bất cứ thứ gì trình duyệt tải về.
+- `OKS_REVALIDATE_KEY`: cùng quy tắc và cách tạo như `OKS_INTERNAL_KEY`, nhưng là **một giá trị khác**; đặt cho `worker` và mọi instance Next.js. Ai có key này và tới được `/internal/revalidate` thì xóa được cache của storefront.
+- `OKS_STOREFRONT_ORIGINS`: mỗi địa chỉ chỉ gồm `http(s)://host[:port]`, không có dấu `/` ở cuối, ví dụ `http://storefront-1:3000,http://storefront-2:3000`. Phải là địa chỉ của **từng instance** trong mạng nội bộ, không phải địa chỉ qua Nginx hay cân bằng tải: mỗi instance có cache riêng. Thêm, bớt instance thì sửa biến này và khởi động lại `worker`.
+- Giá trị sai ở các biến storefront và Cloudflare làm `worker` **không khởi động**; thông báo nêu tên biến, không in giá trị.
+- `CLOUDFLARE_API_TOKEN`: tạo API token chỉ có quyền *Cache Purge* cho đúng một zone, không dùng Global API Key.
+- Biến của storefront: [mục 12](#12-storefront).
 - `JOBRUNR_WORKER_COUNT` phải thấp hơn `DB_POOL_SIZE`: mỗi job đang chạy có thể giữ một kết nối.
 - `migrate` chỉ cần `DB_URL`, `DB_MIGRATOR_USERNAME` và `DB_MIGRATOR_PASSWORD`; nó không đọc `DB_USERNAME`, `DB_PASSWORD`, `VALKEY_URL` hay `OTEL_*`.
 
@@ -189,12 +202,69 @@ Valkey giữ session admin (`oks:session:*`), bucket rate limit (`oks:rl:*`), b�
 | `server.tomcat.remoteip.internal-proxies` | **Thu hẹp** còn địa chỉ của Nginx. Mặc định của Tomcat tin cả loopback lẫn mọi dải mạng private. Chỉ proxy được khai ở đây mới được thay địa chỉ khách và scheme bằng `X-Forwarded-For`/`X-Forwarded-Proto` |
 | `X-Forwarded-For` | Địa chỉ cuối cùng không thuộc `internal-proxies` được coi là địa chỉ khách. Đứng sau Cloudflare mà Nginx không khôi phục địa chỉ thật của khách (module `real_ip` với dải IP Cloudflare) thì ứng dụng thấy địa chỉ của Cloudflare, và rate limit tính theo địa chỉ đó cho mọi khách. Cách cấu hình Nginx thuộc task triển khai; đây là điều backend cần ở đó |
 | `X-Forwarded-Proto: https` | Nginx phải gửi. Thiếu thì cookie `XSRF-TOKEN` không có `Secure` (đã kiểm: có header từ proxy tin cậy thì cookie có `Secure`, không có thì không). Cookie `OKS_SESSION` luôn `Secure` ở `prod` |
+| `X-OKS-Internal-Key` | **Nginx phải xóa header này khỏi mọi request từ bên ngoài:** `proxy_set_header X-OKS-Internal-Key "";` ở mọi `location` chuyển tới `api` hoặc Next.js (`location` có `proxy_set_header` riêng thì không kế thừa dòng ở cấp trên). Chỉ Next.js, gọi thẳng `api` trong mạng nội bộ, được gửi header này. Không ghi header vào access log |
+| `/internal/*` của Next.js | **Không mở ra ngoài:** Nginx trả `404` cho mọi đường dẫn bắt đầu bằng `/internal/`, không chuyển tới Next.js. Chỉ `worker`, gọi thẳng từng instance trong mạng nội bộ, dùng `/internal/revalidate`. Key là lớp bảo vệ thứ hai, không thay cho việc chặn này |
 | Nén response (Nginx `gzip`, Cloudflare) | **Tắt cho `/api/v1/admin/**`.** Nén biến ETag mạnh thành `W/"…"`, khiến `If-Match` bị từ chối với `412` |
+| Kích thước body | `client_max_body_size 2m;` cho `/api/`. Ứng dụng nhận tới 2 MB, còn mặc định của Nginx là 1 MB: sản phẩm có mô tả dài sẽ bị Nginx từ chối bằng `413` dạng HTML |
 | Cache của Cloudflare | Bypass cho `/api/*` và `/admin/*` (technical-design mục 7.6, 8) |
+| `Cache-Control` của trang storefront | **Bắt buộc trước khi mở công khai:** Nginx viết lại header này, xem [cuối mục](#cache-control-của-trang-storefront) |
+| Giới hạn tốc độ cho storefront | **Bắt buộc trước khi mở công khai:** `limit_req` theo địa chỉ khách thật. Mỗi slug lạ là một lần dựng trang, một lần gọi `api` và một mục trong cache; khoảng 60 địa chỉ lạ mỗi giây là đủ chiếm hết một instance |
+| Header bảo mật của storefront | `X-Content-Type-Options: nosniff` và `Content-Security-Policy: frame-ancestors 'self'`. **Bắt buộc trước khi có biểu mẫu báo giá** (trang khác nhúng biểu mẫu vào khung để lừa khách bấm). Có sẵn trong cùng cấu hình đó |
 
-**Quyết định còn mở trước khi nối storefront (rà soát cuối, I-2; chủ dự án chưa chọn).** Nhóm rate limit `public-read` (300 / phút, khóa theo địa chỉ khách) tính mọi `GET /api/v1/**`. Next.js render phía server gọi `http://api:8080` từ một hoặc hai địa chỉ container, nên **mọi lượt render của mọi khách bị tính vào một hoặc hai "khách"**. Làm nóng cache sau khi purge, một crawler, hoặc một đợt tăng lưu lượng có thể đẩy nhóm này vượt hạn mức: khi đó ứng dụng trả `429` cho chính Next.js và trang render lỗi (nhóm `public-read` chỉ cho qua khi **Valkey** lỗi, không cho qua khi hết hạn mức). Hiện chưa có lời gọi nào từ storefront, nên chưa có gì hỏng. Hai hướng, chưa chọn hướng nào:
-1. **Khóa riêng cho lời gọi nội bộ:** miễn rate limit cho mạng tin cậy hoặc cho lời gọi mang token dịch vụ, hoặc tách thành một nhóm riêng có hạn mức cao hơn (thêm vào `oks.platform.rate-limit.groups` và bộ khớp nhóm; cần code và test).
-2. **Next.js chuyển tiếp địa chỉ khách:** Next.js gửi `X-Forwarded-For` của khách và địa chỉ của Next.js được khai trong `server.tomcat.remoteip.internal-proxies` (cùng cơ chế với Nginx), nên mỗi khách là một khóa. Không cần code backend, nhưng `internal-proxies` phải liệt kê đúng Next.js và Next.js phải tin đúng Nginx/Cloudflare ở phía trước nó.
+**Rate limit cho lời gọi của Next.js (đã quyết ngày 24/12/2026).** Nhóm `public-read` (300 / phút, khóa theo địa chỉ khách) tính mọi `GET /api/v1/**`, còn Next.js render cho mọi khách từ một hoặc hai địa chỉ container. Vì vậy Next.js gửi `OKS_INTERNAL_KEY` trong header `X-OKS-Internal-Key`, và request có key đúng không bị tính vào nhóm này (chỉ nhóm này: đăng nhập, tìm kiếm, biểu mẫu và admin vẫn bị tính).
+- Key sai hoặc thiếu ở một trong hai phía **không gây lỗi ngay**: request vẫn chạy và bị tính như của một khách, nên storefront chỉ hỏng (`429`) khi có nhiều trang chưa cache. Dấu hiệu: response cho Next.js có header `RateLimit`, hoặc counter `oks.ratelimit.rejected` với `group=public-read` tăng.
+- Đổi key: đặt giá trị mới cho cả hai phía rồi khởi động lại. Trong lúc hai phía lệch nhau, lời gọi của Next.js bị tính như thường.
+
+### Cache-Control của trang storefront
+
+Next.js trả `s-maxage=3600, stale-while-revalidate=31532400`, không có `max-age`. Trình duyệt bỏ qua `s-maxage`, nên tự quyết định giữ bao lâu. Hai lỗi, đã thấy bằng trình duyệt thật ngày 24/12/2026:
+
+- **Chromium giữ `308` vô thời hạn.** Đổi slug A thành B rồi đổi lại A: khách đã mở A trong lúc đó gặp `ERR_TOO_MANY_REDIRECTS`.
+- **Firefox hiện trang cũ một lần** cho khách quay lại sau khi sản phẩm đã sửa, tới gần một năm sau.
+
+Purge Cloudflare không chữa được, vì bản cũ nằm trong máy khách. Cấu hình sửa cả hai:
+
+```nginx
+# Trong http { }
+map $upstream_http_cache_control $page_cc {
+  default                  $upstream_http_cache_control;
+  "~^s-maxage=(?<ttl>\d+)" "public, max-age=0, s-maxage=$ttl";
+}
+
+# Trong server { } của storefront
+location /internal/ {
+  return 404;
+}
+
+location / {
+  proxy_pass http://storefront;   # upstream gồm các instance Next.js
+  proxy_set_header Host $host;
+  proxy_set_header X-OKS-Internal-Key "";
+
+  proxy_hide_header Cache-Control;
+  add_header Cache-Control $page_cc always;
+  add_header X-Content-Type-Options nosniff always;
+  add_header Content-Security-Policy "frame-ancestors 'self'" always;
+}
+```
+
+- `max-age=0`: trình duyệt hỏi lại mỗi lần, và nhận `304` khi trang chưa đổi. `s-maxage` giữ nguyên thời hạn của Next.js cho Cloudflare.
+- `always`: thiếu thì Nginx không thêm header vào `404` và `500`, mà `proxy_hide_header` đã xóa header gốc.
+- `location` nào có `add_header` riêng thì **không kế thừa** `add_header` ở cấp trên. Mọi header đặt ở `server { }`, gồm cả HSTS (`Strict-Transport-Security`), phải chép lại vào `location /`, nếu không header đó mất ở mọi trang mà không có lỗi nào. `location` mới cũng vậy: chép đủ các dòng `add_header`.
+- Không hạ `expireTime` trong `next.config.ts` để thay cho việc này: trang quá hạn sẽ trả `500` khi backend ngừng, thay vì hiện bản cũ.
+- Cloudflare: đặt *Browser Cache TTL* là *Respect Existing Headers*. Theo tài liệu, giá trị lớn hơn `max-age` của mình sẽ được dùng thay cho nó, và hai lỗi trên trở lại.
+
+Đã thử với nginx 1.30.9 trước bản production của storefront:
+
+| Request | Next.js trả | Khách nhận |
+|---|---|---|
+| Trang, `404` của slug lạ, `308` của slug cũ, `304`; cả HTML lẫn RSC | `s-maxage=3600, stale-while-revalidate=31532400` | `public, max-age=0, s-maxage=3600` |
+| Trang thiếu sản phẩm liên quan | `s-maxage=60, stale-while-revalidate=31535940` | `public, max-age=0, s-maxage=60` |
+| `/_next/static/*` | `public, max-age=31536000, immutable` | giữ nguyên |
+| `500`, `404` của đường dẫn không có route | `private, no-cache, no-store, ...` | giữ nguyên |
+| Response không có `Cache-Control` | không có | không có |
+
+Kiểm lại sau khi triển khai, qua địa chỉ khách dùng: `curl -sI https://<site>/<slug>` phải có `max-age=0` và, khi đã bật HSTS, `Strict-Transport-Security`; một file `/_next/static/` phải còn `immutable`.
 
 ## 7. Mô hình đe dọa (tóm tắt)
 
@@ -204,7 +274,7 @@ Valkey giữ session admin (`oks:session:*`), bucket rate limit (`oks:rl:*`), b�
 | R2 | Đoán mật khẩu | Argon2id (OWASP tối thiểu), khóa theo cặp và theo email, rate limit `login` 20 / 15 phút / IP (nhóm rate limit, khác với bộ đếm lần sai 10 / 30 phút), đếm nguyên tử bằng một script Lua nên request đến cùng lúc không vượt hạn mức, người dùng không tồn tại vẫn tốn một lần băm | Hai địa chỉ IP làm khóa được một tài khoản (mục 4) |
 | R3 | CSRF | `csrf.spa()`: cookie `XSRF-TOKEN` và header `X-XSRF-TOKEN` ở mọi request ghi (kể cả đăng nhập); `SameSite=Lax`; không bật CORS | Nginx gửi `X-Forwarded-Proto` (mục 6) |
 | R4 | Cố định session, dùng lại session sau đổi mật khẩu | Đăng nhập đổi id session và token CSRF; đổi mật khẩu hủy mọi session khác và cấp lại id cho session hiện tại | Chưa có: hủy mọi session khi tài khoản bị khóa hoặc đổi vai trò (thuộc task quản lý người dùng; công cụ có sẵn: `SessionRevoker.revokeAllExcept(user, null)`) |
-| R5 | Giả mạo địa chỉ khách để né rate limit | Chỉ tin `X-Forwarded-For` từ proxy khai báo; IPv6 gộp theo /64 | Thu hẹp `internal-proxies` (mục 6) |
+| R5 | Giả mạo địa chỉ khách, hoặc dùng key nội bộ, để né rate limit | Chỉ tin `X-Forwarded-For` từ proxy khai báo; IPv6 gộp theo /64. Key nội bộ so khớp theo thời gian cố định, chỉ miễn nhóm `public-read`, không mở quyền nào | Thu hẹp `internal-proxies`; Nginx xóa `X-OKS-Internal-Key` (mục 6). Lộ key thì đổi `OKS_INTERNAL_KEY` ở `api` và Next.js |
 | R6 | Lộ thông tin trong lỗi | Lỗi RFC 9457 có nội dung chung cho `5xx`; stack trace chỉ trong log; `detail` không lặp giá trị client gửi | Log có thể chứa email người dùng (nhật ký audit cũng vậy): giới hạn quyền đọc log |
 | R7 | Tài khoản ứng dụng bị chiếm qua lỗi SQL | `oks_app` chỉ có DML; `identity.audit_log` chỉ thêm, không sửa hay xóa được bằng `oks_app` | Mật khẩu `oks_migrator` chỉ đưa cho bước `migrate` |
 | R8 | Dashboard JobRunr và actuator lộ ra ngoài | Basic auth cho dashboard; actuator chỉ `health`, `info`, `prometheus` | Giữ cổng 8000, 8081 ngoài internet (mục 6) |
@@ -218,7 +288,68 @@ Valkey giữ session admin (`oks:session:*`), bucket rate limit (`oks:rl:*`), b�
 - Job định kỳ đăng ký ở `worker` (hiện có job dọn `idempotency_keys` hết hạn). Chạy theo giờ Việt Nam (`Asia/Ho_Chi_Minh`) dù container chạy giờ UTC.
 - **Xóa hoặc đổi tên một job định kỳ trong code không xóa lịch cũ** trong bảng JobRunr: lịch cũ vẫn kích hoạt rồi lỗi vì thiếu handler. Xóa lịch đó ở dashboard (mục Recurring Jobs) hoặc bằng `BackgroundJob.deleteRecurringJob(id)` trong một bản vá.
 - Handler phải idempotent: JobRunr thử lại tối đa 10 lần với backoff tăng dần rồi chuyển job vào trạng thái lỗi để xử lý tay.
+- JobRunr coi một `worker` đã chết khi nó không báo hiệu trong 20 giây (4 lần khoảng hỏi 5 giây), và job đang chạy ở đó được `worker` khác chạy lại. `worker` bị treo quá 20 giây (GC dài, máy bị tạm dừng) rồi chạy tiếp thì một job có thể chạy hai lần cùng lúc: thêm một lý do để handler phải idempotent.
+- `worker` hỏi database 5 giây một lần xem có job mới không (`poll-interval-in-seconds`, mức thấp nhất JobRunr cho phép), nên job bắt đầu chậm nhất khoảng 5 giây sau khi được tạo nếu còn chỗ chạy.
 - Nâng JobRunr: sinh lại script DDL và đặt phần mới vào một migration **mới** (xem [README backend, mục Việc nền](../apps/backend/README.md#việc-nền-jobrunr)).
+
+### Nhập danh mục và sản phẩm từ file
+
+Đặt `OKS_CATALOG_FILE` cho **một** `worker` rồi khởi động nó. Log có hai dòng tổng kết `Imported ...`, và một dòng `WARN` cho mỗi bản ghi bị từ chối.
+
+- **Gỡ `OKS_CATALOG_FILE` ngay khi nhập xong.** Còn biến này thì mỗi lần `worker` khởi động đều nhập lại, và **ghi đè mọi thứ admin đã sửa** ở các sản phẩm có trong file.
+- **Trong lúc nhập, `worker` đó chưa chạy job nào**, kể cả làm mới trang: JobRunr chỉ khởi động sau khi nhập xong. Nếu đó là `worker` duy nhất thì sửa đổi của admin trong lúc này chưa hiện ra trang; job được giữ lại và chạy sau.
+- **File hỏng làm `worker` không khởi động**, nên cũng không có job nào chạy. Sửa file, hoặc gỡ `OKS_CATALOG_FILE`, rồi khởi động lại. Bản ghi hỏng thì chỉ bị từ chối, `worker` vẫn chạy.
+- Lô 50 sản phẩm gặp deadlock hoặc chờ quá lâu được chạy lại một lần (`WARN ... is taken again`); lần hai vẫn lỗi thì `worker` dừng khởi động, các lô trước đã được lưu.
+- Cả file nằm trong bộ nhớ của `worker` suốt lúc nhập. File xuất thật lớn hơn dữ liệu dev nhiều: thử trước ở staging với đúng giới hạn bộ nhớ của container.
+- **File xuất thật từ Sapo phải nhập vào database mới.** Dữ liệu dev dùng slug làm mã nguồn, còn file thật dùng mã của Sapo, nên trên cùng một database các bản ghi sẽ bị từ chối vì trùng slug.
+- Nhập lại đúng file cũ thì không ghi gì. Đã kiểm với 66 sản phẩm: số bản ghi, `revision` và số job giữ nguyên.
+- Định dạng file và quy tắc: [README backend](../apps/backend/README.md#nhập-danh-mục-và-sản-phẩm-từ-file).
+
+### Làm mới trang sau khi sửa sản phẩm
+
+Mỗi lần sửa hoặc nhập sản phẩm tạo job `RefreshPagesJob` trong cùng transaction. Nhập hàng loạt gom tối đa 100 tag mỗi job. `worker` chạy từng job theo đúng thứ tự:
+
+1. `POST /internal/revalidate` tới **mọi** instance storefront. Một instance không trả `204` thì job lỗi và chạy lại sau; các instance khác vẫn được làm mới, và Cloudflare chưa bị đụng tới.
+2. Gọi lại từng trang trên từng instance. Lỗi ở bước này chỉ ghi một dòng `WARN` cho mỗi instance (`... pages were not warmed up on ...`): khách kế tiếp chờ trang dựng lại, không ai thấy bản cũ. Phần còn lại của một instance bị bỏ qua sau ba trang liên tiếp không có trả lời hoặc trả `5xx`, hoặc khi đã hết `oks.delivery.warm-up-limit` (mặc định 30 giây cho **mỗi** instance; đổi bằng biến `OKS_DELIVERY_WARMUPLIMIT`, ví dụ `60s`). Request đang chạy lúc hết giờ vẫn được chờ, thêm tối đa khoảng 10 giây. Dòng `WARN` ghi số trang chưa gọi.
+3. Purge các URL đó ở Cloudflare, nếu đã cấu hình. Bước này chờ bước 2 ở mọi instance. Cloudflare từ chối hoặc giới hạn (`429`) thì job lỗi và chạy lại cả ba bước; chạy lại không gây hại.
+
+**Trang nào được làm mới:** luôn có trang của sản phẩm vừa sửa. Các trang khác trong danh mục chỉ được làm mới khi khối sản phẩm liên quan của chúng phải đổi: sản phẩm được đăng, ẩn hoặc chuyển danh mục (cả danh mục cũ và mới), đổi tên, slug, thương hiệu, ảnh đầu, hoặc SKU và giá của biến thể đầu. Đổi tên hay chuyển chỗ một danh mục chỉ làm mới các trang có danh mục đó trên breadcrumb.
+
+**Bao lâu thì trang đổi:** `worker` hỏi hàng đợi 5 giây một lần, nên mất 0 đến 5 giây cộng thời gian chạy job. Đo ngày 24/12/2026 ở máy dev, từ lúc `PUT` trả lời tới lúc trang có nội dung mới, 10 lần: trung vị 2,96 giây, chậm nhất 4,96 giây. Hàng đợi dài hoặc nhiều instance thì lâu hơn.
+
+Mỗi lần sửa còn ghi vào `identity.audit_log` cả nội dung trước và sau, gồm hai bản mô tả đầy đủ. Mô tả có thể dài tới 200.000 ký tự nên bảng lớn nhanh. **Phải chốt quy tắc lưu giữ (giữ bao lâu, ai xóa) trước khi chạy thật.** `oks_app` không có quyền xóa ở bảng này, nên việc xóa phải chạy bằng `oks_migrator`.
+
+**Trước lần đầu đổi `ProductPageView` hoặc `ProductCardView`** phải có lệnh dựng lại mọi dòng `catalog.product_page_view`; hiện chưa có. JSON đang lưu giữ định dạng cũ cho tới khi sản phẩm được sửa.
+
+Ở máy dev, chưa đặt `OKS_STOREFRONT_ORIGINS` thì `worker` bỏ qua job và ghi một dòng `No storefront to refresh ...`.
+
+**Dấu hiệu job lỗi:** khách vẫn thấy nội dung cũ sau khi sửa (tối đa 1 giờ, là hạn dự phòng của trang).
+
+**Phải có cảnh báo khi `RefreshPagesJob` lỗi.** Chỉ cần một instance storefront trong `OKS_STOREFRONT_ORIGINS` ngừng là bước 1 lỗi ở mọi job, nên **không URL nào được purge ở Cloudflare**, kể cả khi các instance khác vẫn chạy tốt. Không có cảnh báo thì chỉ biết khi có người thấy nội dung cũ. Chưa có cảnh báo này; nó thuộc phần giám sát của task triển khai.
+
+**Xem và chạy lại job lỗi:**
+
+1. Mở dashboard JobRunr của `worker` (cổng 8000, mục 6), vào *Jobs*. Job đang chờ thử lại nằm ở *Scheduled*; đã hết 10 lần thử thì nằm ở *Failed*.
+2. Mở job `RefreshPagesJob`. Tham số cho biết tag và slug; lỗi cho biết instance nào hoặc Cloudflare, kèm mã trạng thái. Key, token và nội dung trả lời không bao giờ có ở đây.
+3. Sửa nguyên nhân theo bảng, rồi bấm *Requeue*.
+
+| Lỗi | Nguyên nhân thường gặp |
+|---|---|
+| `<địa chỉ>: no answer (...)` | Instance ngừng, hoặc `OKS_STOREFRONT_ORIGINS` còn địa chỉ của instance đã bỏ |
+| `<địa chỉ>: status 401` | `OKS_REVALIDATE_KEY` của `worker` và Next.js khác nhau |
+| `<địa chỉ>: status 200`, `307`, `404` | Địa chỉ không trỏ thẳng vào Next.js |
+| `Cloudflare ... status 429` | Vượt hạn mức; job tự thử lại. Hạn mức chung của API Cloudflare là 1.200 request mỗi 5 phút, vượt thì bị chặn 5 phút |
+| `Cloudflare ... status 401`, `403` | Token sai, hết hạn hoặc thiếu quyền *Cache Purge* |
+
+Đổi key: đặt giá trị mới cho cả hai phía rồi khởi động lại. Trong lúc hai phía lệch nhau, job lỗi `401` rồi tự chạy lại.
+
+**Cloudflare: chưa thử với dịch vụ thật.** Phần purge được viết theo tài liệu ([API](https://developers.cloudflare.com/api/resources/cache/methods/purge/), [hạn mức](https://developers.cloudflare.com/cache/how-to/purge-cache/), [purge theo URL](https://developers.cloudflare.com/cache/how-to/purge-cache/purge-by-single-file/), đọc ngày 24/12/2026) và chỉ được test với server giả. Khi bật lần đầu, phải kiểm:
+
+- Mở một trang hai lần để có `CF-Cache-Status: HIT`, sửa sản phẩm, đợi job xong: lần mở kế tiếp phải là `MISS` với nội dung mới. Cloudflare báo thành công cả khi không xóa được gì, nên job thành công chưa đủ để kết luận.
+- Cache Rule cho HTML dùng thời hạn trong `Cache-Control` của origin, không đặt *Edge TTL* riêng. Theo tài liệu, Edge TTL của rule được dùng thay cho `s-maxage`, nên trang thiếu dữ liệu (60 giây) hay trang `404` sẽ nằm lại Cloudflare suốt thời hạn của rule.
+- Cache Rule cho HTML không được chỉ khớp method `GET`: theo tài liệu, rule như vậy không khớp với purge. Dùng `(http.request.method eq "GET" or http.request.method eq "PURGE")` hoặc không xét method.
+- Chỉ đúng URL `https://<site>/<slug>` bị purge. Bản có query string (`?utm_source=...`, `?_rsc=...` của Next.js) là mục cache khác: Cache Rule phải bỏ qua cache cho chúng, nếu không chúng cũ tới khi hết hạn.
+- Cloudflare không phục vụ bản quá hạn. Theo [tài liệu](https://developers.cloudflare.com/cache/concepts/cache-control/) (đọc ngày 24/12/2026, **chưa thử**), `s-maxage` có cả nghĩa của `proxy-revalidate`: hết 1 giờ thì phải hỏi lại Next.js, `stale-while-revalidate` không có tác dụng, và `stale-if-error` tắt. Vì vậy khi mọi instance storefront ngừng, khách thấy lỗi ở những trang đã hết hạn tại Cloudflare. Kiểm bằng một trang ít người xem sau hơn 1 giờ: `CF-Cache-Status` phải là `EXPIRED`, `REVALIDATED` hoặc `MISS`, không phải `STALE` hay `UPDATING`.
 
 ## 9. Image và JVM
 
@@ -230,17 +361,20 @@ Valkey giữ session admin (`oks:session:*`), bucket rate limit (`oks:rl:*`), b�
 
 ## 10. CI và cài đặt GitHub
 
-Hai workflow trong `.github/workflows/`:
+Ba workflow trong `.github/workflows/`:
 
 | Workflow | Job | Chạy khi đụng tới | Làm gì |
 |---|---|---|---|
 | `backend` | `verify` | `apps/backend/**`, `apps/packages/api-client/openapi.json`, `infra/**`, chính workflow | `./mvnw -B verify`: format, NullAway, mọi test, kiến trúc, độ phủ, hợp đồng OpenAPI; upload báo cáo và jar |
 | `backend` | `image` | như trên | Build image từ đúng jar vừa qua `verify`, quét Trivy (fail khi có lỗ hổng HIGH/CRITICAL đã có bản vá, trừ 5 lỗ hổng của `/usr/bin/pebble` có hạn đến 05/01/2027, xem bên dưới); trên `main` mới đẩy image lên `ghcr.io/<chủ>/<repo>/backend:<commit sha>` |
 | `api-client` | `check` | `apps/packages/**`, `package.json`, `pnpm-*.yaml`, `.nvmrc`, chính workflow | `pnpm install --frozen-lockfile`, sinh client, typecheck, kiểm file sinh ra không lệch bản đã commit, chạy test của client |
+| `storefront` | `storefront-check` | `apps/storefront/**`, `apps/packages/**`, `docs/baseline/url-inventory.csv`, `tools/seed/catalog-dev.json`, `package.json`, `pnpm-*.yaml`, `.nvmrc`, chính workflow | typecheck, lint, Vitest, build không có biến nào, test trên bản production |
+| `storefront` | `storefront-browser` | như trên | Playwright, và ngân sách JavaScript 165 KB (`check:bundle`) |
+| `storefront` | `storefront-lighthouse` | như trên | LCP ≤ 2,0 s, CLS ≤ 0,05 với API giả và ảnh 35 KB |
 
 - Không cần repository secret: đăng nhập GHCR dùng `GITHUB_TOKEN` của workflow. Chủ repo chỉ cần bật Actions. Gói image được tạo ở lần đẩy đầu; quyền truy cập và độ hiển thị đặt trong cài đặt gói.
 - Mọi action được ghim bằng mã commit đầy đủ, ghi phiên bản trong comment; Dependabot (Maven, npm, GitHub Actions, Docker; hằng tuần) cập nhật cả hai. Dependabot bỏ qua bản major của `typescript` (openapi-typescript 7 cần `typescript ^5`), `@types/node` (theo major của Node trong `.nvmrc`) và `eclipse-temurin` (major của JDK đổi cùng `java.version` và `setup-java`).
-- **Branch protection (cài đặt của chủ repo, chưa làm):** tên check là `verify` và `image` (workflow `backend`), `check` (workflow `api-client`). Cả hai workflow có bộ lọc `paths:`, nên PR không đụng tới đường dẫn nào thì **không có check nào được tạo**. Đánh dấu chúng là bắt buộc như hiện tại sẽ chặn vĩnh viễn các PR chỉ sửa tài liệu. Chọn một: không đánh dấu bắt buộc; hoặc thêm một job luôn chạy làm cổng gộp rồi đánh dấu job đó.
+- **Branch protection (cài đặt của chủ repo, chưa làm):** tên check là `verify` và `image` (workflow `backend`), `check` (workflow `api-client`), `storefront-check` và `storefront-browser` (workflow `storefront`). **Chưa đặt `storefront-lighthouse` làm bắt buộc** cho tới khi có cả hai: 10 đến 20 lượt chạy trên GitHub để biết độ dao động, và ảnh thu nhỏ của lát cắt `media`. Cả ba workflow có bộ lọc `paths:`, nên PR không đụng tới đường dẫn nào thì **không có check nào được tạo**. Đánh dấu chúng là bắt buộc như hiện tại sẽ chặn vĩnh viễn các PR chỉ sửa tài liệu. Chọn một: không đánh dấu bắt buộc; hoặc thêm một job luôn chạy làm cổng gộp rồi đánh dấu job đó.
 - **Cổng Trivy của `image` (R107, đã quyết 22/12/2026):** xanh nhờ hai việc, mô tả ở mục con ngay dưới. Đo ngày 22/12/2026 trên `eclipse-temurin:25-jre` mới nhất: 6 lỗ hổng HIGH ở gói hệ điều hành (glibc `CVE-2026-136270`, `passwd`/`login.defs` `CVE-2026-150246`) do `apt-get upgrade` ở stage chạy xóa, và 5 lỗ hổng HIGH trong thư viện Go của `/usr/bin/pebble` (CVE-2026-97044, 97048, 97049, 97050, 97053; sửa ở Go 1.27.5) do ngoại lệ có hạn bỏ qua. Phần phụ thuộc Java của ứng dụng: 0 lỗ hổng. **Ngoại lệ hết hạn 05/01/2027.**
 - Quét theo lịch chưa có: lỗ hổng mới xuất hiện không cần commit mới. Nên thêm job chạy hằng tuần (build lại và quét).
 - Test của backend (Testcontainers) kéo `postgres` và `valkey` từ Docker Hub không đăng nhập. Nếu gặp giới hạn tốc độ thì thêm `docker/login-action` với token Docker Hub (một secret chủ repo phải tạo).
@@ -263,9 +397,9 @@ Cổng giữ nguyên như spec 14.1 và 15.8: `severity: HIGH,CRITICAL`, `ignore
 3. **Base mới vẫn chưa sửa:** gia hạn là một commit có chủ đích, không phải việc tự động. Đổi `expired_at` của cả 5 mục sang một ngày mới gần (hai tuần là hợp lý), sửa ngày ở comment của `.trivyignore.yaml` và `backend.yml`, README backend và mục này; ghi lý do trong commit (ví dụ `build(image): extend the pebble Trivy exception to <ngày>`). Nếu thấy phải gia hạn nhiều lần, quay lại hướng đổi base image (distroless hoặc chiseled, thiết kế lại image của task 18 và kiểm lại AOT cache) hoặc xóa `pebble` khỏi image (chủ dự án quyết).
 4. Không thêm mục nào khác vào file ignore, không bỏ `ignore-unfixed` hay đổi mức độ, không chạy `apt-get upgrade` ở stage `extract`. CVE khác mới xuất hiện ở `pebble` hoặc nơi khác phải đọc từng cái và quyết riêng, vì file này được viết cho đúng 5 CVE đó.
 
-## 11. Quyết định còn mở (chờ chủ dự án)
+## 11. Quyết định của chủ dự án
 
-Câu 1 đến 4 đã được chủ dự án quyết ngày 22/12/2026 và đã vào code; câu 5 còn mở (code đang theo spec và có thể đổi bằng một thay đổi nhỏ, nêu ở mục 6).
+Hiện không có câu hỏi nào đang mở. Câu 1 đến 4 quyết ngày 22/12/2026, câu 5 chốt trong spec lát cắt trang sản phẩm ngày 24/12/2026. Tất cả đã vào code.
 
 | # | Câu hỏi | Hiện tại | Đổi bằng |
 |---|---|---|---|
@@ -273,10 +407,72 @@ Câu 1 đến 4 đã được chủ dự án quyết ngày 22/12/2026 và đã v
 | 2 | ~~Ngưỡng khóa đăng nhập~~ **Đã quyết:** 10 lần sai trong 30 phút (ngoại lệ cho IP tin cậy vẫn chưa có; hai IP khóa được một tài khoản, mục 4) | 5 lần theo cặp, 10 lần theo email, 30 phút | `oks.identity.login.*` |
 | 3 | ~~Có ghi audit các lần đăng nhập bị chặn và địa chỉ sai định dạng không~~ **Đã quyết:** có (spec 8.6: email đã nhập, không bao giờ mật khẩu) | Ghi với `reason` là `throttled` hoặc `malformed-email`; giá trị sai định dạng bị cắt còn 64 ký tự và bỏ ký tự điều khiển | `Login`, `EnteredAddress` |
 | 4 | ~~Base image và Trivy~~ **Đã quyết:** cách (b) và (c) bên dưới | `apt-get upgrade` ở stage chạy; ngoại lệ có hạn cho `pebble` đến 05/01/2027; cổng Trivy không nới | Mục 10, "Cổng Trivy và ngoại lệ pebble" |
-| 5 | Rate limit cho lời gọi render phía server của Next.js (mục 6, I-2): khóa riêng cho lời gọi nội bộ, hoặc Next.js chuyển tiếp địa chỉ khách và được khai trong `internal-proxies` | Chưa chọn; chưa có lời gọi nào từ storefront | Mục 6 |
+| 5 | ~~Rate limit cho lời gọi render phía server của Next.js~~ **Đã quyết (24/12/2026):** key nội bộ, không chuyển tiếp địa chỉ khách (trang ISR dựng một lần cho mọi khách nên không gắn với địa chỉ nào) | Miễn nhóm `public-read` cho request có key đúng | `OKS_INTERNAL_KEY`, mục 6 |
 
 **Câu hỏi 4, đã quyết (22/12/2026): làm (b) và (c).** Bốn cách đã đưa ra:
 - (a) Chờ `eclipse-temurin:25-jre` mới rồi chạy lại `image`: không chọn (không biết bao lâu).
 - (b) **Đã làm:** `apt-get update && apt-get upgrade` ở stage cuối của Dockerfile, kèm `ARG PACKAGE_UPGRADE_STAMP` làm mất cache (CI truyền ngày UTC): hết 6 lỗ hổng gói hệ điều hành. Cái giá: build không tái hiện được theo thời gian (cùng commit, hai ngày khác nhau có thể khác gói).
 - (c) **Đã làm:** `apps/backend/.trivyignore.yaml` có hạn dùng cho 5 lỗ hổng của `pebble`. Cái giá: sau 05/01/2027 cổng đỏ trở lại cho tới khi có người xem lại (mục 10).
 - (d) Đổi base image (distroless hoặc chiseled): không chọn; vẫn là hướng khi ngoại lệ phải gia hạn nhiều lần.
+
+## 12. Storefront
+
+Next.js chạy bằng `next start`, đọc mọi dữ liệu từ `api` trong mạng nội bộ. Không có database và không ghi gì ra đĩa.
+
+**Biến môi trường.** Thiếu hoặc sai thì server dừng ngay và nêu tên biến, không in giá trị.
+
+| Biến | Giá trị |
+|---|---|
+| `OKS_API_BASE_URL` | Địa chỉ `api` trong mạng nội bộ, ví dụ `http://api:8080`. Không đi qua Nginx |
+| `OKS_INTERNAL_KEY` | Giống của `api` |
+| `OKS_REVALIDATE_KEY` | Giống của `worker`, khác `OKS_INTERNAL_KEY` |
+| `SITE_URL` | Địa chỉ khách dùng, `https://...` ở production. Dùng cho canonical và JSON-LD |
+| `SITE_ENV` | `staging` hoặc `production`. **Phải có cả lúc build** |
+
+**Trước khi triển khai**
+
+- **Staging và production cần hai bản build.** Header `X-Robots-Tag: noindex` được ghi vào bản build theo `SITE_ENV`. Server từ chối chạy khi `SITE_ENV` lúc chạy không khớp với lúc build.
+- **`lib/page-cache.ts` phải có trong image.** Next.js nạp file này lúc chạy, không gộp nó vào bản build. Chưa có Dockerfile cho storefront, và chưa thử `output: "standalone"`.
+- **Nginx**, chi tiết ở [mục 6](#6-proxy-và-mạng). Chưa có file cấu hình trong repo; **không mở công khai khi thiếu một trong các việc này:**
+  - Viết lại `Cache-Control` ([cấu hình đã thử](#cache-control-của-trang-storefront)).
+  - Giới hạn tốc độ theo địa chỉ khách.
+  - Xóa `X-OKS-Internal-Key` khỏi request của khách và trả `404` cho `/internal/`.
+  - Trước khi có biểu mẫu báo giá: `nosniff` và `frame-ancestors 'self'`.
+- **Cảnh báo** khi job làm mới trang lỗi ([mục 8](#làm-mới-trang-sau-khi-sửa-sản-phẩm)).
+- **Khai địa chỉ từng instance** trong `OKS_STOREFRONT_ORIGINS` của `worker`. Sót một instance thì instance đó hiện nội dung cũ tới 1 giờ.
+- **Ảnh nằm trên CDN của Sapo.** Chuyển ảnh sang kho của mình và đổi địa chỉ trong dữ liệu **trước khi hủy Sapo**, nếu không mọi ảnh sản phẩm mất.
+
+**Bộ nhớ và tải.** Cache trang tối đa 256 MB, nhưng tiến trình dùng nhiều hơn. Đo ở máy dev 12 nhân ngày 24/12/2026, một instance, 60 giây, 50 kết nối, 10% slug lạ, 20 tag sản phẩm hết hạn mỗi giây:
+
+| | Kết quả |
+|---|---|
+| Request | 28.943 (482 mỗi giây), không có `5xx` hay `429` |
+| Trang đã cache | p50 36 ms, p95 50 ms |
+| Trang phải dựng | p50 348 ms, p95 469 ms |
+| Bộ nhớ storefront | 373 MB trước, 1.095 MB ngay sau, 681 MB sau 60 giây |
+| Bộ nhớ backend (`api` và `worker` chung, `-Xmx768m`) | 817 MB trước, 843 MB sau |
+
+Bảng trên đo khi không đặt giới hạn heap. **Đặt cho mỗi instance, với hai instance trên VPS 8 GB:**
+
+- `NODE_OPTIONS=--max-old-space-size=512`
+- Giới hạn bộ nhớ của container: 1,2 GB
+- Giữ cache trang ở 256 MB (`cacheMaxMemorySize`)
+
+Số đo để chọn, cùng ngày, với API giả, 637 sản phẩm, 50 kết nối:
+
+| `--max-old-space-size` | Bộ nhớ cao nhất | p95 |
+|---|---|---|
+| không đặt | 933 MB | 400 ms |
+| **512** | 807 MB | 440 ms |
+| 384 | 738 MB | 737 ms |
+
+Hai lần đo có tải khác nhau nên không so trực tiếp được với nhau. **Phải đo lại trên VPS** trước khi mở công khai, với dữ liệu và backend thật.
+
+**Khi backend ngừng**
+
+| Trang | Khách thấy |
+|---|---|
+| Đã có trong cache, kể cả quá hạn 1 giờ | Trang cũ, bình thường |
+| Chưa có trong cache, hoặc vừa bị làm mới | `500` với trang lỗi có số điện thoại, không bị cache |
+
+Khởi động lại storefront lúc backend ngừng thì cache trống, và mọi trang sản phẩm trả `500`. Đợi backend chạy lại rồi mới khởi động lại storefront.

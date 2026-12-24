@@ -6,10 +6,8 @@ import static vn.oks.jooq.identity.Tables.USER_ROLES;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
-import java.util.UUID;
 import java.util.stream.Collectors;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
@@ -26,15 +24,14 @@ import vn.oks.identity.domain.RoleCode;
 import vn.oks.identity.domain.User;
 import vn.oks.identity.domain.UserId;
 import vn.oks.jooq.identity.tables.records.UserRolesRecord;
+import vn.oks.platform.persistence.AdvisoryLock;
+import vn.oks.platform.persistence.AuditColumns;
 import vn.oks.platform.persistence.ChildRowsSynchronizer;
-import vn.oks.shared.error.DomainException;
-import vn.oks.shared.error.PlatformErrorCode;
+import vn.oks.platform.persistence.OptimisticLock;
+import vn.oks.platform.persistence.Utc;
 
 @Repository
 class JooqUserRepository implements UserRepository {
-
-    /** Key of the PostgreSQL advisory lock held while the first administrator is created. */
-    private static final long BOOTSTRAP_LOCK = 7_100_001;
 
     private final DSLContext dsl;
     private final Clock clock;
@@ -62,14 +59,12 @@ class JooqUserRepository implements UserRepository {
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void lockBootstrap() {
-        dsl.execute("select pg_advisory_xact_lock(?)", BOOTSTRAP_LOCK);
+        AdvisoryLock.BOOTSTRAP_ADMIN.acquire(dsl);
     }
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void insert(User user) {
-        OffsetDateTime now = atUtc(clock.instant());
-        UUID actor = CurrentActor.id();
         dsl.insertInto(USERS)
                 .set(USERS.ID, user.id().value())
                 .set(USERS.EMAIL, user.email().value())
@@ -78,11 +73,7 @@ class JooqUserRepository implements UserRepository {
                 .set(USERS.PASSWORD_CHANGE_REQUIRED, user.passwordChangeRequired())
                 .set(USERS.ENABLED, user.enabled())
                 .set(USERS.LAST_LOGIN_AT, lastLogin(user))
-                .set(USERS.VERSION, user.version())
-                .set(USERS.CREATED_AT, now)
-                .set(USERS.UPDATED_AT, now)
-                .set(USERS.CREATED_BY, actor)
-                .set(USERS.UPDATED_BY, actor)
+                .set(AuditColumns.ofInsert(USERS, user.version(), clock))
                 .execute();
         syncRoles(user);
     }
@@ -90,30 +81,24 @@ class JooqUserRepository implements UserRepository {
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void update(User user) {
-        // The version in the condition is the lock: of two changes made to the same reading, the second finds no row.
         int updated = dsl.update(USERS)
                 .set(USERS.EMAIL, user.email().value())
                 .set(USERS.DISPLAY_NAME, user.displayName())
                 .set(USERS.PASSWORD_HASH, user.passwordHash())
                 .set(USERS.PASSWORD_CHANGE_REQUIRED, user.passwordChangeRequired())
                 .set(USERS.ENABLED, user.enabled())
-                .set(USERS.VERSION, user.version() + 1)
-                .set(USERS.UPDATED_AT, atUtc(clock.instant()))
-                .set(USERS.UPDATED_BY, CurrentActor.id())
+                .set(AuditColumns.ofUpdate(USERS, user.version(), clock))
                 .where(USERS.ID.eq(user.id().value()))
                 .and(USERS.VERSION.eq(user.version()))
                 .execute();
-        if (updated == 0) {
-            throw new DomainException(
-                    PlatformErrorCode.PRECONDITION_FAILED, "The user was changed in the meantime; read it again");
-        }
+        OptimisticLock.requireUpdated(updated, "user");
         syncRoles(user);
     }
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void recordLogin(UserId id, Instant at) {
-        OffsetDateTime when = atUtc(at);
+        OffsetDateTime when = Utc.at(at);
         dsl.update(USERS)
                 .set(USERS.LAST_LOGIN_AT, when)
                 .where(USERS.ID.eq(id.value()))
@@ -175,10 +160,6 @@ class JooqUserRepository implements UserRepository {
 
     private static @Nullable OffsetDateTime lastLogin(User user) {
         Instant at = user.lastLoginAt();
-        return at == null ? null : atUtc(at);
-    }
-
-    private static OffsetDateTime atUtc(Instant instant) {
-        return instant.atOffset(ZoneOffset.UTC);
+        return at == null ? null : Utc.at(at);
     }
 }

@@ -1,5 +1,6 @@
 /**
- * Database setup: Flyway mode, jOOQ configuration and persistence helpers for write adapters.
+ * Database setup: Flyway mode, jOOQ configuration and persistence helpers for write adapters and
+ * the transactions of use cases.
  */
 @NullMarked
 @NamedInterface("persistence")

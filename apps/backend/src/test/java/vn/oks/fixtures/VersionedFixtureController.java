@@ -38,6 +38,7 @@ public class VersionedFixtureController {
 
     private static final long ADMIN_VERSION = 3;
     private static final long PUBLIC_VERSION = 7;
+    static final String STREAM = "/api/v1/admin/_fixtures/cache/stream";
     private static final int STREAM_SIZE = 64 * 1024;
 
     /** What an admin endpoint must never get away with: any shared cache may keep the response. */
@@ -92,7 +93,7 @@ public class VersionedFixtureController {
      * A streamed body is written on another thread, without passing through any response body advice. It is larger than
      * the server's response buffer, so the headers are sent while it is being written.
      */
-    @GetMapping("/api/v1/admin/_fixtures/cache/stream")
+    @GetMapping(STREAM)
     ResponseEntity<StreamingResponseBody> stream() {
         return ResponseEntity.ok().cacheControl(SHARED_CACHE).body(out -> out.write(new byte[STREAM_SIZE]));
     }

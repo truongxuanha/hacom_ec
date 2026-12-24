@@ -24,6 +24,7 @@
 		<springdoc.version>3.3.0</springdoc.version>
 		<uuid-creator.version>6.1.1</uuid-creator.version>
 		<mapstruct.version>1.6.3</mapstruct.version>
+		<jsoup.version>1.24.1</jsoup.version>
 		<bouncycastle.version>1.87</bouncycastle.version>
 		<bucket4j.version>8.23.0</bucket4j.version>
 		<jobrunr.version>9.1.1</jobrunr.version>
@@ -127,6 +128,13 @@
 			<groupId>org.mapstruct</groupId>
 			<artifactId>mapstruct</artifactId>
 			<version>${mapstruct.version}</version>
+		</dependency>
+
+		<!-- Cleans the HTML of product descriptions before it is stored; see catalog/adapter/out/html -->
+		<dependency>
+			<groupId>org.jsoup</groupId>
+			<artifactId>jsoup</artifactId>
+			<version>${jsoup.version}</version>
 		</dependency>
 
 		<!-- Development only: starts the services in docker-compose.yml when the app runs with the local profile -->
@@ -340,7 +348,7 @@
 					<flyway>
 						<locations>filesystem:${project.basedir}/src/main/resources/db/migration</locations>
 						<defaultSchema>platform</defaultSchema>
-						<schemas>platform,identity,jobrunr</schemas>
+						<schemas>platform,identity,routing,catalog,jobrunr</schemas>
 						<placeholders.app_role>oks_app</placeholders.app_role>
 						<!--
 							The codegen container has no app role; create it so GRANT statements succeed. It runs on every new connection,
@@ -359,6 +367,12 @@
 									</schema>
 									<schema>
 										<inputSchema>identity</inputSchema>
+									</schema>
+									<schema>
+										<inputSchema>routing</inputSchema>
+									</schema>
+									<schema>
+										<inputSchema>catalog</inputSchema>
 									</schema>
 								</schemata>
 								<excludes>flyway_schema_history</excludes>

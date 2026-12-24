@@ -88,6 +88,7 @@ public class ProblemResponses {
             case 404 -> PlatformErrorCode.NOT_FOUND;
             case 409 -> PlatformErrorCode.CONFLICT;
             case 412 -> PlatformErrorCode.PRECONDITION_FAILED;
+            case 413 -> PlatformErrorCode.CONTENT_TOO_LARGE;
             case 428 -> PlatformErrorCode.PRECONDITION_REQUIRED;
             case 429 -> PlatformErrorCode.RATE_LIMITED;
             case 503 -> PlatformErrorCode.SERVICE_UNAVAILABLE;

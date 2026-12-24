@@ -182,6 +182,9 @@ class ValkeyDownAtStartupTests {
         settings.put("OTEL_METRICS_URL", "http://127.0.0.1:1/v1/metrics");
         settings.put("jobrunr.dashboard.username", "test");
         settings.put("jobrunr.dashboard.password", "test");
+        // The prod worker asks for a storefront; nothing is refreshed here.
+        settings.put("OKS_STOREFRONT_ORIGINS", "http://localhost:1");
+        settings.put("OKS_REVALIDATE_KEY", "a-key-of-32-characters-for-tests");
         settings.put("server.port", "0");
         settings.put("management.server.port", "0");
         List<String> args = new ArrayList<>();

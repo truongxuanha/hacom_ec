@@ -23,7 +23,10 @@ import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import vn.oks.platform.web.ProblemResponses;
+import vn.oks.shared.runtime.Roles;
 
 /**
  * The rate limit filter and its own Valkey client. Own, because Bucket4j drives Lettuce directly, and because the limiter
@@ -36,6 +39,8 @@ import vn.oks.platform.web.ProblemResponses;
 class RateLimitConfiguration {
 
     private static final Logger log = LoggerFactory.getLogger(RateLimitConfiguration.class);
+
+    private static final Profiles PRODUCTION_API = Profiles.of("prod & " + Roles.API);
 
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(1);
     private static final Duration COMMAND_TIMEOUT = Duration.ofMillis(500);
@@ -75,14 +80,20 @@ class RateLimitConfiguration {
             RateLimitProperties properties,
             ObjectProvider<LettuceBasedProxyManager<byte[]>> proxyManager,
             ProblemResponses problems,
-            MeterRegistry meters) {
+            MeterRegistry meters,
+            Environment environment) {
         if (!properties.limiting()) {
             log.warn("Rate limiting is switched off (oks.platform.rate-limit.enabled=false): no request is counted or"
                     + " refused, login attempts included");
         }
+        if (properties.internalKey().isEmpty() && environment.acceptsProfiles(PRODUCTION_API)) {
+            log.warn("oks.platform.rate-limit.internal-key (OKS_INTERNAL_KEY) is not set: the storefront reads for all"
+                    + " visitors from one address and will be refused by the limit for public reads");
+        }
         FilterRegistrationBean<RateLimitFilter> registration = new FilterRegistrationBean<>(new RateLimitFilter(
                 properties.limiting(),
                 new RateLimitRoutes(properties.groups()),
+                new TrustedCaller(properties.internalKey()),
                 new RateLimitBuckets(proxyManager::getObject),
                 problems,
                 meters));

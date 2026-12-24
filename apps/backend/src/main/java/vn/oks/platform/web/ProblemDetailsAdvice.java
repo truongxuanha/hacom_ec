@@ -1,6 +1,7 @@
 package vn.oks.platform.web;
 
 import java.lang.annotation.Annotation;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -15,6 +16,9 @@ import org.springframework.core.MethodParameter;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.MergedAnnotation;
 import org.springframework.core.annotation.Order;
+import org.springframework.dao.DataAccessException;
+import org.springframework.dao.PessimisticLockingFailureException;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -41,6 +45,7 @@ import org.springframework.web.method.annotation.HandlerMethodValidationExceptio
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
+import vn.oks.platform.web.RequestBodyLimitFilter.BodyTooLargeException;
 import vn.oks.shared.error.DomainException;
 import vn.oks.shared.error.ErrorCode;
 import vn.oks.shared.error.PlatformErrorCode;
@@ -57,6 +62,8 @@ import vn.oks.shared.error.RetryableDomainException;
 class ProblemDetailsAdvice extends ResponseEntityExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(ProblemDetailsAdvice.class);
+
+    private static final Duration RETRY_LOST_WAIT_AFTER = Duration.ofSeconds(1);
 
     private final ProblemResponses problems;
 
@@ -115,6 +122,25 @@ class ProblemDetailsAdvice extends ResponseEntityExceptionHandler {
         throw ex;
     }
 
+    /**
+     * The database has ended a statement that waited too long for another transaction, or was part of a deadlock. The request
+     * was in order, and nothing is left of its transaction. Logged like any other server error, because a statement that is
+     * always too slow ends up here as well.
+     */
+    @ExceptionHandler({PessimisticLockingFailureException.class, QueryTimeoutException.class})
+    @Nullable
+    ResponseEntity<Object> handleLostWait(DataAccessException ex, WebRequest request) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.set(HttpHeaders.RETRY_AFTER, Long.toString(RETRY_LOST_WAIT_AFTER.toSeconds()));
+        return respond(
+                ex,
+                PlatformErrorCode.SERVICE_UNAVAILABLE,
+                HttpStatus.SERVICE_UNAVAILABLE,
+                "The data is busy with other work at the moment. Send the same request again.",
+                headers,
+                request);
+    }
+
     @ExceptionHandler(Exception.class)
     @Nullable
     ResponseEntity<Object> handleUnexpected(Exception ex, WebRequest request) {
@@ -164,6 +190,11 @@ class ProblemDetailsAdvice extends ResponseEntityExceptionHandler {
     @Override
     protected @Nullable ResponseEntity<Object> handleHttpMessageNotReadable(
             HttpMessageNotReadableException ex, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
+        for (Throwable cause = ex.getCause(); cause != null; cause = cause.getCause()) {
+            if (cause instanceof BodyTooLargeException tooLarge) {
+                return handleDomainException(tooLarge, request);
+            }
+        }
         // The exception message quotes parser internals and Java types, so it is not passed on.
         String detail = "The request body is missing or cannot be read.";
         return respond(ex, PlatformErrorCode.MALFORMED_REQUEST, status, detail, headers, request);

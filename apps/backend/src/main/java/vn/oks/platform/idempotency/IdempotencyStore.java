@@ -4,7 +4,6 @@ import static vn.oks.jooq.platform.Tables.IDEMPOTENCY_KEYS;
 
 import java.time.Duration;
 import java.time.Instant;
-import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -19,6 +18,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
+import vn.oks.platform.persistence.Utc;
 import vn.oks.shared.error.DomainException;
 import vn.oks.shared.error.PlatformErrorCode;
 import vn.oks.shared.error.RetryableDomainException;
@@ -120,7 +120,7 @@ public class IdempotencyStore {
                 .set(IDEMPOTENCY_KEYS.SCOPE, scope)
                 .set(IDEMPOTENCY_KEYS.REQUEST_HASH, requestHash)
                 .set(IDEMPOTENCY_KEYS.CREATED_AT, DSL.currentOffsetDateTime())
-                .set(IDEMPOTENCY_KEYS.EXPIRES_AT, expiresAt.atOffset(ZoneOffset.UTC))
+                .set(IDEMPOTENCY_KEYS.EXPIRES_AT, Utc.at(expiresAt))
                 .onConflict(IDEMPOTENCY_KEYS.SCOPE, IDEMPOTENCY_KEYS.KEY)
                 .doUpdate()
                 .set(IDEMPOTENCY_KEYS.REQUEST_HASH, DSL.excluded(IDEMPOTENCY_KEYS.REQUEST_HASH))
@@ -160,7 +160,7 @@ public class IdempotencyStore {
      */
     public int deleteExpired(Instant now) {
         return dsl.deleteFrom(IDEMPOTENCY_KEYS)
-                .where(IDEMPOTENCY_KEYS.EXPIRES_AT.lt(now.atOffset(ZoneOffset.UTC)))
+                .where(IDEMPOTENCY_KEYS.EXPIRES_AT.lt(Utc.at(now)))
                 .execute();
     }
 }

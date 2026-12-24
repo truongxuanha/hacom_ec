@@ -8,6 +8,8 @@ spring:
 jobrunr:
   background-job-server:
     enabled: true
+    # How often to look for new jobs: the shortest JobRunr allows with a database. An edited page is old for that long.
+    poll-interval-in-seconds: 5
     # Jobs running at once. A job may hold a DB connection while it runs, so keep this below the pool (DB_POOL_SIZE, 10).
     worker-count: ${JOBRUNR_WORKER_COUNT:5}
   dashboard:

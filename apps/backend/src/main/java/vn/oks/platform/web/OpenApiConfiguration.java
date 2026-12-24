@@ -11,14 +11,19 @@ import io.swagger.v3.oas.models.media.MediaType;
 import io.swagger.v3.oas.models.media.ObjectSchema;
 import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.media.StringSchema;
+import io.swagger.v3.oas.models.parameters.HeaderParameter;
 import io.swagger.v3.oas.models.responses.ApiResponse;
 import io.swagger.v3.oas.models.responses.ApiResponses;
 import io.swagger.v3.oas.models.servers.Server;
 import java.util.List;
 import org.springdoc.core.customizers.OpenApiCustomizer;
+import org.springdoc.core.customizers.ParameterCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import vn.oks.platform.web.http.IfMatch;
+import vn.oks.shared.money.Money;
 
 /**
  * How the API describes itself at {@code /v3/api-docs}, which is also the source of {@code @oks/api-client} (see
@@ -33,6 +38,7 @@ class OpenApiConfiguration {
 
     private static final String PROBLEM = "Problem";
     private static final String INVALID_FIELD = "InvalidField";
+    private static final String MONEY = Money.class.getSimpleName();
     private static final String SCHEMAS = "#/components/schemas/";
 
     /** The statuses the spec lists for errors (7.3). Others, such as 405 and 415, keep the same shape. */
@@ -63,6 +69,42 @@ class OpenApiConfiguration {
     @Bean
     OpenApiCustomizer errorResponsesCustomizer() {
         return OpenApiConfiguration::describeProblems;
+    }
+
+    /** Takes the place of what springdoc derives from the record: the JSON is written by a serializer it does not know. */
+    @Bean
+    OpenApiCustomizer moneySchemaCustomizer() {
+        return openApi -> {
+            Components components = openApi.getComponents();
+            if (components != null
+                    && components.getSchemas() != null
+                    && components.getSchemas().containsKey(MONEY)) {
+                components.addSchemas(MONEY, moneySchema());
+            }
+        };
+    }
+
+    /** {@link IfMatch} is read from a header, which springdoc cannot see: it would describe a query parameter. */
+    @Bean
+    ParameterCustomizer ifMatchCustomizer() {
+        return (parameter, method) -> method.getParameterType() == IfMatch.class
+                ? new HeaderParameter()
+                        .name(HttpHeaders.IF_MATCH)
+                        .required(true)
+                        .description("The ETag of the resource as the client has read it, quotes included.")
+                        .schema(new StringSchema())
+                : parameter;
+    }
+
+    private static Schema<?> moneySchema() {
+        return new ObjectSchema()
+                .addProperty(
+                        "amount",
+                        new StringSchema()
+                                .description(
+                                        "Plain decimal number. A string, because a JSON number loses digits in JavaScript."))
+                .addProperty("currency", new StringSchema().description("ISO 4217 code."))
+                .required(List.of("amount", "currency"));
     }
 
     private static void describeProblems(OpenAPI openApi) {

@@ -14,6 +14,7 @@ import java.util.Objects;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.convert.ApplicationConversionService;
@@ -39,6 +40,7 @@ class RateLimitSwitchTests {
 
     private static final String PROPERTY = "oks.platform.rate-limit.enabled";
     private static final String SWITCHED_OFF = "Rate limiting is switched off";
+    private static final String MISSING_KEY = "OKS_INTERNAL_KEY";
 
     private final WebApplicationContextRunner shipped = new WebApplicationContextRunner()
             .withInitializer(new ConfigDataApplicationContextInitializer())
@@ -68,6 +70,31 @@ class RateLimitSwitchTests {
         });
 
         assertThat(output).doesNotContain(SWITCHED_OFF);
+    }
+
+    /** Without the key all visitors of the storefront share the limit of one address. */
+    @Test
+    void aProductionApiWithoutTheKeyOfTheStorefrontSaysSoOnce(CapturedOutput output) {
+        shipped.withPropertyValues("spring.profiles.active=prod,api")
+                .run(context -> assertThat(context).hasNotFailed());
+
+        assertThat(output).containsOnlyOnce(MISSING_KEY).containsPattern("WARN.*" + MISSING_KEY);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "'prod,api', kX7v2-storefront-key-of-the-tests-Qp9",
+        "'prod,worker', ''",
+        "'local,api,worker', ''",
+    })
+    void nobodyElseIsToldAboutTheKey(String profiles, String key, CapturedOutput output) {
+        shipped.withPropertyValues("spring.profiles.active=" + profiles, "OKS_INTERNAL_KEY=" + key)
+                .run(context -> assertThat(context).hasNotFailed());
+
+        assertThat(output).doesNotContain(MISSING_KEY);
+        if (!key.isEmpty()) {
+            assertThat(output).doesNotContain(key);
+        }
     }
 
     @ParameterizedTest
@@ -109,7 +136,7 @@ class RateLimitSwitchTests {
         new ApplicationContextRunner()
                 .withUserConfiguration(Properties.class)
                 .run(context -> assertThat(context.getBean(RateLimitProperties.class))
-                        .hasToString("RateLimitProperties[enabled=true, groups=[]]"));
+                        .hasToString("RateLimitProperties[enabled=true, internalKey=not set, groups=[]]"));
     }
 
     /**

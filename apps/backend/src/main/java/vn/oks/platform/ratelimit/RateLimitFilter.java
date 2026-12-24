@@ -30,6 +30,7 @@ class RateLimitFilter extends OncePerRequestFilter {
 
     private final boolean limiting;
     private final RateLimitRoutes routes;
+    private final TrustedCaller trustedCaller;
     private final RateLimitBuckets buckets;
     private final ProblemResponses problems;
     private final MeterRegistry meters;
@@ -37,11 +38,13 @@ class RateLimitFilter extends OncePerRequestFilter {
     RateLimitFilter(
             boolean limiting,
             RateLimitRoutes routes,
+            TrustedCaller trustedCaller,
             RateLimitBuckets buckets,
             ProblemResponses problems,
             MeterRegistry meters) {
         this.limiting = limiting;
         this.routes = routes;
+        this.trustedCaller = trustedCaller;
         this.buckets = buckets;
         this.problems = problems;
         this.meters = meters;
@@ -57,7 +60,7 @@ class RateLimitFilter extends OncePerRequestFilter {
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
         RateLimitGroup group = routes.groupFor(request).orElse(null);
-        if (group == null) {
+        if (group == null || trustedCaller.isExempt(group, request)) {
             chain.doFilter(request, response);
             return;
         }

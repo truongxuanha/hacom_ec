@@ -1,0 +1,477 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: "OKS Inter";
+  src: url("../public/assets/inter-regular.woff2") format("woff2");
+  font-weight: 400 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "OKS Inter";
+  src: url("../public/assets/inter-bold.woff2") format("woff2");
+  font-weight: 600 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* The names are explained in README.md. Values: computed styles of the prototype's product page. */
+@theme {
+  /* Tailwind's own scales have near misses for all of these (text-sm, rounded-md, text-blue-600): without them, a class
+     that is not ours does nothing. */
+  --color-*: initial;
+  --text-*: initial;
+  --radius-*: initial;
+  --shadow-*: initial;
+  --breakpoint-*: initial;
+
+  --font-sans: "OKS Inter", Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+
+  --color-white: #fff;
+  --color-page: #f7f9fb;
+  --color-soft: #f3f7f9;
+  --color-line: #dfe6ec;
+  --color-line-strong: #bdcbd7;
+  --color-ink: #172c3d;
+  --color-heading: #173955;
+  --color-muted: #627887;
+  --color-brand: #0c70a8;
+  --color-brand-dark: #075589;
+  --color-action: #0c73af;
+  --color-action-dark: #075b91;
+  --color-outline: #13395a;
+  --color-outline-soft: #f2f7fb;
+  --color-outline-line: #6b93b6;
+  --color-accent: #ed671f;
+  --color-topbar: #edf3f7;
+  --color-topbar-ink: #516a7d;
+  --color-footer: #081e31;
+  --color-footer-ink: #adbed0;
+  --color-focus: #66b8ff;
+
+  /* Header and footer */
+  --color-company: #13365a;
+  --color-slogan: #697f91;
+  --color-search-line: #bfd3dc;
+  --color-search-focus: #0879b6;
+  --color-search-icon: #7894a6;
+  --color-menu-icon: #275d82;
+  --color-menu-hover: #edf4f9;
+  --color-footer-heading: #f3f7fb;
+  --color-footer-slogan: #9bb1c7;
+  --color-footer-note: #9fbbd1;
+  --color-footer-line: #ffffff24;
+
+  /* Forms and dialogs */
+  --color-field-line: #cfdde6;
+  --color-placeholder: #718598;
+  --color-hint: #6e8291;
+  --color-danger: #aa3333;
+  --color-control-hover: #e8f4fa;
+  --color-quantity: #28465c;
+  --color-quantity-line: #cbdce5;
+  --color-quantity-row-line: #d7e2ea;
+  --color-quantity-button: #486b80;
+  --color-quantity-button-soft: #f6f9fb;
+  --color-close: #345264;
+  --color-close-soft: #f0f4f6;
+
+  --color-notice: #eaf5fd;
+  --color-notice-line: #cee7f6;
+  --color-notice-ink: #245d7d;
+  --color-toast: #123b55;
+  --color-saved: #bd3657;
+  --color-saved-line: #efbcca;
+  --color-saved-soft: #fff1f3;
+
+  /* Product card */
+  --color-card-line: #e0e7ed;
+  --color-card-divider: #e8edf2;
+  --color-card-picture: #f3f6f8;
+  --color-card-picture-end: #fafbfd;
+  --color-card-brand: #65798d;
+  --color-card-title: #102e49;
+  --color-card-sku: #748596;
+  --color-card-sku-value: #506b84;
+  --color-card-price: #163754;
+  --color-card-action: #09669d;
+  --color-card-action-line: #b9d5e7;
+  --color-card-action-soft: #eef7fd;
+  --color-floating-icon: #7993a3;
+  --color-floating-line: #e3e9ef;
+  --color-floating-saved: #c93848;
+  --color-floating-saved-line: #f4cbd2;
+  --color-floating-saved-soft: #fff0f2;
+
+  /* Product page */
+  --color-meta: #61798a;
+  --color-meta-arrow: #94a5af;
+  --color-meta-dot: #a3b7c5;
+  --color-badge: #176a99;
+  --color-badge-line: #cce3f0;
+  --color-badge-soft: #eaf6fc;
+  --color-sku: #758b99;
+  --color-sku-value: #27465c;
+  --color-summary: #546b7a;
+  --color-price: #096b9e;
+  --color-price-note: #738996;
+  --color-price-line: #e8eef2;
+  --color-picture: #f6f8fa;
+  --color-picture-line: #e4ebef;
+  --color-picture-large: #f5f8fa;
+  --color-picture-badge: #526f81;
+  --color-picture-badge-line: #dce7ec;
+  --color-help: #f6fbfd;
+  --color-help-line: #dceaf1;
+  --color-help-title: #21485f;
+  --color-help-phone: #126d9d;
+  --color-help-icon: #176b96;
+  --color-help-icon-soft: #e7f2f8;
+  --color-help-button-line: #b6d6e7;
+  --color-jump-link: #647b8b;
+  --color-document: #24475c;
+  --color-document-icon: #176c9d;
+  --color-document-line: #8fbfda;
+  --color-document-soft: #f7fbfd;
+  --color-table-label: #617989;
+  --color-table-value: #29465b;
+  --color-table-line: #e2eaf0;
+  --color-table-divider: #e6edf1;
+
+  --text-11: 0.6875rem;
+  --text-12: 0.75rem;
+  --text-13: 0.8125rem;
+  --text-14: 0.875rem;
+  --text-15: 0.9375rem;
+  --text-16: 1rem;
+  --text-18: 1.125rem;
+  --text-21: 1.3125rem;
+  --text-25: 1.5625rem;
+
+  --tracking-control: -0.015em;
+
+  --radius-chip: 5px;
+  --radius-control: 7px;
+  --radius-field: 9px;
+  --radius-panel: 11px;
+  --radius-card: 12px;
+
+  --shadow-button: 0 3px 7px #0c73af15;
+  --shadow-button-hover: 0 5px 12px #096ba52b;
+  --shadow-card: 0 2px 8px #1a365407;
+  --shadow-menu: 0 15px 35px #07264027;
+  --shadow-top-edge: inset 0 1px #dde6ec;
+  --shadow-header: 0 1px #d9e4ec;
+  --shadow-search-focus: 0 0 0 3px #0c70a815;
+  --shadow-support: 0 7px 23px #142a4340;
+  --shadow-support-hover: 0 8px 25px #0c70a84a;
+  --shadow-floating: 0 1px 3px #15324b0b;
+  --shadow-picture-badge: 0 2px 10px #153d5d0a;
+  --shadow-dialog: 0 20px 90px #07192566;
+  --shadow-toast: 0 8px 40px #1637483d;
+
+  /* The prototype has max-width: 640, 900, 1000, 1150 and 1250 px; its narrow layout ends one pixel before these. */
+  --breakpoint-sm: 641px;
+  --breakpoint-md: 901px;
+  --breakpoint-lg: 1001px;
+  --breakpoint-xl: 1151px;
+  --breakpoint-2xl: 1251px;
+
+  --container-page: min(1360px, calc(100% - var(--page-gutter)));
+}
+
+/* Written into the class as a value: in older browsers (Chrome 112, Firefox 111, Safari 16.4) ::backdrop inherits no
+   variables. */
+@theme inline {
+  --color-backdrop: #102e4499;
+}
+
+@layer base {
+  :root {
+    --page-gutter: 28px;
+
+    @variant sm {
+      --page-gutter: 48px;
+    }
+
+    @variant 2xl {
+      --page-gutter: 64px;
+    }
+  }
+
+  /* Tailwind's reset gives borders the colour of the text. */
+  *,
+  ::before,
+  ::after {
+    border-color: var(--color-line);
+  }
+
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background: var(--color-page);
+    color: var(--color-ink);
+    line-height: 1.6;
+  }
+
+  /* Tailwind's reset takes these from the headings, the prototype has them everywhere. */
+  h1,
+  h2,
+  h3 {
+    font-weight: 700;
+    line-height: 1.22;
+    letter-spacing: -0.045em;
+  }
+
+  h2 {
+    line-height: 1.16;
+  }
+
+  h3 {
+    letter-spacing: -0.025em;
+  }
+
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+
+  :is(a, button, input, select, textarea, summary, [tabindex="0"]):focus-visible {
+    outline: 3px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation: none !important;
+      transition: none !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+/* Under its button, which may have scrolled sideways. `popover` is above everything, wherever it is in the document. */
+.category-menu {
+  inset: auto;
+  margin: 0;
+  max-height: calc(100dvh - 200px);
+
+  &:popover-open {
+    animation: drop-in 0.18s both;
+  }
+
+  /* Browsers without anchors: the header has a fixed height, and the page scrolls the menu with it. */
+  @supports not (top: anchor(bottom)) {
+    position: absolute;
+    top: 169px;
+    left: calc((100% - var(--container-page)) / 2);
+
+    @variant max-lg {
+      top: 161px;
+    }
+
+    @variant max-sm {
+      top: 190px;
+    }
+  }
+
+  @supports (top: anchor(bottom)) {
+    position-anchor: --category-menu-button;
+    top: calc(anchor(bottom) + 2px);
+    left: max(7px, anchor(left));
+  }
+}
+
+.category-menu-button {
+  anchor-name: --category-menu-button;
+}
+
+/*
+ * Chrome before 114, Firefox before 125 and Safari before 17, where the menu is a box like any other. After the rules
+ * above, which it replaces in part.
+ */
+@supports not selector(:popover-open) {
+  /* Chrome before 114 ignores the margins below, because both links lead into a box that scrolls. */
+  html:has(:is(.category-menu, .category-menu-link):target) {
+    scroll-padding-top: 200px;
+  }
+
+  .category-menu-button {
+    display: none;
+  }
+
+  .category-menu-link {
+    display: flex;
+    /* The page stays at its top when a link leads to the header. */
+    scroll-margin-top: 200px;
+  }
+
+  .category-menu {
+    display: none;
+    position: absolute;
+    top: calc(100% + 2px);
+    left: calc((100% - var(--container-page)) / 2);
+    scroll-margin-top: 200px;
+
+    &:target {
+      display: block;
+    }
+  }
+}
+
+@keyframes drop-in {
+  from {
+    opacity: 0.65;
+    transform: translateY(4px);
+  }
+}
+
+/* Moves without `transform`, inside which the message of a dialog would not be placed by the window. */
+@keyframes dialog-in {
+  from {
+    opacity: 0.65;
+    top: 8px;
+  }
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+}
+
+/*
+ * The description of a product: HTML of the backend, which lets through exactly the elements named here (spec,
+ * section 6), without classes.
+ */
+.description {
+  margin-top: 16px;
+  color: #384f60;
+  font-size: var(--text-15);
+  line-height: 1.76;
+  overflow-wrap: anywhere;
+
+  @variant max-sm {
+    font-size: var(--text-14);
+  }
+
+  :is(h2, h3, h4) {
+    margin: 16px 0 7px;
+    color: #21475e;
+    font-size: var(--text-16);
+    font-weight: 700;
+    line-height: 1.22;
+    letter-spacing: 0;
+  }
+
+  h2 {
+    font-size: var(--text-18);
+  }
+
+  h4 {
+    font-size: var(--text-15);
+  }
+
+  p {
+    margin: 7px 0 12px;
+    color: #405b6c;
+  }
+
+  :is(ul, ol) {
+    margin: 8px 0 12px;
+    padding-left: 22px;
+  }
+
+  ul {
+    list-style: disc;
+  }
+
+  ol {
+    list-style: decimal;
+  }
+
+  li {
+    padding: 2px 0;
+  }
+
+  strong {
+    font-weight: 700;
+  }
+
+  em {
+    font-style: italic;
+  }
+
+  /* Without a line height of their own they would push lines apart. */
+  :is(sub, sup) {
+    line-height: 0;
+  }
+
+  a {
+    color: var(--color-brand);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+
+    &:hover {
+      color: var(--color-brand-dark);
+    }
+  }
+
+  img {
+    display: inline-block;
+    height: auto;
+    border-radius: var(--radius-control);
+  }
+
+  /* Put around each table by lib/description.ts, so that one that is too wide scrolls by itself. */
+  div {
+    width: fit-content;
+    max-width: 100%;
+    margin: 12px 0;
+    overflow-x: auto;
+  }
+
+  table table {
+    margin: 12px 0;
+  }
+
+  table {
+    border-collapse: collapse;
+    font-size: var(--text-13);
+    line-height: 1.55;
+  }
+
+  caption {
+    padding-bottom: 7px;
+    color: var(--color-muted);
+    text-align: left;
+  }
+
+  :is(th, td) {
+    padding: 8px 12px;
+    border: 1px solid var(--color-table-line);
+    text-align: left;
+    vertical-align: top;
+    /* Columns as narrow as their longest word, not as one letter. */
+    overflow-wrap: normal;
+  }
+
+  th {
+    background: var(--color-soft);
+    color: var(--color-table-value);
+    font-weight: 650;
+  }
+
+  :is(th, td) p {
+    margin: 0;
+  }
+
+  > :first-child {
+    margin-top: 0;
+  }
+}

@@ -1,9 +1,9 @@
 # OKS VIỆT NAM — TỔNG QUAN DỰ ÁN WEBSITE
 
-**Ngày cập nhật:** 19/12/2026  
+**Ngày cập nhật:** 24/12/2026  
 **Website hiện tại:** https://www.oks.com.vn/  
 **Bản thiết kế thử nghiệm:** https://oks-vietnam-next.th-nh-b-i-th-8627.chatgpt.site  
-**Trạng thái:** UI/UX prototype đã được chỉnh sửa qua nhiều vòng; kiến trúc triển khai thực tế đang ở giai đoạn đề xuất.  
+**Trạng thái:** đang làm giai đoạn 1; nền móng backend và lát cắt trang sản phẩm đã xong ở máy dev, chưa triển khai (mục 10).  
 **Thiết kế kỹ thuật chi tiết:** [docs/technical-design.md](docs/technical-design.md)
 
 ## 1. Bối cảnh và mục tiêu
@@ -24,7 +24,7 @@ OKS định hướng **B2B / yêu cầu báo giá (RFQ)**. Giai đoạn 1: giỏ
 
 ## 2. Trạng thái thiết kế hiện tại
 
-Bản prototype hiện sử dụng HTML/CSS/JavaScript, dữ liệu mẫu và trạng thái lưu trong trình duyệt. Đây **chưa phải hệ thống production**, chưa có cơ sở dữ liệu backend, kết nối Sapo hoặc quy trình AI chạy nền thực sự. Không sử dụng dữ liệu cá nhân thật trên bản demo.
+Bản prototype (`OKS_NextJS_Components`) sử dụng HTML/CSS/JavaScript, dữ liệu mẫu và trạng thái lưu trong trình duyệt. Đây **chưa phải hệ thống production**, chưa có cơ sở dữ liệu backend, kết nối Sapo hoặc quy trình AI chạy nền thực sự. Không sử dụng dữ liệu cá nhân thật trên bản demo.
 
 ### UI/UX đã thống nhất
 
@@ -50,15 +50,15 @@ Hệ thống được thiết kế để **tối ưu hiệu năng và mở rộn
 | Thành phần | Công nghệ / phương án |
 |---|---|
 | Website khách hàng | Next.js App Router, TypeScript |
-| UI | Tailwind CSS hoặc CSS modules; component tùy biến dựa trên prototype |
+| UI | Tailwind CSS 4, token và component lấy theo prototype |
 | Admin CMS | React SPA (Vite + TypeScript + Refine + Ant Design), **đã chốt**; Nginx phục vụ file tĩnh |
 | Backend nghiệp vụ | Java 25 LTS (virtual threads), Spring Boot 4.x, Spring Modulith; một codebase chạy ba vai trò `api`, `worker` và `migrate` (chạy Flyway rồi thoát) |
 | ORM / truy cập dữ liệu | jOOQ (sinh code từ schema, SQL tường minh); không dùng JPA/Hibernate |
 | Database | PostgreSQL 18, Flyway migration; mỗi module một schema, hai user DB (`oks_migrator` chạy DDL, `oks_app` chỉ có DML) |
 | Bảo mật | Spring Security, phân quyền theo vai trò |
 | API | REST API, OpenAPI |
-| Cache | Cloudflare (gói Free) cache HTML, purge theo URL và theo tag cho thay đổi lan rộng; Next.js ISR với cache handler Redis; Caffeine (L1) + Redis (L2) phía Java |
-| Redis | Session admin, rate limit, cache L2, cache dùng chung giữa các instance Next.js. Dự án dùng Valkey 9.2 (tương thích Redis, license BSD) |
+| Cache | Cloudflare (gói Free) cache HTML, purge theo URL và theo tag cho thay đổi lan rộng; Next.js ISR, cache trong bộ nhớ từng instance; Caffeine (L1) + Redis (L2) phía Java |
+| Redis | Session admin, rate limit, cache L2; sau này cả cache chung của các instance Next.js. Dự án dùng Valkey 9.2 (tương thích Redis, license BSD) |
 | Tìm kiếm | Meilisearch cho storefront (tìm tức thì, chịu sai chính tả, facet); PostgreSQL pg_trgm làm fallback và cho admin |
 | AI (giai đoạn 2) | Spring AI hoặc OpenAI Java SDK |
 | Tác vụ nền | JobRunr trên PostgreSQL; job được tạo trong cùng transaction với dữ liệu nghiệp vụ và chạy ở vai trò `worker` (không dùng Event Publication Registry) |
@@ -81,9 +81,8 @@ flowchart TD
     NG -->|/admin/*| ADM[Admin SPA tĩnh]
     NG -->|/api/*| API[Spring Boot - api × N]
     WEB -->|mạng nội bộ| API
-    WEB --> RD[(Redis)]
     API --> DB[(PostgreSQL)]
-    API --> RD
+    API --> RD[(Redis)]
     API --> MS[(Meilisearch)]
     API --> MEDIA[(Object Storage: R2 / S3)]
     WK[Spring Boot - worker × M] --> DB
@@ -115,12 +114,14 @@ hacom_ec/
 │   │       ├── content/      # bài viết, trang tĩnh, banner, trang chủ
 │   │       ├── quotation/    # RFQ, công ty, liên hệ
 │   │       ├── ordering/     # giỏ hàng, đơn hàng (giai đoạn sau)
+│   │       ├── routing/      # slug duy nhất toàn site, slug cũ chuyển hướng
 │   │       ├── search/       # Meilisearch + fallback PostgreSQL
 │   │       ├── media/
 │   │       ├── identity/     # tài khoản admin, phân quyền, audit
 │   │       ├── notification/
 │   │       ├── delivery/     # revalidate Next.js, purge Cloudflare
-│   │       ├── migration/
+│   │       ├── migration/    # nhập danh mục và sản phẩm từ file
+│   │       ├── platform/     # hạ tầng kỹ thuật dùng chung
 │   │       └── shared/
 │   └── packages/
 │       └── api-client/       # TypeScript client sinh từ OpenAPI
@@ -129,7 +130,7 @@ hacom_ec/
 │   ├── docker/
 │   ├── monitoring/
 │   └── backup/
-├── tests/                    # k6 (tải), Playwright (E2E)
+├── tests/                    # k6 (tải); Playwright nằm trong apps/storefront/e2e
 ├── docs/
 │   ├── technical-design.md
 │   └── adr/
@@ -179,7 +180,7 @@ Các nhóm bảng chính:
 | Trang chủ | home_sections, home_section_items, banners |
 | AI | ai_jobs, content_sources, content_reviews, publication_schedules |
 | Hệ thống | users, roles, permissions, audit_log, idempotency_keys, bảng của JobRunr (mỗi module một schema PostgreSQL) |
-| Định tuyến/SEO | slugs (slug duy nhất toàn site → loại trang + id), url_redirects |
+| Định tuyến/SEO | slugs (slug duy nhất toàn site → loại trang + id; slug cũ ở cùng bảng và chuyển hướng tới slug hiện tại) |
 | Read model | Bảng denormalize cho từng trang storefront (ví dụ product_page_view) |
 | Migration | import_batches, import_errors, source_id_mappings |
 
@@ -201,7 +202,7 @@ Các thực thể dùng khóa nội bộ ổn định; lưu source ID từ Sapo 
 
 | Loại trang | Chiến lược |
 |---|---|
-| Home, danh mục, sản phẩm, bài viết công khai | SSG/ISR theo tag; chuẩn bị trước trang phổ biến, tạo theo yêu cầu phần còn lại; cache thêm ở Cloudflare kèm header `Cache-Tag` |
+| Home, danh mục, sản phẩm, bài viết công khai | ISR theo tag: dựng ở lượt xem đầu, giữ tối đa 1 giờ; cache thêm ở Cloudflare |
 | Trang giới thiệu, chính sách | SSG |
 | Kết quả tìm kiếm và filter tùy query | SSR hoặc client gọi API từ trang đã render; giới hạn cache theo query |
 | Yêu cầu báo giá, tài khoản, admin | Dynamic/CSR; dữ liệu riêng tư không được CDN cache |
@@ -239,11 +240,11 @@ Không render động toàn bộ website ở mọi request. Không lưu dữ li�
 | TTFB HTML có cache ở edge (p75) | ≤ 100 ms |
 | API đọc công khai (p95, server) | ≤ 100 ms |
 | Gợi ý tìm kiếm (p95, server) | ≤ 50 ms |
-| JS storefront mỗi trang | ≤ 120 KB gzip |
+| JS storefront mỗi trang | ≤ 165 KB gzip (chủ dự án chốt 24/12/2026) |
 | Tỷ lệ cache hit HTML ở edge | ≥ 90% |
 | Kiểm thử tải | Chịu gấp 10 lần lưu lượng đỉnh dự kiến, không lỗi, p95 trong ngân sách |
 
-Đây là mục tiêu, chưa phải kết quả đo. CI chặn PR vượt ngân sách; đo thật trên mobile, mạng thực tế và kiểm thử tải với dữ liệu import thực.
+Đây là mục tiêu, chưa phải kết quả đo. CI báo lỗi khi JavaScript hoặc Lighthouse vượt ngân sách; đo thật trên mobile, mạng thực tế và kiểm thử tải với dữ liệu import thực.
 
 ### 6.3. Tối ưu chuyển đổi và giảm bỏ trang
 
@@ -344,7 +345,17 @@ Thứ tự: **dữ liệu và backend trước, storefront trước admin**. Sto
 | 4. Admin | 7–10 | Theo thứ tự: đăng nhập/phân quyền + hộp thư RFQ (bắt buộc trước go-live) → sản phẩm, danh mục, ảnh → bài viết, trang tĩnh, banner, trang chủ → import/export, audit log |
 | 5. QA, kiểm thử tải và go-live | 4–8 | Import phần chênh lệch cuối, đối soát, UAT, backup/restore, rollback, chuyển DNS |
 
-**Trạng thái (24/12/2026):** nền móng backend (`apps/backend`) đã dựng và qua build kiểm tra: Spring Boot 4.2, Java 25, Spring Modulith, jOOQ, schema theo module, Flyway chạy bằng vai trò `migrate`, lỗi RFC 9457, `ETag`/`If-Match`, idempotency, rate limit, job JobRunr tạo trong cùng transaction, cache hai tầng, OpenTelemetry, module `identity` (đăng nhập, đổi mật khẩu, audit log), `@oks/api-client`, image có AOT cache và CI. Chưa có schema và API nghiệp vụ nào (catalog, content, quotation...). Bước 0: đã kiểm kê xong URL công khai của site Sapo (24/12/2026, xem `docs/baseline/`); còn thiếu export dữ liệu Sapo và export GA/Search Console, cần có trước khi thiết kế schema sản phẩm.
+**Trạng thái (24/12/2026):**
+
+- **Bước 0:** đã kiểm kê URL công khai của site Sapo ([docs/baseline](docs/baseline/README.md)). Còn thiếu export dữ liệu Sapo và export GA/Search Console.
+- **Bước 1, đã xong ở máy dev:** nền móng backend, và lát cắt trang sản phẩm đi qua mọi tầng: schema → nhập từ file → API → trang Next.js → sửa qua API admin → trang tự đổi. Đo 10 lần sửa: trung vị 2,96 giây, chậm nhất 4,96 giây.
+- **Bước 1, còn lại:**
+  - Đọc file export của Sapo. Hiện nhập từ một file JSON trung gian, dữ liệu dev lấy từ 63 trang công khai.
+  - Purge Cloudflare mới thử với server giả.
+  - Chưa có Compose production, Nginx và monitoring.
+- **Chưa đạt:** LCP ≤ 2,0 s ở trang có ảnh thật nặng (tới 3,53 s ở máy dev). Cần ảnh thu nhỏ của lát cắt `media`.
+- **Chưa có:** gửi yêu cầu báo giá (giỏ chỉ lưu trên trình duyệt), trang danh mục, tìm kiếm, bài viết, trang chủ, giao diện admin.
+- **Trước khi hủy Sapo** phải chuyển ảnh sang kho của mình: trang đang dùng thẳng ảnh trên CDN của Sapo.
 
 **Tổng giai đoạn 1: khoảng 7–11 tuần** cho một lập trình viên. So với ước lượng trước, phần hiệu năng/scale (Meilisearch, cache ở edge, monitoring, kiểm thử tải) thêm khoảng 1–2 tuần, còn AI Content Studio chuyển sang giai đoạn 2. Một số việc có thể song song nếu có thêm nhân sự.
 

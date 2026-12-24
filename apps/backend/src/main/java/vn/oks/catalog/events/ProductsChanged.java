@@ -1,0 +1,38 @@
+package vn.oks.catalog.events;
+
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * The public pages of these products are different now, or are there or gone. Published in the transaction of the change; one
+ * event for a whole import batch.
+ */
+public record ProductsChanged(List<Change> changes) {
+
+    public ProductsChanged {
+        changes = List.copyOf(changes);
+    }
+
+    /**
+     * @param slugs the addresses that answer differently now: the current slug, and every former one as well when the slug
+     *     or the visibility of the product has changed
+     * @param categoryIds the categories whose lists of products are different now: the primary category before and after when
+     *     the product came, went or moved, or has another card or brand; empty when only its own page has changed
+     */
+    public record Change(UUID productId, Set<String> slugs, Set<UUID> categoryIds) {
+
+        public Change {
+            slugs = Set.copyOf(slugs);
+            categoryIds = Set.copyOf(categoryIds);
+        }
+
+        /** With these slugs in addition. */
+        public Change withSlugs(Set<String> more) {
+            Set<String> all = new HashSet<>(slugs);
+            all.addAll(more);
+            return new Change(productId, all, categoryIds);
+        }
+    }
+}

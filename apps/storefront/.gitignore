@@ -1,0 +1,8 @@
+next-env.d.ts
+*.tsbuildinfo
+# The copy of the application that the tests build (tests/production, e2e)
+/.production-test/
+# Traces of failed browser tests
+/.playwright/
+# Reports of scripts/check-lighthouse.mjs
+/.lighthouse/

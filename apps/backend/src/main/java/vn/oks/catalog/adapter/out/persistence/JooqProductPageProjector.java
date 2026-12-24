@@ -1,0 +1,260 @@
+package vn.oks.catalog.adapter.out.persistence;
+
+import static vn.oks.jooq.catalog.Sequences.PRODUCT_PAGE_REVISION;
+import static vn.oks.jooq.catalog.Tables.BRANDS;
+import static vn.oks.jooq.catalog.Tables.PRODUCTS;
+import static vn.oks.jooq.catalog.Tables.PRODUCT_PAGE_VIEW;
+
+import java.time.Clock;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+import org.jooq.Condition;
+import org.jooq.DSLContext;
+import org.jooq.JSONB;
+import org.jooq.impl.DSL;
+import org.jspecify.annotations.Nullable;
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import vn.oks.catalog.application.ProductCardView;
+import vn.oks.catalog.application.ProductPageView;
+import vn.oks.catalog.application.port.out.ProductPageProjector;
+import vn.oks.catalog.domain.Brand;
+import vn.oks.catalog.domain.BrandId;
+import vn.oks.catalog.domain.CategoryId;
+import vn.oks.catalog.domain.Product;
+import vn.oks.catalog.domain.ProductId;
+import vn.oks.catalog.domain.ProductStatus;
+import vn.oks.catalog.events.ProductsChanged.Change;
+import vn.oks.jooq.catalog.tables.records.ProductPageViewRecord;
+import vn.oks.platform.persistence.Utc;
+
+@Repository
+class JooqProductPageProjector implements ProductPageProjector {
+
+    /** How many products are in memory at a time; a description alone can have 200,000 characters. */
+    private static final int CHUNK = 100;
+
+    private final DSLContext dsl;
+    private final Clock clock;
+    private final JsonMapper json;
+
+    JooqProductPageProjector(DSLContext dsl, Clock clock, JsonMapper json) {
+        this.dsl = dsl;
+        this.clock = clock;
+        this.json = json;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<Change> rebuild(Collection<ProductId> products) {
+        return rebuildInChunks(products.stream().map(ProductId::value).collect(Collectors.toSet()));
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<Change> rebuildOfBrands(Collection<BrandId> brands) {
+        return rebuildPublished(
+                PRODUCTS.BRAND_ID.in(brands.stream().map(BrandId::value).toList()));
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<Change> rebuildOfCategories(Collection<CategoryId> categories) {
+        List<UUID> changed = categories.stream().map(CategoryId::value).toList();
+        return rebuildPublished(PRODUCTS.PRIMARY_CATEGORY_ID.in(CategoryTree.below(dsl, changed)));
+    }
+
+    private List<Change> rebuildPublished(Condition condition) {
+        return rebuildInChunks(dsl.select(PRODUCTS.ID)
+                .from(PRODUCTS)
+                .where(condition)
+                .and(PRODUCTS.STATUS.eq(ProductStatus.PUBLISHED.name()))
+                .fetchSet(PRODUCTS.ID));
+    }
+
+    private List<Change> rebuildInChunks(Set<UUID> ids) {
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        TaxonomyLock.forProductChange(dsl);
+        // The same order in every rebuild, so that two of them wait for each other instead of ending in a deadlock.
+        // The order of the writes before it is up to the caller: see ProductRepository.
+        List<UUID> ordered = ids.stream().sorted().toList();
+        List<Change> changes = new ArrayList<>();
+        for (int start = 0; start < ordered.size(); start += CHUNK) {
+            changes.addAll(rebuildChunk(ordered.subList(start, Math.min(start + CHUNK, ordered.size()))));
+        }
+        return changes;
+    }
+
+    private List<Change> rebuildChunk(List<UUID> ids) {
+        lock(ids);
+        List<Product> products = ProductRows.fetch(dsl, json, PRODUCTS.ID.in(ids));
+        Map<UUID, ProductPageViewRecord> stored = dsl.selectFrom(PRODUCT_PAGE_VIEW)
+                .where(PRODUCT_PAGE_VIEW.PRODUCT_ID.in(ids))
+                .fetchMap(PRODUCT_PAGE_VIEW.PRODUCT_ID);
+        Map<UUID, Brand> brands = brandsOf(products);
+        CategoryTree categories = categoriesOf(products);
+
+        List<ProductPageViewRecord> toStore = new ArrayList<>();
+        List<UUID> toDelete = new ArrayList<>();
+        List<Change> changes = new ArrayList<>();
+        for (Product product : products) {
+            ProductPageViewRecord before = stored.get(product.id().value());
+            ProductPageViewRecord wanted = product.published() ? pageRow(product, brands, categories) : null;
+            if (wanted != null) {
+                if (before != null && sameContent(before, wanted)) {
+                    continue;
+                }
+                toStore.add(wanted);
+            } else if (before != null) {
+                toDelete.add(before.getProductId());
+            } else {
+                continue;
+            }
+            changes.add(change(product, before, wanted));
+        }
+        store(toStore);
+        delete(toDelete);
+        return changes;
+    }
+
+    /**
+     * On its own, before anything is read: a statement that had to wait for a row lock still sees the other tables as they
+     * were when it started.
+     */
+    private void lock(List<UUID> ids) {
+        dsl.select(PRODUCTS.ID)
+                .from(PRODUCTS)
+                .where(PRODUCTS.ID.in(ids))
+                .orderBy(PRODUCTS.ID)
+                .forNoKeyUpdate()
+                .execute();
+    }
+
+    private Map<UUID, Brand> brandsOf(List<Product> products) {
+        Set<UUID> ids = products.stream()
+                .map(product -> product.content().brandId())
+                .filter(Objects::nonNull)
+                .map(BrandId::value)
+                .collect(Collectors.toSet());
+        return dsl.selectFrom(BRANDS).where(BRANDS.ID.in(ids)).fetchMap(BRANDS.ID, JooqTaxonomyRepository::toDomain);
+    }
+
+    private CategoryTree categoriesOf(List<Product> products) {
+        Set<UUID> ids = products.stream()
+                .map(product -> product.content().primaryCategoryId())
+                .filter(Objects::nonNull)
+                .map(CategoryId::value)
+                .collect(Collectors.toSet());
+        return CategoryTree.above(dsl, ids);
+    }
+
+    private ProductPageViewRecord pageRow(Product product, Map<UUID, Brand> brands, CategoryTree categories) {
+        BrandId brand = product.content().brandId();
+        CategoryId primary = product.content().primaryCategoryId();
+        ProductPageView page = ProductPageView.of(
+                product, brand == null ? null : brands.get(brand.value()), categories.pathTo(primary));
+        ProductPageViewRecord row = new ProductPageViewRecord();
+        row.setProductId(product.id().value());
+        row.setSlug(product.content().slug());
+        row.setPrimaryCategoryId(primary == null ? null : primary.value());
+        row.setBrandId(brand == null ? null : brand.value());
+        row.setCard(JSONB.valueOf(json.writeValueAsString(ProductCardView.of(page))));
+        row.setPage(JSONB.valueOf(json.writeValueAsString(page)));
+        return row;
+    }
+
+    /** The slug is in the page as well. */
+    private boolean sameContent(ProductPageViewRecord one, ProductPageViewRecord other) {
+        return tree(one.getPage()).equals(tree(other.getPage())) && sameInLists(one, other);
+    }
+
+    /**
+     * Whether the related products of other pages stay as they are: what they show of this one is its card, and they are
+     * chosen and ordered by category, brand and id (see {@code JooqProductPages.findRelated}).
+     */
+    private boolean sameInLists(ProductPageViewRecord one, ProductPageViewRecord other) {
+        return Objects.equals(one.getPrimaryCategoryId(), other.getPrimaryCategoryId())
+                && Objects.equals(one.getBrandId(), other.getBrandId())
+                && tree(one.getCard()).equals(tree(other.getCard()));
+    }
+
+    /** PostgreSQL gives jsonb back with other spaces and another order of the fields. */
+    private JsonNode tree(JSONB stored) {
+        return json.readTree(stored.data());
+    }
+
+    /**
+     * @param before the stored page, or null when there was none
+     * @param after the page there is now, or null when there is none
+     */
+    private Change change(
+            Product product, @Nullable ProductPageViewRecord before, @Nullable ProductPageViewRecord after) {
+        Set<String> slugs = new HashSet<>(Set.of(product.content().slug()));
+        if (before != null) {
+            slugs.add(before.getSlug());
+        }
+        Set<UUID> categoryIds = before != null && after != null && sameInLists(before, after)
+                ? Set.of()
+                : Stream.of(Optional.ofNullable(before), Optional.ofNullable(after))
+                        .flatMap(Optional::stream)
+                        .map(ProductPageViewRecord::getPrimaryCategoryId)
+                        .filter(Objects::nonNull)
+                        .collect(Collectors.toSet());
+        return new Change(product.id().value(), slugs, categoryIds);
+    }
+
+    private void store(List<ProductPageViewRecord> rows) {
+        if (rows.isEmpty()) {
+            return;
+        }
+        OffsetDateTime now = Utc.now(clock);
+        var insert = dsl.insertInto(
+                PRODUCT_PAGE_VIEW,
+                PRODUCT_PAGE_VIEW.PRODUCT_ID,
+                PRODUCT_PAGE_VIEW.SLUG,
+                PRODUCT_PAGE_VIEW.PRIMARY_CATEGORY_ID,
+                PRODUCT_PAGE_VIEW.BRAND_ID,
+                PRODUCT_PAGE_VIEW.CARD,
+                PRODUCT_PAGE_VIEW.PAGE,
+                PRODUCT_PAGE_VIEW.REVISION,
+                PRODUCT_PAGE_VIEW.UPDATED_AT);
+        for (ProductPageViewRecord row : rows) {
+            insert = insert.values(
+                    DSL.val(row.getProductId()),
+                    DSL.val(row.getSlug()),
+                    DSL.val(row.getPrimaryCategoryId(), PRODUCT_PAGE_VIEW.PRIMARY_CATEGORY_ID),
+                    DSL.val(row.getBrandId(), PRODUCT_PAGE_VIEW.BRAND_ID),
+                    DSL.val(row.getCard()),
+                    DSL.val(row.getPage()),
+                    PRODUCT_PAGE_REVISION.nextval(),
+                    DSL.val(now));
+        }
+        insert.onConflict(PRODUCT_PAGE_VIEW.PRODUCT_ID)
+                .doUpdate()
+                .setNonPrimaryKeyToExcluded()
+                .execute();
+    }
+
+    private void delete(List<UUID> ids) {
+        if (!ids.isEmpty()) {
+            dsl.deleteFrom(PRODUCT_PAGE_VIEW)
+                    .where(PRODUCT_PAGE_VIEW.PRODUCT_ID.in(ids))
+                    .execute();
+        }
+    }
+}

@@ -102,6 +102,18 @@ class WebSecurityTests {
                 mvc.perform(get(URI.create("/api/v1/%61dmin/_fixtures/versioned/1"))), 401, "platform.unauthenticated");
     }
 
+    /** The key of the storefront (rate limit) is for servers: no page may be told that it can send the header. */
+    @Test
+    void browsersAreNotToldThatTheyMaySendTheInternalKey() throws Exception {
+        mvc.perform(request(HttpMethod.OPTIONS, PUBLIC)
+                        .header("Origin", "https://elsewhere.example")
+                        .header("Access-Control-Request-Method", "GET")
+                        .header("Access-Control-Request-Headers", "X-OKS-Internal-Key"))
+                .andExpect(status().isForbidden())
+                .andExpect(header().doesNotExist("Access-Control-Allow-Origin"))
+                .andExpect(header().doesNotExist("Access-Control-Allow-Headers"));
+    }
+
     @Test
     void unauthenticatedAuthRequestReturns401() throws Exception {
         expectProblem(mvc.perform(get("/api/v1/auth/me")), 401, "platform.unauthenticated");

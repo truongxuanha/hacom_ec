@@ -11,6 +11,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 import org.springframework.boot.convert.DurationUnit;
 import org.springframework.validation.annotation.Validated;
+import vn.oks.platform.security.Secrets;
 
 /**
  * Settings of the identity module ({@code oks.identity.*}). The idle time of a session, {@code oks.identity.session}, is
@@ -64,8 +65,7 @@ public record IdentityProperties(
         /** Without the password: this ends up in logs and diagnostics. */
         @Override
         public String toString() {
-            return "Bootstrap[email=" + email + ", password=" + (password == null ? "not set" : "hidden") + ", name="
-                    + name + "]";
+            return "Bootstrap[email=" + email + ", password=" + Secrets.masked(password) + ", name=" + name + "]";
         }
 
         /**
