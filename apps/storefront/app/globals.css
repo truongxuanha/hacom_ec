@@ -2,7 +2,7 @@
 
 @font-face {
   font-family: "OKS Inter";
-  src: url("../public/assets/inter-regular.woff") format("woff");
+  src: url("../public/assets/inter-regular.woff2") format("woff2");
   font-weight: 400 500;
   font-style: normal;
   font-display: swap;
@@ -10,7 +10,7 @@
 
 @font-face {
   font-family: "OKS Inter";
-  src: url("../public/assets/inter-bold.woff") format("woff");
+  src: url("../public/assets/inter-bold.woff2") format("woff2");
   font-weight: 600 900;
   font-style: normal;
   font-display: swap;

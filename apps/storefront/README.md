@@ -54,11 +54,12 @@ pnpm check:lighthouse
 
 | Lệnh | Đo gì | Giới hạn |
 |---|---|---|
-| `check:bundle` | Mọi file JavaScript trình duyệt tải khi mở trang và cuộn tới cuối, dung lượng sau gzip (1 KB = 1000 byte). Có liệt kê từng file | 165 KB |
+| `check:bundle` | Mọi file JavaScript trình duyệt tải khi mở trang và cuộn tới cuối, dung lượng sau gzip (1 KB = 1000 byte). Có liệt kê từng file. Script không tải được thì báo lỗi | 165 KB |
 | `check:lighthouse` | Lighthouse giả lập điện thoại, 5 lượt, lấy trung vị. Báo cáo từng lượt ở `.lighthouse/` | LCP 2,0 s, CLS 0,05 |
 
 - Thử với giới hạn khác: `check:bundle 100`, `check:lighthouse --lcp 1.5 --cls 0.01`.
-- Trang đo có đủ mọi phần, đã nằm trong cache, dùng API giả. Ảnh nặng 35 KB: 9 trên 10 ảnh chính của site hiện tại không nặng hơn. Ảnh nặng hơn thì LCP tăng: ảnh 90 KB cho 2,9 s.
+- Trang đo có đủ mọi phần, đã nằm trong cache, dùng API giả. Ảnh nặng 35 KB: 9 trên 10 ảnh chính của site hiện tại không nặng hơn. Dung lượng ảnh quyết định phần lớn LCP: ảnh 14 KB (trung vị của site) cho 1,35 s, 35 KB cho 1,88 s, 90 KB cho 2,86 s.
+- **Chưa đặt job `page` (Lighthouse) làm check bắt buộc** cho tới khi có 10 đến 20 lượt chạy trên GitHub để biết số dao động bao nhiêu. Trung vị LCP là 1,88 s trên máy 12 nhân, nhưng lên khoảng 1,97 s khi chỉ có 2 nhân, sát giới hạn 2,0 s.
 - Không chấm điểm SEO của Lighthouse, vì bản build này có `noindex`.
 
 ## Biến môi trường
@@ -190,4 +191,4 @@ Khai trong `@theme` của `app/globals.css`, giá trị lấy từ computed styl
 
 Kích thước chỉ xuất hiện một lần thì viết thẳng, ví dụ `text-[34px]`. Dùng lại từ ba nơi thì thêm token.
 
-Font Inter theo giấy phép OFL (`public/assets/inter-OFL.txt`).
+Font Inter theo giấy phép OFL (`public/assets/inter-OFL.txt`). File `woff2` được nén từ bản `woff` của prototype bằng `woff2_compress` của Google, giữ đủ ký tự. Đừng nén bằng fontTools: bản đó làm WebKit mất chữ `ģ`.
