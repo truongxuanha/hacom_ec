@@ -124,11 +124,27 @@ oks:
       # Both or none. The token needs the permission Cache Purge for this one zone, and no other.
       zone-id: ${CLOUDFLARE_ZONE_ID:}
       api-token: ${CLOUDFLARE_API_TOKEN:}
-  # Pictures of our own storage. Read by the api as well: both roles build product pages.
+  # Pictures of our own storage. The api needs the public address only, as both roles build product pages. The rest is for the
+  # worker, which fetches the pictures: it must have all of it in prod, and skips that work elsewhere when something is missing.
   media:
     # The address the stored pictures are served at, without a slash at the end: https://pictures.example.com. Required in
     # prod. Empty elsewhere means that pages keep the addresses the pictures came from.
     public-base-url: ${OKS_MEDIA_PUBLIC_BASE_URL:}
+    # The only hosts pictures are fetched from, over https, comma separated.
+    allowed-hosts: ${OKS_MEDIA_ALLOWED_HOSTS:bizweb.dktcdn.net}
+    storage:
+      # http(s)://host[:port] of a storage that speaks the S3 protocol. The key may write to both buckets.
+      endpoint: ${OKS_MEDIA_STORAGE_ENDPOINT:}
+      region: ${OKS_MEDIA_STORAGE_REGION:auto}
+      access-key: ${OKS_MEDIA_STORAGE_ACCESS_KEY:}
+      secret-key: ${OKS_MEDIA_STORAGE_SECRET_KEY:}
+      # Two different ones: only the second is public, at the address above. They have to be there already.
+      originals-bucket: ${OKS_MEDIA_STORAGE_ORIGINALS_BUCKET:}
+      pictures-bucket: ${OKS_MEDIA_STORAGE_PICTURES_BUCKET:}
+    imgproxy:
+      # http(s)://host[:port], on the internal network. The secret is IMGPROXY_SECRET there. 32 characters or more.
+      url: ${OKS_MEDIA_IMGPROXY_URL:}
+      secret: ${OKS_MEDIA_IMGPROXY_SECRET:}
   migration:
     # Catalogue file the worker imports each time it starts (README, "Nhập danh mục và sản phẩm từ file"). Empty means none.
     catalog-file: ${OKS_CATALOG_FILE:}

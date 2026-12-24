@@ -1,0 +1,18 @@
+{
+  "identities": [
+    {
+      "name": "worker",
+      "credentials": [{ "accessKey": "oks-worker", "secretKey": "oks-worker-secret" }],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    },
+    {
+      "name": "imgproxy",
+      "credentials": [{ "accessKey": "oks-imgproxy", "secretKey": "oks-imgproxy-secret" }],
+      "actions": ["Read:oks-originals"]
+    },
+    {
+      "name": "anonymous",
+      "actions": ["Read:oks-pictures"]
+    }
+  ]
+}

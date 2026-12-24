@@ -44,6 +44,68 @@ services:
       timeout: 3s
       retries: 20
 
+  object-storage:
+    # Speaks the S3 protocol, as the storage of a deployment does. Keys and rights: infra/object-storage/s3.json.
+    image: chrislusf/seaweedfs:4.59
+    # The application does not create buckets, so the container does, each time it starts: one that is there already stays as
+    # it is. The address is fixed because the data remembers it, and that of the container changes.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        rm -f /tmp/buckets-are-there
+        (
+          for bucket in oks-originals oks-pictures; do
+            # 409: it is there already.
+            until curl -s -o /dev/null -w '%{http_code}' -X PUT --aws-sigv4 aws:amz:auto:s3 \
+              --user oks-worker:oks-worker-secret "http://localhost:8333/$$bucket" | grep -qE '200|409'; do sleep 1; done
+          done
+          touch /tmp/buckets-are-there
+        ) &
+        exec /entrypoint.sh server -s3 -s3.config=/etc/s3.json -ip=localhost -ip.bind=0.0.0.0
+    labels:
+      org.springframework.boot.ignore: "true"
+    ports:
+      - "127.0.0.1:8333:8333"
+    volumes:
+      - oks-object-data:/data
+      - ./infra/object-storage/s3.json:/etc/s3.json:ro
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/buckets-are-there"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  imgproxy:
+    # Makes the sizes of a picture. Only the worker calls it, and it reads nothing but the originals.
+    image: darthsim/imgproxy:v4.0.28
+    labels:
+      org.springframework.boot.ignore: "true"
+    depends_on:
+      object-storage:
+        condition: service_healthy
+    environment:
+      IMGPROXY_USE_S3: "true"
+      IMGPROXY_S3_ENDPOINT: http://object-storage:8333
+      IMGPROXY_S3_ENDPOINT_USE_PATH_STYLE: "true"
+      IMGPROXY_S3_REGION: auto
+      AWS_ACCESS_KEY_ID: oks-imgproxy
+      AWS_SECRET_ACCESS_KEY: oks-imgproxy-secret
+      IMGPROXY_ALLOWED_SOURCES: s3://oks-originals/
+      # Million pixels. The worker refuses larger ones as well, by what the file says about itself.
+      IMGPROXY_MAX_SRC_RESOLUTION: "50"
+      # The worker reads the size of the result from the headers this adds.
+      IMGPROXY_ENABLE_DEBUG_HEADERS: "true"
+      # The same as in application-local.yml.
+      IMGPROXY_SECRET: imgproxy-secret-of-local-development
+    ports:
+      - "127.0.0.1:8082:8080"
+    healthcheck:
+      test: ["CMD", "imgproxy", "health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
   otel-lgtm:
     # Grafana, Tempo, Loki and Prometheus in one container, with an OTLP receiver.
     image: grafana/otel-lgtm:0.44.0
@@ -54,3 +116,4 @@ services:
 
 volumes:
   oks-pg-data:
+  oks-object-data:

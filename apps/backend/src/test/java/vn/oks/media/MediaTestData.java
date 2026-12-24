@@ -1,6 +1,9 @@
 package vn.oks.media;
 
 import java.util.List;
+import java.util.Map;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.context.properties.source.MapConfigurationPropertySource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import vn.oks.media.domain.Asset;
 import vn.oks.media.domain.ContentHash;
@@ -16,6 +19,12 @@ public class MediaTestData {
     MediaTestData(JdbcTemplate jdbc, SettableClock clock) {
         this.jdbc = jdbc;
         this.clock = clock;
+    }
+
+    /** The settings with nothing given but this, and the defaults for the rest. */
+    public static MediaProperties settings(String publicBaseUrl) {
+        return new Binder(new MapConfigurationPropertySource(Map.of("oks.media.public-base-url", publicBaseUrl)))
+                .bindOrCreate("oks.media", MediaProperties.class);
     }
 
     /** Also the jobs, which a job server of another test class would run otherwise. */

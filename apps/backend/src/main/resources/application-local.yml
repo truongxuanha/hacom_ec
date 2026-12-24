@@ -24,6 +24,18 @@ JOBRUNR_DASHBOARD_USERNAME: admin
 JOBRUNR_DASHBOARD_PASSWORD: admin
 
 oks:
+  # The object-storage and imgproxy services; the keys are those of infra/object-storage/s3.json and docker-compose.yml.
+  media:
+    public-base-url: http://localhost:8333/oks-pictures
+    storage:
+      endpoint: http://localhost:8333
+      access-key: oks-worker
+      secret-key: oks-worker-secret
+      originals-bucket: oks-originals
+      pictures-bucket: oks-pictures
+    imgproxy:
+      url: http://localhost:8082
+      secret: imgproxy-secret-of-local-development
   platform:
     flyway:
       mode: migrate

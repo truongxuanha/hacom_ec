@@ -22,7 +22,8 @@ public final class TestContainers {
                     DockerImageName.parse("postgres:18-alpine"))
             .withDatabaseName("oks")
             .withCopyFileToContainer(
-                    MountableFile.forHostPath(rolesScript()), "/docker-entrypoint-initdb.d/01-roles.sql");
+                    MountableFile.forHostPath(repositoryFile("infra/postgres/init/01-roles.sql")),
+                    "/docker-entrypoint-initdb.d/01-roles.sql");
 
     /** Configured as production has to be: the sessions need the events of keys (runbook, section 5). */
     public static final GenericContainer<?> VALKEY = newValkey();
@@ -44,16 +45,16 @@ public final class TestContainers {
                 .withCommand("valkey-server", "--notify-keyspace-events", "Egx");
     }
 
-    /** Walks up from the working directory until it finds the repository's role script. */
-    private static Path rolesScript() {
+    /** Walks up from the working directory until it finds a file of the repository, given by its path from the root. */
+    static Path repositoryFile(String path) {
         Path start = Path.of("").toAbsolutePath();
         for (Path dir = start; dir != null; dir = dir.getParent()) {
-            Path script = dir.resolve("infra/postgres/init/01-roles.sql");
-            if (Files.isRegularFile(script)) {
-                return script;
+            Path file = dir.resolve(path);
+            if (Files.isRegularFile(file)) {
+                return file;
             }
         }
-        throw new IllegalStateException("infra/postgres/init/01-roles.sql not found in " + start
+        throw new IllegalStateException(path + " not found in " + start
                 + " or any parent directory; run the tests from inside the repository checkout");
     }
 }

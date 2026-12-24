@@ -26,6 +26,7 @@
 		<mapstruct.version>1.6.3</mapstruct.version>
 		<jsoup.version>1.24.1</jsoup.version>
 		<bouncycastle.version>1.87</bouncycastle.version>
+		<awssdk.version>2.46.7</awssdk.version>
 		<bucket4j.version>8.23.0</bucket4j.version>
 		<jobrunr.version>9.1.1</jobrunr.version>
 		<testcontainers-jooq-codegen.version>0.0.5</testcontainers-jooq-codegen.version>
@@ -135,6 +136,35 @@
 			<groupId>org.jsoup</groupId>
 			<artifactId>jsoup</artifactId>
 			<version>${jsoup.version}</version>
+		</dependency>
+
+		<!--
+			Object storage for pictures (media/adapter/out/storage), over the S3 protocol. The HTTP client of the JDK is enough for
+			a few small files; without the exclusions Netty and Apache HttpClient come along.
+		-->
+		<dependency>
+			<groupId>software.amazon.awssdk</groupId>
+			<artifactId>s3</artifactId>
+			<version>${awssdk.version}</version>
+			<exclusions>
+				<exclusion>
+					<groupId>software.amazon.awssdk</groupId>
+					<artifactId>netty-nio-client</artifactId>
+				</exclusion>
+				<exclusion>
+					<groupId>software.amazon.awssdk</groupId>
+					<artifactId>apache-client</artifactId>
+				</exclusion>
+				<exclusion>
+					<groupId>software.amazon.awssdk</groupId>
+					<artifactId>apache5-client</artifactId>
+				</exclusion>
+			</exclusions>
+		</dependency>
+		<dependency>
+			<groupId>software.amazon.awssdk</groupId>
+			<artifactId>url-connection-client</artifactId>
+			<version>${awssdk.version}</version>
 		</dependency>
 
 		<!-- Development only: starts the services in docker-compose.yml when the app runs with the local profile -->

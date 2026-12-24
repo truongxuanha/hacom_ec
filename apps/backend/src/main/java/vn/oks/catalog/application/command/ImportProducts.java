@@ -11,8 +11,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
@@ -43,6 +41,7 @@ import vn.oks.catalog.domain.ProductStatus;
 import vn.oks.catalog.domain.Specification;
 import vn.oks.catalog.domain.Variant;
 import vn.oks.catalog.domain.VariantId;
+import vn.oks.media.SapoPictures;
 import vn.oks.platform.persistence.Savepoint;
 import vn.oks.routing.SlugRegistry.SlugChange;
 import vn.oks.shared.error.DomainException;
@@ -51,12 +50,6 @@ import vn.oks.shared.money.Money;
 /** The products of a batch. The caller holds the lock against changes to brands and categories. */
 @Component
 class ImportProducts {
-
-    /**
-     * Where Sapo keeps the pictures of the shop. It answers over https as well, but older descriptions still say http, which
-     * a browser does not load into our pages.
-     */
-    private static final Pattern SAPO_PICTURE = Pattern.compile("(?is)\\s*http://(bizweb\\.dktcdn\\.net/.*)");
 
     private final ProductRepository products;
     private final TaxonomyRepository taxonomy;
@@ -190,7 +183,7 @@ class ImportProducts {
     }
 
     private Wanted wantedOf(ProductRecord record, @Nullable ProductContent before, References references) {
-        Imported description = sanitizer.sanitizeImported(record.descriptionHtml(), ImportProducts::overHttps);
+        Imported description = sanitizer.sanitizeImported(record.descriptionHtml(), SapoPictures::overHttps);
         ProductContent content = new ProductContent(
                 required(record.name(), "The name"),
                 required(record.slug(), "The slug"),
@@ -313,7 +306,7 @@ class ImportProducts {
 
     private static MediaItem pictureOf(PictureRecord record) {
         return new MediaItem(
-                new HttpsUrl(overHttps(required(record.url(), "The address of a picture"))),
+                new HttpsUrl(SapoPictures.overHttps(required(record.url(), "The address of a picture"))),
                 record.alt(),
                 record.width(),
                 record.height());
@@ -323,11 +316,6 @@ class ImportProducts {
         return new Document(
                 required(record.name(), "The name of a document"),
                 new HttpsUrl(required(record.url(), "The address of a document")));
-    }
-
-    private static String overHttps(String address) {
-        Matcher sapo = SAPO_PICTURE.matcher(address);
-        return sapo.matches() ? "https://" + sapo.group(1) : address;
     }
 
     private static String required(@Nullable String value, String field) {

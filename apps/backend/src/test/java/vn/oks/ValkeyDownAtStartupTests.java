@@ -186,6 +186,13 @@ class ValkeyDownAtStartupTests {
         settings.put("OKS_STOREFRONT_ORIGINS", "http://localhost:1");
         settings.put("OKS_REVALIDATE_KEY", "a-key-of-32-characters-for-tests");
         settings.put("OKS_MEDIA_PUBLIC_BASE_URL", "https://pictures.example");
+        settings.put("OKS_MEDIA_STORAGE_ENDPOINT", "http://localhost:1");
+        settings.put("OKS_MEDIA_STORAGE_ACCESS_KEY", "access-key");
+        settings.put("OKS_MEDIA_STORAGE_SECRET_KEY", "secret-key");
+        settings.put("OKS_MEDIA_STORAGE_ORIGINALS_BUCKET", "originals");
+        settings.put("OKS_MEDIA_STORAGE_PICTURES_BUCKET", "pictures");
+        settings.put("OKS_MEDIA_IMGPROXY_URL", "http://localhost:1");
+        settings.put("OKS_MEDIA_IMGPROXY_SECRET", "a-secret-of-32-characters-for-imgproxy");
         settings.put("server.port", "0");
         settings.put("management.server.port", "0");
         List<String> args = new ArrayList<>();

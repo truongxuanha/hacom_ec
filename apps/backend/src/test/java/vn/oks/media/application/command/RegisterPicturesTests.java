@@ -13,7 +13,6 @@ import org.springframework.mock.env.MockEnvironment;
 import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import vn.oks.media.MediaProperties;
 import vn.oks.media.MediaStorageTest;
 import vn.oks.media.MediaTestData;
 import vn.oks.media.Picture;
@@ -129,8 +128,8 @@ class RegisterPicturesTests {
     void withoutAnAddressOfOurOwnPicturesAreRecordedAndNotUsed() {
         pictures(ONE);
         queue.finish(queue.claim().orElseThrow(), MediaTestData.asset('a'));
-        PictureLibrary unconfigured =
-                new RegisterPictures(queue, jobs, new PictureAddresses(new MediaProperties(""), new MockEnvironment()));
+        PictureLibrary unconfigured = new RegisterPictures(
+                queue, jobs, new PictureAddresses(MediaTestData.settings(""), new MockEnvironment()));
 
         Map<String, Picture> pictures = tx.execute(status -> unconfigured.pictures(List.of(ONE, TWO)));
 

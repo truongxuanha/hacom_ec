@@ -16,7 +16,7 @@ import org.springframework.boot.test.context.assertj.AssertableApplicationContex
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
-import vn.oks.media.MediaProperties;
+import vn.oks.media.MediaTestData;
 import vn.oks.media.Picture;
 import vn.oks.media.Picture.Variant;
 import vn.oks.media.domain.Asset;
@@ -121,7 +121,7 @@ class PictureAddressesTests {
 
     @Test
     void theSettingsDoNotShowTheAddress() {
-        assertThat(new MediaProperties("https://user:password@pictures.example"))
+        assertThat(MediaTestData.settings("https://user:password@pictures.example"))
                 .asString()
                 .contains("publicBaseUrl=hidden")
                 .doesNotContain("password");
