@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.Assert;
 import vn.oks.catalog.events.ProductsChanged.Change;
 import vn.oks.delivery.application.RefreshPagesJob;
 import vn.oks.shared.jobs.BackgroundJobs;
@@ -66,6 +67,7 @@ public class EnqueueRefresh {
         List<String> slugs = change.slugs().stream().sorted().toList();
 
         int room = MAX_TAGS - shared.size();
+        Assert.isTrue(room > 0, "A change with so many categories leaves no room for a slug");
         List<RefreshPagesJob> parts = new ArrayList<>();
         int from = 0;
         do {

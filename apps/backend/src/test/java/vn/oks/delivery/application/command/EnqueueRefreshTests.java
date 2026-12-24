@@ -1,15 +1,19 @@
 package vn.oks.delivery.application.command;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import vn.oks.catalog.events.ProductsChanged.Change;
 import vn.oks.delivery.application.RefreshPagesJob;
 import vn.oks.shared.jobs.BackgroundJob;
@@ -127,6 +131,18 @@ class EnqueueRefreshTests {
         assertThat(stored.stream().flatMap(job -> job.slugs().stream()))
                 .containsExactlyInAnyOrderElementsOf(Stream.concat(slugs.stream(), Stream.of("before", "after"))
                         .toList());
+    }
+
+    /** Never happens: a product has one primary category before a change and one after it. It must not hang all the same. */
+    @ParameterizedTest
+    @ValueSource(ints = {99, 100, 150})
+    void categoriesThatLeaveNoRoomForASlugAreRefused(int count) {
+        Set<UUID> categories = Stream.generate(UUID::randomUUID).limit(count).collect(Collectors.toSet());
+
+        assertThatThrownBy(() -> enqueueRefresh.execute(List.of(new Change(PRODUCT, Set.of("pump-1"), categories))))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        assertThat(stored).isEmpty();
     }
 
     private RefreshPagesJob jobOf(String slug) {
