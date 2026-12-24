@@ -59,7 +59,7 @@ pnpm check:lighthouse
 
 - Thử với giới hạn khác: `check:bundle 100`, `check:lighthouse --lcp 1.5 --cls 0.01`.
 - Trang đo có đủ mọi phần, đã nằm trong cache, dùng API giả. Ảnh nặng 35 KB: 9 trên 10 ảnh chính của site hiện tại không nặng hơn. Dung lượng ảnh quyết định phần lớn LCP: ảnh 14 KB (trung vị của site) cho 1,35 s, 35 KB cho 1,88 s, 90 KB cho 2,86 s.
-- **Chưa đặt job `page` (Lighthouse) làm check bắt buộc** cho tới khi có 10 đến 20 lượt chạy trên GitHub để biết số dao động bao nhiêu. Trung vị LCP là 1,88 s trên máy 12 nhân, nhưng lên khoảng 1,97 s khi chỉ có 2 nhân, sát giới hạn 2,0 s.
+- **Chưa đặt job `page` (Lighthouse) làm check bắt buộc** cho tới khi có 10 đến 20 lượt chạy trên GitHub để biết số dao động bao nhiêu. Trung vị LCP là 1,88 đến 1,95 s trên máy 12 nhân, khoảng 1,97 s với 2 nhân và có lần 2,02 s (vượt giới hạn) khi CPU bị siết còn nửa nhân.
 - Không chấm điểm SEO của Lighthouse, vì bản build này có `noindex`.
 
 ## Biến môi trường
