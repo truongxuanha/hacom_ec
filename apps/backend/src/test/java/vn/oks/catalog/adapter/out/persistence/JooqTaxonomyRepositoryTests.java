@@ -66,8 +66,8 @@ class JooqTaxonomyRepositoryTests {
     @Test
     void readsBackACategory() {
         String sourceId = unique("source");
-        Category category =
-                Category.create(CategoryId.newId(), sourceId, new Content("PLC", unique("plc"), top.id(), 3));
+        Category category = Category.create(
+                CategoryId.newId(), sourceId, new Content("PLC", unique("plc"), top.id(), 3, "Title", "Text"));
 
         taxonomy.insert(category);
 
@@ -84,7 +84,7 @@ class JooqTaxonomyRepositoryTests {
     @Test
     void updateStoresTheChangesAndRaisesTheVersion() {
         Brand brand = data.brand("Simens");
-        Content moved = new Content("Renamed", unique("renamed"), null, 9);
+        Content moved = new Content("Renamed", unique("renamed"), null, 9, "New title", "New text");
 
         data.rename(brand, "Siemens");
         data.change(bottom, moved);
@@ -101,8 +101,8 @@ class JooqTaxonomyRepositoryTests {
         Brand brand = data.brand("Siemens");
         data.rename(brand, "First");
         brand.rename("Second");
-        data.change(top, new Content("First", top.content().slug(), null, 0));
-        top.edit(new Content("Second", top.content().slug(), null, 0));
+        data.change(top, new Content("First", top.content().slug(), null, 0, null, null));
+        top.edit(new Content("Second", top.content().slug(), null, 0, null, null));
 
         assertRefused(PlatformErrorCode.PRECONDITION_FAILED, () -> taxonomy.update(brand));
         assertRefused(PlatformErrorCode.PRECONDITION_FAILED, () -> taxonomy.update(top));
@@ -114,7 +114,7 @@ class JooqTaxonomyRepositoryTests {
     /** The domain sees only a category that is its own parent. */
     @Test
     void aCategoryCannotMoveIntoOneOfItsDescendants() {
-        Content insideBottom = new Content("Top", top.content().slug(), bottom.id(), 0);
+        Content insideBottom = new Content("Top", top.content().slug(), bottom.id(), 0, null, null);
 
         assertRefused(CatalogErrorCode.INVALID_CATEGORY, () -> data.change(top, insideBottom));
 

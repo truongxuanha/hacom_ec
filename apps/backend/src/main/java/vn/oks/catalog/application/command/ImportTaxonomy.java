@@ -42,11 +42,22 @@ class ImportTaxonomy {
         this.savepoint = savepoint;
     }
 
-    /** Those that were there before and are different now, so that pages have to follow. */
-    record Changed(Set<BrandId> brands, Set<CategoryId> categories) {}
+    /**
+     * What pages have to follow.
+     *
+     * @param brands those that were there before and are different now
+     * @param categories those that were there before, and are different now in what the pages of products show or in where
+     *     they are
+     * @param categorySlugs every address of the categories that are new or different in anything, former ones included
+     */
+    record Changed(Set<BrandId> brands, Set<CategoryId> categories, Set<String> categorySlugs) {}
 
     Changed apply(List<BrandRecord> brands, List<CategoryRecord> categories, ImportReport report) {
-        return new Changed(storeBrands(brands, report), storeCategories(categories, report));
+        Set<BrandId> changedBrands = storeBrands(brands, report);
+        Set<CategoryId> changedCategories = new HashSet<>();
+        Set<String> categorySlugs = new HashSet<>();
+        storeCategories(categories, report, changedCategories, categorySlugs);
+        return new Changed(changedBrands, changedCategories, categorySlugs);
     }
 
     private Set<BrandId> storeBrands(List<BrandRecord> brands, ImportReport report) {
@@ -72,7 +83,9 @@ class ImportTaxonomy {
         return changed;
     }
 
-    private Set<CategoryId> storeCategories(List<CategoryRecord> categories, ImportReport report) {
+    /** Adds to the two sets what {@link Changed} has of them. */
+    private void storeCategories(
+            List<CategoryRecord> categories, ImportReport report, Set<CategoryId> changed, Set<String> changedSlugs) {
         Map<String, CategoryRecord> records = RecordChecks.bySourceId(
                 categories, CategoryRecord::sourceId, CatalogErrorCode.INVALID_CATEGORY, report);
         Set<String> mentioned = Stream.concat(
@@ -83,7 +96,6 @@ class ImportTaxonomy {
         taxonomy.findCategoriesBySourceIds(mentioned)
                 .forEach(category -> known.put(Objects.requireNonNull(category.sourceId()), category));
 
-        Set<CategoryId> changed = new HashSet<>();
         for (Map.Entry<String, CategoryRecord> next : parentsFirst(records, report)) {
             String sourceId = next.getKey();
             isolated(sourceId, report, () -> {
@@ -96,28 +108,45 @@ class ImportTaxonomy {
                         taxonomy.insert(added);
                     });
                     known.put(sourceId, added);
+                    changedSlugs.addAll(slugs.slugsOf(page(added)));
                     report.created();
-                } else if (category.edit(content)) {
+                    return;
+                }
+                Category.Content before = category.content();
+                if (category.edit(content)) {
                     savepoint.run(() -> {
                         assignSlug(category);
                         taxonomy.update(category);
                     });
-                    changed.add(category.id());
+                    if (!sameForProducts(before, category.content())) {
+                        changed.add(category.id());
+                    }
+                    changedSlugs.addAll(slugs.slugsOf(page(category)));
                     report.updated();
                 } else {
                     report.unchanged();
                 }
             });
         }
-        return changed;
+    }
+
+    /**
+     * Whether the products in the category keep their pages and their lists. To rebuild them all to find out would hold up
+     * every other change to the catalogue.
+     */
+    private static boolean sameForProducts(Category.Content before, Category.Content after) {
+        return before.name().equals(after.name())
+                && before.slug().equals(after.slug())
+                && Objects.equals(before.parentId(), after.parentId());
+    }
+
+    private static EntityRef page(Category category) {
+        return new EntityRef(EntityType.CATEGORY, category.id().value());
     }
 
     /** A category is public as soon as it is there. */
     private void assignSlug(Category category) {
-        slugs.assign(
-                new EntityRef(EntityType.CATEGORY, category.id().value()),
-                category.content().slug(),
-                true);
+        slugs.assign(page(category), category.content().slug(), true);
     }
 
     private static Category.Content contentOf(CategoryRecord record, Map<String, Category> known) {
@@ -125,7 +154,9 @@ class ImportTaxonomy {
                 RecordChecks.required(record.name(), "The name", CatalogErrorCode.INVALID_CATEGORY),
                 RecordChecks.required(record.slug(), "The slug", CatalogErrorCode.INVALID_CATEGORY),
                 parentOf(record, known),
-                record.position());
+                record.position(),
+                record.seoTitle(),
+                record.seoDescription());
     }
 
     private static @Nullable CategoryId parentOf(CategoryRecord record, Map<String, Category> known) {

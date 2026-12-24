@@ -140,7 +140,9 @@ class JooqTaxonomyRepository implements TaxonomyRepository {
                         row.getName(),
                         row.getSlug(),
                         parent == null ? null : new CategoryId(parent),
-                        row.getPosition()),
+                        row.getPosition(),
+                        row.getSeoTitle(),
+                        row.getSeoDescription()),
                 row.getVersion());
     }
 
@@ -151,6 +153,8 @@ class JooqTaxonomyRepository implements TaxonomyRepository {
         row.set(CATEGORIES.SLUG, content.slug());
         row.set(CATEGORIES.PARENT_ID, parent == null ? null : parent.value());
         row.set(CATEGORIES.POSITION, content.position());
+        row.set(CATEGORIES.SEO_TITLE, content.seoTitle());
+        row.set(CATEGORIES.SEO_DESCRIPTION, content.seoDescription());
         return row;
     }
 }

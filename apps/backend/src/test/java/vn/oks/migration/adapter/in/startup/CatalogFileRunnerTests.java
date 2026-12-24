@@ -258,6 +258,8 @@ class CatalogFileRunnerTests {
         assertThat(database.query("select count(*) from catalog.product_page_view"))
                 .containsExactly("66");
         assertThat(database.query(pages)).isEqualTo(first);
+        assertThat(database.query("select count(seo_title) || ' ' || count(seo_description) from catalog.categories"))
+                .containsExactly("31 31");
         // The pictures of the only description that loses some, once for each start.
         assertThat(lines(output, "WARN", "24892406", "vesinhkhuon.com")).isEqualTo(2);
         assertThat(

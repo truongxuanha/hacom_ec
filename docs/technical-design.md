@@ -189,7 +189,7 @@ Cùng một file jar và một image Docker. Vai trò `api` không chạy job n�
 - Module chỉ gọi nhau qua API công khai của module hoặc qua **domain event**.
 - Event nghiệp vụ dùng `ApplicationEventPublisher`, và listener chạy **đồng bộ, trong cùng transaction** với thao tác. Việc của listener là cập nhật dữ liệu liên quan (ví dụ read model), hoặc **tạo job** nếu việc cần chạy nền.
 - **Không dùng Event Publication Registry** (bảng `event_publication`, listener bất đồng bộ sau commit, staleness monitor). Registry chỉ gửi event cho listener có mặt trong tiến trình phát event, nên worker không đọc được; cách đó cần thêm một bước (listener tạo job sau commit). Tạo job trong cùng transaction bỏ được cả bước đó (ADR-007).
-- Event đã có: `ProductsChanged` (một event cho mỗi lần sửa hoặc mỗi lô nhập, module `delivery` nghe để tạo job làm mới trang); `PicturesReady` (ảnh đã ở kho riêng, module `catalog` nghe để dựng lại các trang dùng ảnh đó). Ví dụ sẽ thêm: `ArticlePublished`, `QuoteRequestSubmitted`.
+- Event đã có: `ProductsChanged` (một event cho mỗi lần sửa hoặc mỗi lô nhập, module `delivery` nghe để tạo job làm mới trang); `CategoriesChanged` (danh mục được thêm hoặc sửa, tối đa một event cho mỗi lô nhập, module `delivery` nghe để làm mới trang của chúng và mọi trang có danh mục); `PicturesReady` (ảnh đã ở kho riêng, module `catalog` nghe để dựng lại các trang dùng ảnh đó). Ví dụ sẽ thêm: `ArticlePublished`, `QuoteRequestSubmitted`.
 
 ### 6.3. Job nền
 

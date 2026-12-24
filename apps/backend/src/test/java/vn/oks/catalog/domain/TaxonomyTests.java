@@ -32,19 +32,21 @@ class TaxonomyTests {
     @Test
     void aCategoryIsEditedOnlyWhenSomethingChanges() {
         CategoryId parent = CategoryId.newId();
-        Category category = Category.create(CategoryId.newId(), "7", new Category.Content("PLC", "plc", parent, 1));
+        Category category =
+                Category.create(CategoryId.newId(), "7", new Category.Content("PLC", "plc", parent, 1, null, null));
 
-        assertThat(category.edit(new Category.Content(" PLC ", "plc", parent, 1)))
+        assertThat(category.edit(new Category.Content(" PLC ", "plc", parent, 1, null, null)))
                 .isFalse();
-        assertThat(category.edit(new Category.Content("PLC", "plc", null, 1))).isTrue();
+        assertThat(category.edit(new Category.Content("PLC", "plc", null, 1, null, null)))
+                .isTrue();
         assertThat(category.content().parentId()).isNull();
     }
 
     @Test
     void aCategoryIsNotInsideItself() {
         CategoryId id = CategoryId.newId();
-        Category.Content inItself = new Category.Content("PLC", "plc", id, 0);
-        Category category = Category.create(id, null, new Category.Content("PLC", "plc", null, 0));
+        Category.Content inItself = new Category.Content("PLC", "plc", id, 0, null, null);
+        Category category = Category.create(id, null, new Category.Content("PLC", "plc", null, 0, null, null));
 
         assertRefused(CatalogErrorCode.INVALID_CATEGORY, () -> Category.create(id, null, inItself));
         assertRefused(CatalogErrorCode.INVALID_CATEGORY, () -> category.edit(inItself));
@@ -53,7 +55,45 @@ class TaxonomyTests {
 
     @Test
     void aCategoryHasAName() {
-        assertRefused(CatalogErrorCode.INVALID_CATEGORY, () -> new Category.Content(" ", "plc", null, 0));
+        assertRefused(CatalogErrorCode.INVALID_CATEGORY, () -> new Category.Content(" ", "plc", null, 0, null, null));
+    }
+
+    @Test
+    void theSeoTextsOfACategoryAreTrimmedAndNothingIsNull() {
+        Category.Content content = new Category.Content("PLC", "plc", null, 0, " PLC | OKS ", " One\ntwo ");
+
+        assertThat(content.seoTitle()).isEqualTo("PLC | OKS");
+        assertThat(content.seoDescription()).isEqualTo("One\ntwo");
+        assertThat(new Category.Content("PLC", "plc", null, 0, " ", "\n"))
+                .isEqualTo(new Category.Content("PLC", "plc", null, 0, null, null));
+        assertThat(new Category.Content("PLC", "plc", null, 0, "t".repeat(300), "d".repeat(1_000)))
+                .extracting(Category.Content::seoTitle, Category.Content::seoDescription)
+                .containsExactly("t".repeat(300), "d".repeat(1_000));
+    }
+
+    @Test
+    void seoTextsThatAreTooLongOrNotOneLineAreRefused() {
+        assertRefused(
+                CatalogErrorCode.INVALID_CATEGORY,
+                () -> new Category.Content("PLC", "plc", null, 0, "t".repeat(301), null));
+        assertRefused(
+                CatalogErrorCode.INVALID_CATEGORY, () -> new Category.Content("PLC", "plc", null, 0, "One\ntwo", null));
+        assertRefused(
+                CatalogErrorCode.INVALID_CATEGORY,
+                () -> new Category.Content("PLC", "plc", null, 0, null, "d".repeat(1_001)));
+    }
+
+    @Test
+    void otherSeoTextsAreAnEdit() {
+        Category category =
+                Category.create(CategoryId.newId(), "7", new Category.Content("PLC", "plc", null, 1, "T", "D"));
+
+        assertThat(category.edit(new Category.Content("PLC", "plc", null, 1, "T ", " D")))
+                .isFalse();
+        assertThat(category.edit(new Category.Content("PLC", "plc", null, 1, "T2", "D")))
+                .isTrue();
+        assertThat(category.edit(new Category.Content("PLC", "plc", null, 1, "T2", null)))
+                .isTrue();
     }
 
     private static void assertRefused(CatalogErrorCode code, Runnable call) {

@@ -1,6 +1,7 @@
 """Makes the development data set, in the format of the catalogue import, from saved pages of the current shop (stdlib only).
 
-Run:  python3 -I tools/sapo/make_seed.py --pages <folder of *.html> --collections <saved /collections/all> --out <file>
+Run:  python3 -I tools/sapo/make_seed.py --pages <folder of *.html> --collections <saved /collections/all>
+          --inventory docs/baseline/url-inventory.csv --out <file>
 
 The pages are parsed and never executed, and nothing is downloaded. What a page does not say stays empty in the result.
 E-mail addresses are replaced, except those of the shop.
@@ -10,7 +11,9 @@ Format: apps/backend/README.md, "Nhập danh mục và sản phẩm từ file".
 from __future__ import annotations
 
 import argparse
+import csv
 import html
+import io
 import json
 import re
 import sys
@@ -185,6 +188,34 @@ def parse_menu(page: str) -> list[Record]:
     return categories
 
 
+class SeoTexts(NamedTuple):
+    title: str | None
+    description: str | None
+
+
+def parse_inventory(text: str) -> dict[str, SeoTexts]:
+    """Title and description of every page of the shop that answered, by slug. crawl.py wrote them as the pages have them."""
+    rows = csv.DictReader(io.StringIO(text, newline=""))
+    missing = {"slug", "status", "title", "description"}.difference(rows.fieldnames or ())
+    if missing:
+        raise ValueError(f"the inventory has no column {', '.join(sorted(missing))}")
+    return {
+        row["slug"]: SeoTexts(
+            _without_private_addresses(row["title"]) or None, _without_private_addresses(row["description"]) or None
+        )
+        for row in rows
+        if row["slug"] and row["status"] == "200"
+    }
+
+
+def add_seo_texts(categories: list[Record], pages: dict[str, SeoTexts]) -> None:
+    """Null for a category whose page has none, or is not in the inventory."""
+    for category in categories:
+        texts = pages.get(category["slug"], SeoTexts(None, None))
+        category["seoTitle"] = texts.title
+        category["seoDescription"] = texts.description
+
+
 # --------------------------------------------------------------------------------------------------------------------
 # Sample products, made by hand: what no page of the shop has. Their names say so, because they look like real ones.
 # --------------------------------------------------------------------------------------------------------------------
@@ -295,7 +326,7 @@ def sample_products(categories: list[Record]) -> list[Record]:
 # --------------------------------------------------------------------------------------------------------------------
 
 
-def build(collections: str, pages: dict[str, str]) -> Record:
+def build(collections: str, pages: dict[str, str], inventory: dict[str, SeoTexts]) -> Record:
     """Puts the import file together. The pages come by the name they were saved under, which is their slug."""
     categories = parse_menu(collections)
     known = {category["sourceId"] for category in categories}
@@ -318,6 +349,7 @@ def build(collections: str, pages: dict[str, str]) -> Record:
             others[category[0]] = category[1]
     # Categories the menu leaves out; the pages do not say where they belong.
     categories += [_category(slug, name, None, tops + i) for i, (slug, name) in enumerate(sorted(others.items()))]
+    add_seo_texts(categories, inventory)
     vendors = sorted({product["brandSourceId"] for product in products if product["brandSourceId"]})
     return {
         "formatVersion": FORMAT_VERSION,
@@ -331,13 +363,15 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--pages", type=Path, required=True, help="folder with the saved product pages, <slug>.html")
     parser.add_argument("--collections", type=Path, required=True, help="the saved page /collections/all")
+    parser.add_argument("--inventory", type=Path, required=True, help="docs/baseline/url-inventory.csv")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
         pages = {file.stem: file.read_text(encoding="utf-8") for file in args.pages.glob("*.html")}
         if not pages:
             raise ValueError(f"no *.html in {args.pages}")
-        catalogue = build(args.collections.read_text(encoding="utf-8"), pages)
+        inventory = parse_inventory(args.inventory.read_text(encoding="utf-8"))
+        catalogue = build(args.collections.read_text(encoding="utf-8"), pages, inventory)
     except (OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1

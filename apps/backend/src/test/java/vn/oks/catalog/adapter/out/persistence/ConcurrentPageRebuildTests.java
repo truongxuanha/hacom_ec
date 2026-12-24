@@ -154,7 +154,7 @@ class ConcurrentPageRebuildTests {
 
         whileUncommitted(
                 () -> data.category("Child", parent),
-                () -> data.change(parent, new Category.Content("Parent", slug, null, 0)),
+                () -> data.change(parent, new Category.Content("Parent", slug, null, 0, null, null)),
                 () -> data.shown(content().slug(added).primary(parent)));
 
         assertThat(data.storedCategory(parent).content().slug()).isEqualTo(slug);
@@ -196,7 +196,7 @@ class ConcurrentPageRebuildTests {
         data.change(
                 moved,
                 new Category.Content(
-                        "Moved", moved.content().slug(), moving.to().id(), 0));
+                        "Moved", moved.content().slug(), moving.to().id(), 0, null, null));
         projector.rebuildOfCategories(List.of(moved.id()));
     }
 

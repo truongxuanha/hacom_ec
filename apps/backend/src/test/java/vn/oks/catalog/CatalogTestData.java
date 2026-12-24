@@ -49,7 +49,10 @@ public class CatalogTestData {
     public Category category(String name, @Nullable Category parent) {
         CategoryId id = CategoryId.newId();
         Category category = Category.create(
-                id, null, new Category.Content(name, "category-" + id.value(), parent == null ? null : parent.id(), 0));
+                id,
+                null,
+                new Category.Content(
+                        name, "category-" + id.value(), parent == null ? null : parent.id(), 0, null, null));
         taxonomy.insert(category);
         return category;
     }

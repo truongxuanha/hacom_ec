@@ -464,7 +464,8 @@ class AdminProductApiTests {
                 .containsExactly(new Change(
                         product.id().value(),
                         Set.of(slug(product)),
-                        Set.of(plc.id().value())));
+                        Set.of(plc.id().value()),
+                        true));
     }
 
     @Test
@@ -474,7 +475,8 @@ class AdminProductApiTests {
 
         admin.edit(product, form -> form.put("descriptionHtml", "<p>New</p>")).andExpect(status().isOk());
 
-        assertThat(changes(product)).containsExactly(new Change(product.id().value(), Set.of(slug(product)), Set.of()));
+        assertThat(changes(product))
+                .containsExactly(new Change(product.id().value(), Set.of(slug(product)), Set.of(), false));
     }
 
     @Test

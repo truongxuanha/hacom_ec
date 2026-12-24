@@ -2,6 +2,7 @@ package vn.oks.migration.adapter.in.startup;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -10,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import vn.oks.catalog.CatalogBatch.CategoryRecord;
 import vn.oks.catalog.CatalogBatch.ProductRecord;
 
 class CatalogFileTests {
@@ -42,6 +44,23 @@ class CatalogFileTests {
                 .containsExactly("5", "VND");
     }
 
+    @Test
+    void readsTheSeoTextsOfACategory() throws IOException {
+        CatalogFile file = read(FILE.replace("'position':0", "'position':0,'seoTitle':'T','seoDescription':'D'"));
+
+        assertThat(file.categories())
+                .extracting(CategoryRecord::seoTitle, CategoryRecord::seoDescription)
+                .containsExactly(tuple("T", "D"));
+    }
+
+    /** The only members that may be missing: files from before they were known have the same format version. */
+    @Test
+    void aCategoryWithoutTheMembersForSeoTextsHasNone() throws IOException {
+        assertThat(read(FILE).categories())
+                .extracting(CategoryRecord::name, CategoryRecord::seoTitle, CategoryRecord::seoDescription)
+                .containsExactly(tuple("C", null, null));
+    }
+
     /** A member that is misspelt or left out would otherwise empty that field of every product, without a word. */
     @ParameterizedTest
     @CsvSource(
@@ -58,6 +77,11 @@ class CatalogFileTests {
                 "'media':[]          | 'media':null         | products",
                 "'priceVisible':true | 'priceVisible':null  | priceVisible",
                 "'position':0        | 'position':'first'   | position",
+                "'position':0        | 'position':0,'seoTitel':null | seoTitel",
+                "'position':0        | 'position':0,'seoTitle':{} | seoTitle",
+                "'slug':'c',         | ``                   | slug",
+                "'categories':[      | 'categories':[null,  | categories",
+                "'categories':[      | 'categories':[7,     | categories",
                 "'products':[        | 'products':[null,    | products",
                 "'seoTitle':null     | 'seoTitle':          | line",
             })

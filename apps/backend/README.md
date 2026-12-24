@@ -167,7 +167,7 @@ $MVN verify
 - Package `vn.oks.catalog`: domain, repository và read model `product_page_view` trên PostgreSQL thật, API công khai (`ProductApiTests`), API admin (`AdminProductApiTests`), ghi cùng nhau hoặc không ghi gì và hai người sửa cùng lúc (`AdminProductTransactionTests`), làm sạch HTML (`JsoupHtmlSanitizerTests`). `ConcurrentPageRebuildTests` chứng minh sửa sản phẩm và đổi tên thương hiệu, hoặc chuyển danh mục, cùng lúc thì trang và danh sách vẫn có cả hai thay đổi. `CategoryProductsMigrationTests`: migration điền `category_products` đúng như projector. `JsoupDescriptionPicturesTests`, `PagePicturesTests`, `RebuildAllPagesTests`, `PictureProblemApiTests`: ảnh của kho riêng trên trang, dựng lại trang khi ảnh xong hoặc theo lệnh, báo cáo ảnh lỗi. `CatalogImportTests`: nhập lại không đổi gì, bản ghi hỏng không chặn bản khác, hai lần nhập cùng lúc.
 - Package `vn.oks.media`: đọc kích thước từ đầu file, tải an toàn với server giả (`HttpPictureSourceTests`: host lạ, chuyển hướng, quá 20 MB, quá giờ), hàng đợi trên PostgreSQL thật (`JooqPictureQueueTests`), một lượt xử lý và việc báo ảnh xong (`ProcessPicturesTests`). `S3PictureStoreTests`, `ImgproxyRendererTests` và `MediaPipelineTests` chạy với SeaweedFS và `imgproxy` thật (`vn.oks.testsupport.MediaContainers`, chỉ khởi động khi có test cần).
 - Package `vn.oks.migration`: đọc file nhập (`CatalogFileTests`), và chạy runner với cả file dữ liệu dev `tools/seed/catalog-dev.json` (`CatalogFileRunnerTests`).
-- Package `vn.oks.delivery`: chia tag thành job (`EnqueueRefreshTests`), job tạo trong transaction của thay đổi (`ProductsChangedListenerTests`), và cả job chạy với hai storefront giả và một Cloudflare giả (`RefreshPagesJobHandlerTests`): thứ tự, lỗi từng bước, key và token không lọt vào lỗi hay log.
+- Package `vn.oks.delivery`: chia tag thành job (`EnqueueRefreshTests`), job tạo trong transaction của thay đổi (`CatalogEventsTests`), và cả job chạy với hai storefront giả và một Cloudflare giả (`RefreshPagesJobHandlerTests`): thứ tự, lỗi từng bước, key và token không lọt vào lỗi hay log.
 - `OpenApiContractTest`: tài liệu OpenAPI sinh ra khớp file đã commit (mục [Hợp đồng OpenAPI và api-client](#hợp-đồng-openapi-và-api-client)).
 - `AotTrainingProfileTests`: lần chạy luyện AOT của image không cần database hay Valkey (mục [Image](#image)).
 - `ValkeyDownAtStartupTests`, `SessionExpiryListenerStarterTests`: `api` và `worker` ở profile `prod` khởi động được khi địa chỉ Valkey không ai nghe (liveness `UP`, đọc công khai `200`, đăng nhập `503`), tự đăng ký nghe việc hết hạn session khi Valkey lên, và kiểm tra `notify-keyspace-events`.
@@ -241,7 +241,7 @@ Use case nhận version từ client (`If-Match`) còn phải gọi `OptimisticLo
 - Dữ liệu lồng nhau lấy bằng `multiset(...)` trong cùng một truy vấn, không gọi N lần.
 - Phân trang bằng keyset: `orderBy(...).seek(...)`, không dùng `offset` cho danh sách lớn.
 
-**Read model của trang sản phẩm.** `catalog.product_page_view` do `ProductPageProjector` dựng, trong cùng transaction với thao tác ghi. Repository không tự gọi nó: use case ghi xong thì gọi `rebuild…`, rồi phát `ProductsChanged` với danh sách nhận về. `Change.categoryIds` chỉ có danh mục khi trang của danh mục hoặc khối sản phẩm liên quan phải đổi: sản phẩm xuất hiện, biến mất, đổi thẻ (`ProductCardView`), thương hiệu hoặc danh mục chính thì gồm mọi danh mục chứa nó trước và sau khi sửa, kể cả các cấp cha; chỉ thêm hoặc bớt danh mục phụ thì gồm danh mục đó và các cấp cha, còn `Change.slugs` rỗng vì trang sản phẩm không đổi. Sửa mô tả thì chỉ trang đó được làm mới, vì tag `category:` làm mới mọi trang của danh mục. Thêm một thứ vào thẻ hoặc vào điều kiện, thứ tự của `findRelated` thì sửa cả `sameInLists` trong `JooqProductPageProjector`.
+**Read model của trang sản phẩm.** `catalog.product_page_view` do `ProductPageProjector` dựng, trong cùng transaction với thao tác ghi. Repository không tự gọi nó: use case ghi xong thì gọi `rebuild…`, rồi phát `ProductsChanged` với danh sách nhận về. `Change.categoryIds` chỉ có danh mục khi trang của danh mục hoặc khối sản phẩm liên quan phải đổi: sản phẩm xuất hiện, biến mất, đổi thẻ (`ProductCardView`), thương hiệu hoặc danh mục chính thì gồm mọi danh mục chứa nó trước và sau khi sửa, kể cả các cấp cha; chỉ thêm hoặc bớt danh mục phụ thì gồm danh mục đó và các cấp cha, còn `Change.slugs` rỗng vì trang sản phẩm không đổi. `Change.listed` nói về danh sách mọi sản phẩm (`/collections/all`, tag `products`): đúng khi sản phẩm xuất hiện, biến mất hoặc đổi thẻ, kể cả sản phẩm không có danh mục; chỉ đổi danh mục thì sai. Sửa mô tả thì chỉ trang đó được làm mới, vì tag `category:` làm mới mọi trang của danh mục. Thêm một thứ vào thẻ hoặc vào điều kiện, thứ tự của `findRelated` thì sửa cả `sameInLists` trong `JooqProductPageProjector`.
 
 **Read model của danh sách theo danh mục.** `catalog.category_products` có một dòng cho mỗi cặp (danh mục, sản phẩm đang bán), với danh mục là nơi sản phẩm được gắn hoặc mọi cấp cha của nó. Cùng projector dựng nó trong cùng lần với trang, và chỉ ghi dòng khác đi; danh sách đổi mà trang không đổi thì `revision` giữ nguyên. Không ghi bảng này ở chỗ khác. Đổi cha của danh mục thì gọi `rebuildOfCategories` sau khi đã lưu cây mới: nó dựng lại mọi sản phẩm trong nhánh, kể cả sản phẩm chỉ gắn phụ. Instance bản cũ không biết bảng này, nên sau lần deploy đầu tiên có nó phải chạy `OKS_REBUILD_PAGES` (runbook).
 
@@ -515,7 +515,7 @@ Log in hai dòng tổng kết (`brands and categories: …` và `products: …`:
 {
   "formatVersion": 1,
   "brands": [{ "sourceId": "Threebond", "name": "Threebond" }],
-  "categories": [{ "sourceId": "keo", "name": "Keo", "slug": "keo", "parentSourceId": null, "position": 0 }],
+  "categories": [{ "sourceId": "keo", "name": "Keo", "slug": "keo", "parentSourceId": null, "position": 0, "seoTitle": null, "seoDescription": null }],
   "products": [
     {
       "sourceId": "123",
@@ -538,7 +538,7 @@ Log in hai dòng tổng kết (`brands and categories: …` và `products: …`:
 }
 ```
 
-- **Phải có đủ mọi trường**, kể cả khi trống: `null` cho giá trị, `[]` cho danh sách. Thiếu trường, thừa trường hay sai kiểu thì cả file bị từ chối, vì một tên trường viết sai sẽ âm thầm xóa trắng trường đó ở mọi sản phẩm.
+- **Phải có đủ mọi trường**, kể cả khi trống: `null` cho giá trị, `[]` cho danh sách. Thiếu trường, thừa trường hay sai kiểu thì cả file bị từ chối, vì một tên trường viết sai sẽ âm thầm xóa trắng trường đó ở mọi sản phẩm. Ngoại lệ duy nhất: `seoTitle` và `seoDescription` của danh mục được phép thiếu, vì file cũ chưa có; thiếu nghĩa là `null`, nên nhập file cũ sẽ **xóa** hai trường này của các danh mục trong file.
 - `sourceId` là mã ở hệ thống cũ và là khóa để nhận ra bản ghi khi nhập lại; tối đa 200 ký tự. Sản phẩm có hai biến thể trở lên thì mỗi biến thể phải có `sourceId`.
 - `status` là `DRAFT` hoặc `PUBLISHED`. `price` là `null` hoặc có số tiền bằng 0 thì là "liên hệ". Danh mục cha đứng trước hay sau con đều được.
 - Mô tả đi qua cùng `HtmlSanitizer` như API admin. Ảnh `http://` trên CDN của Sapo (`bizweb.dktcdn.net`) được đổi sang `https://`; ảnh `http://` ở nơi khác, và ảnh nằm trong phần tử bị bỏ (như `noscript`, `object`), không được giữ và có cảnh báo nêu tên sản phẩm.
@@ -549,6 +549,7 @@ Log in hai dòng tổng kết (`brands and categories: …` và `products: …`:
 - Nhập lại file cũ không ghi gì: mọi bản ghi là `unchanged`, `revision` không đổi, không phát event. Sản phẩm và biến thể giữ nguyên id.
 - Nhiều bản ghi cùng loại có cùng `sourceId`: bản ghi đứng đầu được dùng, các bản ghi sau bị từ chối. Runner giữ chúng trong cùng một lô, nên lô có thể dài hơn 50 một chút.
 - Thương hiệu và danh mục nằm trong một transaction riêng, chạy trước. Sản phẩm chia lô 50, mỗi lô một transaction và tối đa một `ProductsChanged`.
+- Danh mục được thêm hoặc sửa thì lô phát thêm đúng một `CategoriesChanged`, với mọi slug hiện tại và slug cũ của các danh mục đó. Chỉ đổi tên, slug hoặc cha của danh mục mới dựng lại trang sản phẩm; đổi SEO hay thứ tự thì không.
 - Bản ghi hỏng (slug đã có chủ, tham chiếu không tồn tại, dữ liệu sai) bị từ chối; các bản ghi khác của lô vẫn được lưu, và worker chạy tiếp.
 - Lô bị database dừng vì deadlock hoặc chờ quá lâu thì được chạy lại một lần trong transaction mới, với một dòng `WARN`. Lần hai vẫn lỗi thì coi như cả lô lỗi.
 - File không đọc được, sai định dạng, hoặc cả lô lỗi (ví dụ mất kết nối database) thì **worker dừng khởi động** kèm lý do. Các lô trước đó đã được lưu; khởi động lại với cùng file để làm tiếp.
@@ -557,11 +558,11 @@ Log in hai dòng tổng kết (`brands and categories: …` và `products: …`:
 
 ### Tạo lại dữ liệu dev
 
-`tools/sapo/make_seed.py` (chỉ dùng thư viện chuẩn, không tải gì) đọc các trang sản phẩm đã lưu và trang `/collections/all`, rồi thêm 3 sản phẩm có tên ghi rõ "Dữ liệu mẫu". Trang không có giá, SKU hay thông số thì để trống. Địa chỉ email ngoài `oks.com.vn` được thay bằng `email@example.com`, để địa chỉ riêng của ai đó không nằm trong repo. Các trang này không cho biết mã danh mục và thương hiệu của Sapo, nên `sourceId` của danh mục là slug, của thương hiệu là tên. File xuất thật từ Sapo có mã khác sẽ **trùng slug với dữ liệu dev**: nhập nó vào một database mới.
+`tools/sapo/make_seed.py` (chỉ dùng thư viện chuẩn, không tải gì) đọc các trang sản phẩm đã lưu và trang `/collections/all`, rồi thêm 3 sản phẩm có tên ghi rõ "Dữ liệu mẫu". Tiêu đề và mô tả SEO của danh mục lấy nguyên văn từ `docs/baseline/url-inventory.csv` theo slug. Trang không có giá, SKU hay thông số thì để trống. Địa chỉ email ngoài `oks.com.vn` được thay bằng `email@example.com`, để địa chỉ riêng của ai đó không nằm trong repo. Các trang này không cho biết mã danh mục và thương hiệu của Sapo, nên `sourceId` của danh mục là slug, của thương hiệu là tên. File xuất thật từ Sapo có mã khác sẽ **trùng slug với dữ liệu dev**: nhập nó vào một database mới.
 
 ```bash
 # Ở thư mục gốc repo
-python3 -I tools/sapo/make_seed.py --pages <thư-mục-*.html> --collections <collections-all.html> --out tools/seed/catalog-dev.json
+python3 -I tools/sapo/make_seed.py --pages <thư-mục-*.html> --collections <collections-all.html> --inventory docs/baseline/url-inventory.csv --out tools/seed/catalog-dev.json
 python3 -I -m unittest discover -s tools/sapo -p 'test_*.py'
 ```
 

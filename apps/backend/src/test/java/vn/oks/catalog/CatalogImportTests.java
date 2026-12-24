@@ -13,6 +13,7 @@ import static vn.oks.catalog.ImportRecords.category;
 import static vn.oks.catalog.ImportRecords.product;
 import static vn.oks.catalog.ImportRecords.products;
 import static vn.oks.catalog.ImportRecords.with;
+import static vn.oks.jooq.catalog.Tables.CATEGORY_PRODUCTS;
 import static vn.oks.jooq.identity.Tables.AUDIT_LOG;
 import static vn.oks.jooq.routing.Tables.SLUGS;
 
@@ -59,6 +60,7 @@ import vn.oks.catalog.domain.Category;
 import vn.oks.catalog.domain.Product;
 import vn.oks.catalog.domain.ProductStatus;
 import vn.oks.catalog.domain.Variant;
+import vn.oks.catalog.events.CategoriesChanged;
 import vn.oks.catalog.events.ProductsChanged;
 import vn.oks.catalog.events.ProductsChanged.Change;
 import vn.oks.routing.RouteLookup;
@@ -73,6 +75,7 @@ class CatalogImportTests {
     static class Events {
 
         final List<ProductsChanged> heard = new ArrayList<>();
+        final List<CategoriesChanged> heardOfCategories = new ArrayList<>();
         final AtomicReference<@Nullable Runnable> action = new AtomicReference<>();
 
         @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
@@ -82,6 +85,11 @@ class CatalogImportTests {
             if (next != null) {
                 next.run();
             }
+        }
+
+        @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
+        void on(CategoriesChanged event) {
+            heardOfCategories.add(event);
         }
     }
 
@@ -120,6 +128,7 @@ class CatalogImportTests {
         id = unique("p");
         other = unique("other");
         events.heard.clear();
+        events.heardOfCategories.clear();
         events.action.set(null);
     }
 
@@ -197,7 +206,11 @@ class CatalogImportTests {
         String group = unique("group");
         CatalogBatch batch = new CatalogBatch(
                 List.of(brand(group, "OKS")),
-                List.of(category(group, with("name", "'Nhóm  '"))),
+                List.of(category(
+                        group,
+                        with("name", "'Nhóm  '")
+                                .andThen(with("seoTitle", "' Nhóm | OKS '"))
+                                .andThen(with("seoDescription", "' '")))),
                 List.of(
                         product(
                                 id,
@@ -219,6 +232,7 @@ class CatalogImportTests {
         assertThat(recorded).hasSize(1);
         long revision = pages.findBySlug(id).orElseThrow().revision();
         events.heard.clear();
+        events.heardOfCategories.clear();
 
         ImportResult again = catalog.apply(batch);
 
@@ -229,6 +243,7 @@ class CatalogImportTests {
         assertThat(pictureRows()).isEqualTo(recorded);
         // Work that follows a change, such as a refresh job, starts with the event.
         assertThat(events.heard).isEmpty();
+        assertThat(events.heardOfCategories).isEmpty();
         assertThat(auditEntries(before)).isZero();
     }
 
@@ -663,6 +678,93 @@ class CatalogImportTests {
                 .containsExactly(both, both);
         assertThat(categoriesReportedBy(products(product(id, placed.andThen(with("name", "'New'"))))))
                 .containsExactly(both);
+    }
+
+    @Test
+    void theSeoTextsOfACategoryAreStoredAndFollowTheFile() {
+        catalog.apply(categories(
+                category(id, with("seoTitle", "' Van | OKS '").andThen(with("seoDescription", "'Các loại van'")))));
+        assertThat(storedCategory(id).content())
+                .extracting(Category.Content::seoTitle, Category.Content::seoDescription)
+                .containsExactly("Van | OKS", "Các loại van");
+
+        ImportResult result = catalog.apply(categories(category(id, with("seoTitle", "'Van'"))));
+
+        assertThat(result.updated()).isEqualTo(1);
+        assertThat(storedCategory(id).content())
+                .extracting(Category.Content::seoTitle, Category.Content::seoDescription)
+                .containsExactly("Van", null);
+    }
+
+    @Test
+    void aCategoryWithSeoTextsThatAreTooLongIsRefusedAndTheOthersAreStored() {
+        ImportResult result = catalog.apply(categories(
+                category(id, record -> record.put("seoTitle", "t".repeat(301))), category(other, record -> {})));
+
+        assertThat(result.created()).isEqualTo(1);
+        assertThat(result.rejected())
+                .extracting(Rejected::sourceId, Rejected::code)
+                .containsExactly(tuple(id, "catalog.invalid-category"));
+        assertThat(slugsOfCategoriesReported()).containsExactly(Set.of(other));
+    }
+
+    @Test
+    void newCategoriesAreOneEventAndABatchWithoutAChangeToAnyIsNone() {
+        CatalogBatch batch = categories(category(id, record -> {}), category(other, record -> {}));
+
+        catalog.apply(batch);
+        assertThat(slugsOfCategoriesReported()).containsExactly(Set.of(id, other));
+
+        events.heardOfCategories.clear();
+        catalog.apply(batch);
+        catalog.apply(products(product(unique("p"), with("primaryCategorySourceId", "'" + id + "'"))));
+        assertThat(events.heardOfCategories).isEmpty();
+    }
+
+    /** The former ones redirect to the current one. Those that are as before are not named. */
+    @Test
+    void aChangedCategoryIsReportedWithEveryAddressItEverHad() {
+        String second = unique("second");
+        String third = unique("third");
+        catalog.apply(categories(category(id, record -> {}), category(other, record -> {})));
+        catalog.apply(categories(category(id, with("slug", "'" + second + "'"))));
+        events.heardOfCategories.clear();
+
+        catalog.apply(categories(category(id, with("slug", "'" + third + "'")), category(other, record -> {})));
+
+        assertThat(slugsOfCategoriesReported()).containsExactly(Set.of(id, second, third));
+    }
+
+    /** Neither is on the page of a product; the products of a large category would be read for nothing. */
+    @ParameterizedTest
+    @CsvSource(
+            quoteCharacter = '`',
+            value = {"seoTitle, 'New'", "seoDescription, 'New'", "position, 5"})
+    void whatOnlyPagesOfCategoriesShowRebuildsNoProduct(String member, String value) {
+        catalog.apply(new CatalogBatch(
+                List.of(),
+                List.of(category(other, record -> {})),
+                List.of(product(id, with("primaryCategorySourceId", "'" + other + "'")))));
+        events.heard.clear();
+        events.heardOfCategories.clear();
+        // A rebuild would put it back.
+        dsl.deleteFrom(CATEGORY_PRODUCTS)
+                .where(CATEGORY_PRODUCTS.PRODUCT_ID.eq(stored(id).id().value()))
+                .execute();
+
+        ImportResult result = catalog.apply(categories(category(other, with(member, value))));
+
+        assertThat(result.updated()).isEqualTo(1);
+        assertThat(events.heard).isEmpty();
+        assertThat(slugsOfCategoriesReported()).containsExactly(Set.of(other));
+        assertThat(dsl.fetchCount(
+                        CATEGORY_PRODUCTS,
+                        CATEGORY_PRODUCTS.PRODUCT_ID.eq(stored(id).id().value())))
+                .isZero();
+    }
+
+    private List<Set<String>> slugsOfCategoriesReported() {
+        return events.heardOfCategories.stream().map(CategoriesChanged::slugs).toList();
     }
 
     private List<Set<UUID>> categoriesReportedBy(CatalogBatch batch) {

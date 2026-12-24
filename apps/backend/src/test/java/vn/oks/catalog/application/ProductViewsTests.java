@@ -122,6 +122,6 @@ class ProductViewsTests {
     }
 
     private static Category category(String name, String slug) {
-        return Category.create(CategoryId.newId(), null, new Category.Content(name, slug, null, 0));
+        return Category.create(CategoryId.newId(), null, new Category.Content(name, slug, null, 0, null, null));
     }
 }

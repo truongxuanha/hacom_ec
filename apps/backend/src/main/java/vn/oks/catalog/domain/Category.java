@@ -23,12 +23,21 @@ public final class Category {
      * @param slug the address of the page; whether it is valid and free is for the routing module to say
      * @param parentId null for a category at the top
      * @param position its place among the categories with the same parent
+     * @param seoTitle null when the page has no title of its own; the same goes for the description
      */
     public record Content(
-            String name, String slug, @Nullable CategoryId parentId, int position) {
+            String name,
+            String slug,
+            @Nullable CategoryId parentId,
+            int position,
+            @Nullable String seoTitle,
+            @Nullable String seoDescription) {
 
         public Content {
             name = Texts.required(name, "The name", 300, CatalogErrorCode.INVALID_CATEGORY);
+            seoTitle = Texts.line(seoTitle, "The SEO title", 300, CatalogErrorCode.INVALID_CATEGORY);
+            seoDescription =
+                    Texts.text(seoDescription, "The SEO description", 1_000, CatalogErrorCode.INVALID_CATEGORY);
         }
     }
 

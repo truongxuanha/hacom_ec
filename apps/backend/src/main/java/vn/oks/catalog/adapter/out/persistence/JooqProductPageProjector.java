@@ -330,7 +330,15 @@ class JooqProductPageProjector implements ProductPageProjector {
     private boolean sameInLists(ProductPageViewRecord one, ProductPageViewRecord other) {
         return Objects.equals(one.getPrimaryCategoryId(), other.getPrimaryCategoryId())
                 && Objects.equals(one.getBrandId(), other.getBrandId())
-                && tree(one.getCard()).equals(tree(other.getCard()));
+                && sameCard(one, other);
+    }
+
+    /** The list of all products shows nothing else, and has every product with a page. */
+    private boolean sameCard(@Nullable ProductPageViewRecord one, @Nullable ProductPageViewRecord other) {
+        if (one == null || other == null) {
+            return one == null && other == null;
+        }
+        return tree(one.getCard()).equals(tree(other.getCard()));
     }
 
     /** PostgreSQL gives jsonb back with other spaces and another order of the fields. */
@@ -346,7 +354,11 @@ class JooqProductPageProjector implements ProductPageProjector {
                 slugs.add(before.page().getSlug());
             }
         }
-        return new Change(product.id().value(), slugs, categoriesConcerned(before, after, categories));
+        return new Change(
+                product.id().value(),
+                slugs,
+                categoriesConcerned(before, after, categories),
+                !sameCard(before.page(), after.page()));
     }
 
     private Set<UUID> categoriesConcerned(Shown before, Shown after, CategoryTree categories) {

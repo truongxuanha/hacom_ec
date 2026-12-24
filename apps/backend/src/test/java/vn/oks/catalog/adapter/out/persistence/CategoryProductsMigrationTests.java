@@ -87,6 +87,8 @@ class CategoryProductsMigrationTests {
                             tuple(BOTTOM, inBoth, "Dao"),
                             tuple(ELSEWHERE, inBoth, "Dao"));
 
+            // The projector is that of today, and reads columns that came later.
+            migrate(database, "latest");
             // From nothing, so that every row is the projector's own.
             dsl.deleteFrom(CATEGORY_PRODUCTS).execute();
             new TransactionTemplate(new DataSourceTransactionManager(source))

@@ -16,6 +16,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 import vn.oks.TestcontainersConfiguration;
+import vn.oks.catalog.events.CategoriesChanged;
 import vn.oks.catalog.events.ProductsChanged;
 import vn.oks.catalog.events.ProductsChanged.Change;
 import vn.oks.delivery.application.RefreshPagesJob;
@@ -24,7 +25,7 @@ import vn.oks.delivery.application.RefreshPagesJob;
 @SpringBootTest
 @ActiveProfiles("api")
 @Import(TestcontainersConfiguration.class)
-class ProductsChangedListenerTests {
+class CatalogEventsTests {
 
     @Autowired
     private ApplicationEventPublisher events;
@@ -41,7 +42,7 @@ class ProductsChangedListenerTests {
     private final UUID product = UUID.randomUUID();
     private final UUID category = UUID.randomUUID();
     private final ProductsChanged event =
-            new ProductsChanged(List.of(new Change(product, Set.of("new-" + product), Set.of(category))));
+            new ProductsChanged(List.of(new Change(product, Set.of("new-" + product), Set.of(category), false)));
 
     @Test
     void aCommittedChangeLeavesAJobTheWorkerCanRead() {
@@ -67,7 +68,8 @@ class ProductsChangedListenerTests {
     @Test
     void anImportBatchLeavesOneJobPer100Tags() {
         List<Change> changes = IntStream.range(0, 250)
-                .mapToObj(i -> new Change(UUID.randomUUID(), Set.of("slug-" + i + "-" + category), Set.of(category)))
+                .mapToObj(i ->
+                        new Change(UUID.randomUUID(), Set.of("slug-" + i + "-" + category), Set.of(category), false))
                 .toList();
 
         transaction.executeWithoutResult(status -> events.publishEvent(new ProductsChanged(changes)));
@@ -75,6 +77,23 @@ class ProductsChangedListenerTests {
         assertThat(jobsMentioning(category))
                 .hasSize(6)
                 .allSatisfy(job -> assertThat(job.tags()).hasSizeLessThanOrEqualTo(100));
+    }
+
+    @Test
+    void changedCategoriesLeaveAJobWhenTheyAreCommittedAndNoneWhenRolledBack() {
+        CategoriesChanged changed = new CategoriesChanged(Set.of("group-" + category));
+
+        transaction.executeWithoutResult(status -> {
+            events.publishEvent(changed);
+            assertThat(jobsMentioning(category)).hasSize(1);
+            status.setRollbackOnly();
+        });
+        assertThat(jobsMentioning(category)).isEmpty();
+
+        transaction.executeWithoutResult(status -> events.publishEvent(changed));
+        assertThat(jobsMentioning(category))
+                .containsExactly(new RefreshPagesJob(
+                        List.of("categories", "slug:group-" + category), List.of("group-" + category)));
     }
 
     private List<RefreshPagesJob> jobsMentioning(UUID id) {

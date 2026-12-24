@@ -12,6 +12,7 @@ import vn.oks.catalog.application.command.ImportTaxonomy.Changed;
 import vn.oks.catalog.application.port.out.ProductPageProjector;
 import vn.oks.catalog.application.port.out.TaxonomyRepository;
 import vn.oks.catalog.domain.ProductId;
+import vn.oks.catalog.events.CategoriesChanged;
 import vn.oks.catalog.events.ProductsChanged;
 import vn.oks.catalog.events.ProductsChanged.Change;
 import vn.oks.routing.SlugRegistry.SlugChange;
@@ -61,6 +62,9 @@ class ImportCatalog implements CatalogImport {
         List<Change> changes = new ArrayList<>(storage.rebuildPages(stored));
         changes.addAll(pages.rebuildOfBrands(changed.brands()));
         changes.addAll(pages.rebuildOfCategories(changed.categories()));
+        if (!changed.categorySlugs().isEmpty()) {
+            events.publishEvent(new CategoriesChanged(changed.categorySlugs()));
+        }
         if (!changes.isEmpty()) {
             events.publishEvent(new ProductsChanged(changes));
         }

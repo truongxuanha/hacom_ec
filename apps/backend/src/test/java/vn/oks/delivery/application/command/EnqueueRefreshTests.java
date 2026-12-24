@@ -40,7 +40,7 @@ class EnqueueRefreshTests {
 
     @Test
     void anEditRefreshesTheProductItsAddressAndTheListsOfItsCategory() {
-        enqueueRefresh.execute(List.of(new Change(PRODUCT, Set.of("pump-1"), Set.of(PUMPS))));
+        enqueueRefresh.execute(List.of(new Change(PRODUCT, Set.of("pump-1"), Set.of(PUMPS), false)));
 
         assertThat(stored)
                 .containsExactly(new RefreshPagesJob(
@@ -49,7 +49,7 @@ class EnqueueRefreshTests {
 
     @Test
     void aNewSlugRefreshesTheFormerOneToo() {
-        enqueueRefresh.execute(List.of(new Change(PRODUCT, Set.of("new", "old"), Set.of())));
+        enqueueRefresh.execute(List.of(new Change(PRODUCT, Set.of("new", "old"), Set.of(), false)));
 
         assertThat(stored)
                 .containsExactly(new RefreshPagesJob(
@@ -58,7 +58,7 @@ class EnqueueRefreshTests {
 
     @Test
     void aMoveRefreshesTheListsOfBothCategories() {
-        enqueueRefresh.execute(List.of(new Change(PRODUCT, Set.of("pump-1"), Set.of(VALVES, PUMPS))));
+        enqueueRefresh.execute(List.of(new Change(PRODUCT, Set.of("pump-1"), Set.of(VALVES, PUMPS), false)));
 
         assertThat(stored)
                 .singleElement()
@@ -76,7 +76,8 @@ class EnqueueRefreshTests {
     @Test
     void anImportIsDividedIntoJobsThatEachKeepTheirProductsWhole() {
         List<Change> changes = IntStream.range(0, 250)
-                .mapToObj(i -> new Change(UUID.randomUUID(), Set.of("slug-" + i), Set.of(i % 2 == 0 ? PUMPS : VALVES)))
+                .mapToObj(i ->
+                        new Change(UUID.randomUUID(), Set.of("slug-" + i), Set.of(i % 2 == 0 ? PUMPS : VALVES), false))
                 .toList();
 
         enqueueRefresh.execute(changes);
@@ -100,13 +101,13 @@ class EnqueueRefreshTests {
 
     @Test
     void exactly100TagsAreOneJobAndOneMoreIsAnother() {
-        enqueueRefresh.execute(List.of(new Change(PRODUCT, slugs(99), Set.of())));
+        enqueueRefresh.execute(List.of(new Change(PRODUCT, slugs(99), Set.of(), false)));
         assertThat(stored)
                 .singleElement()
                 .satisfies(job -> assertThat(job.tags()).hasSize(100));
 
         stored.clear();
-        enqueueRefresh.execute(List.of(new Change(PRODUCT, slugs(99), Set.of(PUMPS))));
+        enqueueRefresh.execute(List.of(new Change(PRODUCT, slugs(99), Set.of(PUMPS), false)));
         assertThat(stored).hasSize(2);
     }
 
@@ -116,9 +117,9 @@ class EnqueueRefreshTests {
         Set<String> slugs = slugs(250);
 
         enqueueRefresh.execute(List.of(
-                new Change(UUID.randomUUID(), Set.of("before"), Set.of()),
-                new Change(PRODUCT, slugs, Set.of(PUMPS, VALVES)),
-                new Change(UUID.randomUUID(), Set.of("after"), Set.of())));
+                new Change(UUID.randomUUID(), Set.of("before"), Set.of(), false),
+                new Change(PRODUCT, slugs, Set.of(PUMPS, VALVES), false),
+                new Change(UUID.randomUUID(), Set.of("after"), Set.of(), false)));
 
         assertThat(stored).allSatisfy(EnqueueRefreshTests::canRunOnItsOwn);
         assertThat(stored.stream()
@@ -135,7 +136,7 @@ class EnqueueRefreshTests {
     /** As after a product was put into one more category: its own page is the same. */
     @Test
     void aChangeOfListsAloneRefreshesOnlyThose() {
-        enqueueRefresh.execute(List.of(new Change(PRODUCT, Set.of(), Set.of(PUMPS, VALVES))));
+        enqueueRefresh.execute(List.of(new Change(PRODUCT, Set.of(), Set.of(PUMPS, VALVES), false)));
 
         assertThat(stored)
                 .containsExactly(new RefreshPagesJob(List.of("category:" + PUMPS, "category:" + VALVES), List.of()));
@@ -149,7 +150,7 @@ class EnqueueRefreshTests {
                 Stream.generate(UUID::randomUUID).limit(categoryCount).collect(Collectors.toSet());
         Set<String> slugs = slugs(slugCount);
 
-        enqueueRefresh.execute(List.of(new Change(PRODUCT, slugs, categories)));
+        enqueueRefresh.execute(List.of(new Change(PRODUCT, slugs, categories, false)));
 
         assertThat(stored).hasSizeGreaterThan(1).allSatisfy(EnqueueRefreshTests::canRunOnItsOwn);
         assertThat(stored)
@@ -167,9 +168,59 @@ class EnqueueRefreshTests {
     void manyCategoriesAreNotRepeatedForEverySlug() {
         Set<UUID> categories = Stream.generate(UUID::randomUUID).limit(98).collect(Collectors.toSet());
 
-        enqueueRefresh.execute(List.of(new Change(PRODUCT, slugs(98), categories)));
+        enqueueRefresh.execute(List.of(new Change(PRODUCT, slugs(98), categories, false)));
 
         assertThat(stored).hasSize(2);
+    }
+
+    /** Also for a product without a category: the list of all products has it. */
+    @Test
+    void aChangeOnTheListOfAllProductsRefreshesThatToo() {
+        enqueueRefresh.execute(List.of(new Change(PRODUCT, Set.of("pump-1"), Set.of(), true)));
+        enqueueRefresh.execute(List.of(new Change(PRODUCT, Set.of("pump-1"), Set.of(PUMPS), true)));
+
+        assertThat(stored)
+                .containsExactly(
+                        new RefreshPagesJob(
+                                List.of("product:" + PRODUCT, "products", "slug:pump-1"), List.of("pump-1")),
+                        new RefreshPagesJob(
+                                List.of("product:" + PRODUCT, "products", "category:" + PUMPS, "slug:pump-1"),
+                                List.of("pump-1")));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"250, 3", "98, 1", "97, 1", "0, 250"})
+    void theListOfAllProductsIsRefreshedHoweverTheTagsAreDivided(int categoryCount, int slugCount) {
+        Set<UUID> categories =
+                Stream.generate(UUID::randomUUID).limit(categoryCount).collect(Collectors.toSet());
+
+        enqueueRefresh.execute(List.of(new Change(PRODUCT, slugs(slugCount), categories, true)));
+
+        assertThat(stored).allSatisfy(EnqueueRefreshTests::canRunOnItsOwn);
+        assertThat(stored.stream().flatMap(job -> job.tags().stream()))
+                .contains("products")
+                .containsAll(categories.stream().map(id -> "category:" + id).toList());
+    }
+
+    @Test
+    void changedCategoriesRefreshTheirAddressesAndEveryPageThatShowsCategories() {
+        enqueueRefresh.ofCategories(Set.of("valves", "pumps"));
+
+        assertThat(stored)
+                .containsExactly(new RefreshPagesJob(
+                        List.of("categories", "slug:pumps", "slug:valves"), List.of("pumps", "valves")));
+    }
+
+    /** Jobs run in any order, so each drops what the pages it requests are made of. */
+    @Test
+    void moreCategoriesThanFitIntoAJobAreDivided() {
+        Set<String> slugs = slugs(250);
+
+        enqueueRefresh.ofCategories(slugs);
+
+        assertThat(stored).hasSize(3).allSatisfy(EnqueueRefreshTests::canRunOnItsOwn);
+        assertThat(stored).allSatisfy(job -> assertThat(job.tags()).contains("categories"));
+        assertThat(stored.stream().flatMap(job -> job.slugs().stream())).containsExactlyInAnyOrderElementsOf(slugs);
     }
 
     private RefreshPagesJob jobOf(String slug) {

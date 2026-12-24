@@ -61,6 +61,15 @@ COLLECTIONS = """<ul class="menu_index_lv1 show1">
 </ul><div><a href="/lien-he">Liên hệ</a></div>"""
 
 
+INVENTORY = """url,slug,status,title,description,note
+https://www.oks.com.vn/,,200,Trang chủ,,
+https://www.oks.com.vn/dien,dien,200,"Điện, tự động | OKS","Danh mục ""Điện"" & hơn thế",
+https://www.oks.com.vn/den,den,200,Đèn,,
+https://www.oks.com.vn/cap,cap,404,Không tìm thấy trang,Trang lỗi,
+https://www.oks.com.vn/que-han,que-han,200,Que hàn,Mô tả,
+"""
+
+
 class PageTests(unittest.TestCase):
     def test_a_page_becomes_a_product(self):
         product = make_seed.parse_page(page()).product
@@ -199,7 +208,44 @@ class CategoryTests(unittest.TestCase):
 
 class CatalogueTests(unittest.TestCase):
     def build(self, **pages):
-        return make_seed.build(COLLECTIONS, {name.replace("_", "-"): html for name, html in pages.items()})
+        return make_seed.build(
+            COLLECTIONS,
+            {name.replace("_", "-"): html for name, html in pages.items()},
+            make_seed.parse_inventory(INVENTORY),
+        )
+
+    def test_categories_have_the_seo_texts_of_their_page(self):
+        texts = {
+            category["slug"]: (category["seoTitle"], category["seoDescription"])
+            for category in self.build(que_han=page())["categories"]
+        }
+
+        self.assertEqual(
+            texts,
+            {
+                "dien": ("Điện, tự động | OKS", 'Danh mục "Điện" & hơn thế'),
+                # Taken as it is, also when it only repeats the name.
+                "den": ("Đèn", None),
+                # The text of an error page is not that of the category.
+                "cap": (None, None),
+                "co-khi": (None, None),
+                "han": (None, None),
+            },
+        )
+
+    def test_the_seo_texts_replace_nothing_else_and_can_be_added_again(self):
+        category = make_seed.parse_menu(COLLECTIONS)[0]
+        before = dict(category)
+
+        for _ in range(2):
+            make_seed.add_seo_texts([category], make_seed.parse_inventory(INVENTORY))
+
+        self.assertEqual({member: category[member] for member in before}, before)
+        self.assertEqual(list(category), [*before, "seoTitle", "seoDescription"])
+
+    def test_an_inventory_without_the_columns_is_refused(self):
+        with self.assertRaises(ValueError):
+            make_seed.parse_inventory("url,slug,status,title\n")
 
     def test_categories_that_are_only_in_breadcrumbs_come_after_the_menu(self):
         catalogue = self.build(que_han=page())
@@ -213,6 +259,8 @@ class CatalogueTests(unittest.TestCase):
                 "slug": "han",
                 "parentSourceId": None,
                 "position": 2,
+                "seoTitle": None,
+                "seoDescription": None,
             },
         )
 
@@ -255,7 +303,13 @@ class CatalogueTests(unittest.TestCase):
             (folder / "pages").mkdir()
             (folder / "pages" / "que-han.html").write_text(page(), encoding="utf-8")
             (folder / "all.html").write_text(COLLECTIONS, encoding="utf-8")
-            args = ["--pages", str(folder / "pages"), "--collections", str(folder / "all.html"), "--out"]
+            (folder / "inventory.csv").write_text(INVENTORY, encoding="utf-8")
+            args = [
+                *("--pages", str(folder / "pages")),
+                *("--collections", str(folder / "all.html")),
+                *("--inventory", str(folder / "inventory.csv")),
+                "--out",
+            ]
 
             with contextlib.redirect_stderr(io.StringIO()):
                 for out in ("1.json", "2.json"):

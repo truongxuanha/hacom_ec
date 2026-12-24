@@ -8,6 +8,7 @@ import tools.jackson.core.TokenStreamLocation;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 import vn.oks.catalog.CatalogBatch.BrandRecord;
 import vn.oks.catalog.CatalogBatch.CategoryRecord;
 import vn.oks.catalog.CatalogBatch.ProductRecord;
@@ -16,8 +17,9 @@ import vn.oks.catalog.CatalogBatch.ProductRecord;
  * The content of an import file; the README describes the format.
  * <p>
  * The form of the file is taken strictly and as a whole: every member has to be there, null or empty when there is nothing to
- * say, and none may be there that is not known. A misspelt or forgotten member would empty that field of every product. What
- * the members say is judged for each record on its own, by the catalog module.
+ * say, and none may be there that is not known. A misspelt or forgotten member would empty that field of every product. Only
+ * the two SEO texts of a category may be missing, which is the same as null: files of this version were made before there were
+ * any. What the members say is judged for each record on its own, by the catalog module.
  */
 record CatalogFile(
         int formatVersion, List<BrandRecord> brands, List<CategoryRecord> categories, List<ProductRecord> products) {
@@ -46,12 +48,23 @@ record CatalogFile(
                 throw new IllegalStateException("The catalogue file " + path + " has the formatVersion " + version
                         + "; only " + FORMAT_VERSION + " is known");
             }
+            content.path("categories").forEach(CatalogFile::completeSeoTexts);
             return JSON.treeToValue(content, CatalogFile.class);
         } catch (JacksonException e) {
             TokenStreamLocation place = e.getLocation();
             String line = place == null || place.getLineNr() < 1 ? "" : " (line " + place.getLineNr() + ")";
             throw new IllegalStateException(
                     "The catalogue file " + path + " is not valid" + line + ": " + e.getMessage(), e);
+        }
+    }
+
+    private static void completeSeoTexts(JsonNode category) {
+        if (category instanceof ObjectNode members) {
+            for (String member : List.of("seoTitle", "seoDescription")) {
+                if (!members.has(member)) {
+                    members.putNull(member);
+                }
+            }
         }
     }
 

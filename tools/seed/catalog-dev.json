@@ -16,217 +16,279 @@
    "name": "Thiết bị Điện& Tự động hóa",
    "slug": "thiet-bi-dien-tu-dong-hoa",
    "parentSourceId": null,
-   "position": 0
+   "position": 0,
+   "seoTitle": "Thiết bị điện, tự động hóa | Tổng kho Thiết bị Phụ tùng Vật tư công nghiệp OKS",
+   "seoDescription": "Danh mục Thiết bị điện, tự động hóa thuộc Tổng kho Thiết bị Phụ tùng Vật tư công nghiệp OKS"
   },
   {
    "sourceId": "thiet-bi-bao-ve-dong-cat-mccb-contactor-meter",
    "name": "Thiết bị bảo vệ, đóng cắt: MCCB, Contactor, Meter,...",
    "slug": "thiet-bi-bao-ve-dong-cat-mccb-contactor-meter",
    "parentSourceId": "thiet-bi-dien-tu-dong-hoa",
-   "position": 0
+   "position": 0,
+   "seoTitle": "Thiết bị bảo vệ, đóng cắt, MCCB, contactor | OKS",
+   "seoDescription": "Danh mục Thiết bị bảo vệ đóng cắt như: MCCB, MCB, Contactor,...thuộc Tổng kho thiết bị Phụ tùng Vật tư công nghiệp OKS"
   },
   {
    "sourceId": "bo-nguon-va-phu-kien-cap-dau-noi-phu-kien-lap-dat",
    "name": "Bộ nguồn và Phụ kiện: Cáp, Đầu nối, Phụ kiện lắp đặt....",
    "slug": "bo-nguon-va-phu-kien-cap-dau-noi-phu-kien-lap-dat",
    "parentSourceId": "thiet-bi-dien-tu-dong-hoa",
-   "position": 1
+   "position": 1,
+   "seoTitle": "Phụ kiện điện, đầu nối, ổ cắm, đầu cốt | OKS",
+   "seoDescription": "Các loại phụ kiện điện như: Cáp, đầu nối, đầu cốt, ổ cắm, vật tư lắp đặt,...thuộc tổng kho thiết bị vật tư phụ tùng công nghiệp OKS"
   },
   {
    "sourceId": "dieu-khien-tu-dong-hoa-plc-bien-tan-cam-bien-timer",
    "name": "Điều khiển tự động hóa: PLC, Biến tần, Cảm biến, Timer,...",
    "slug": "dieu-khien-tu-dong-hoa-plc-bien-tan-cam-bien-timer",
    "parentSourceId": "thiet-bi-dien-tu-dong-hoa",
-   "position": 2
+   "position": 2,
+   "seoTitle": "PLC, biến tần, cảm biến, timer | OKS",
+   "seoDescription": "Danh mục các thiết bị Điều khiển Tự đông hóa như : PLC, Biến tần, Cảm biến, timer,...thuộc tổng kho thiết bị vật tư phụ tùng công nghiệp OKS"
   },
   {
    "sourceId": "chieu-sang-va-den-bao-den-chi-thi-den-uv-den-exit",
    "name": "Chiếu sáng và Đèn báo, Đèn chỉ thị, Đèn UV, Đèn Exit,...",
    "slug": "chieu-sang-va-den-bao-den-chi-thi-den-uv-den-exit",
    "parentSourceId": "thiet-bi-dien-tu-dong-hoa",
-   "position": 3
+   "position": 3,
+   "seoTitle": "Đèn chiếu sáng, đèn chỉ thị, đèn cảnh báo, đèn UV | OKS",
+   "seoDescription": "Danh mục Đèn chiếu sáng công nghiệp, đèn chỉ thị , đèn cảnh báo, đèn UV thuộc tổng kho thiết bị vật tư phụ tùng công nghiệp OKS"
   },
   {
    "sourceId": "phu-tung-vat-tu-co-khi",
    "name": "Phụ tùng & Vật tư Cơ khí",
    "slug": "phu-tung-vat-tu-co-khi",
    "parentSourceId": null,
-   "position": 1
+   "position": 1,
+   "seoTitle": "Thiết bị Phụ tùng Vật tư công nghiệp | Tổng kho OKS",
+   "seoDescription": "Danh mục các loại vật tư thay thế và tiêu hao cơ khí dùng trong sản xuất công nghiệp thuộc tổng kho thiết bị vật tư phụ tùng công nghiệp OKS"
   },
   {
    "sourceId": "phu-tung-du-phong-thay-the-vong-bi-dai-xich-bang-tai",
    "name": "Phụ tùng dự phòng thay thế: Vòng bi, Đai, Xích, Băng tải,...",
    "slug": "phu-tung-du-phong-thay-the-vong-bi-dai-xich-bang-tai",
    "parentSourceId": "phu-tung-vat-tu-co-khi",
-   "position": 0
+   "position": 0,
+   "seoTitle": "Thiết bị Cơ khí dự phòng, thay thế | Tổng kho OKS",
+   "seoDescription": "Các loại thiết bị, phụ tùng thay thế trong sản xuất công nghiệp thuộc tổng kho thiết bị vật tư phụ tùng công nghiệp OKS"
   },
   {
    "sourceId": "vat-tu-tieu-hao-dau-mo-boi-tron-keo-silicon-son",
    "name": "Vật tư tiêu hao: Dầu mỡ bôi trơn, keo, silicon, sơn...",
    "slug": "vat-tu-tieu-hao-dau-mo-boi-tron-keo-silicon-son",
    "parentSourceId": "phu-tung-vat-tu-co-khi",
-   "position": 1
+   "position": 1,
+   "seoTitle": "Vật tư tiêu hao: Dầu mỡ bôi trơn, keo, silicon, sơn | OKS",
+   "seoDescription": "Các loại vật tư tiêu hao công nghiệp tổng hợp thuộc tổng kho thiết bị vật tư phụ tùng công nghiệp OKS"
   },
   {
    "sourceId": "thiet-bi-nganh-nuoc-bom-van-ong-phu-kien-lap-dat",
    "name": "Thiết bị ngành Nước: Bơm, Van, Ống, Phụ kiện lắp đặt,...",
    "slug": "thiet-bi-nganh-nuoc-bom-van-ong-phu-kien-lap-dat",
    "parentSourceId": "phu-tung-vat-tu-co-khi",
-   "position": 2
+   "position": 2,
+   "seoTitle": "Thiết bị Vật tư hệ thống nước, hệ thống hơi | Tổng kho công nghiệp OKS",
+   "seoDescription": "Thiết bị vật tư thay thế, tiêu hao dùng trong Hệ thống nước và hệ thống hơi trong sản xuất công nghiệp thuộc Tổng kho thiết bị phụ tùng vật tư công nghiệp OKS"
   },
   {
    "sourceId": "thiet-bi-nganh-khi-nen-hoi-van-xy-lanh-dau-noi-loc",
    "name": "Thiết bị ngành Khí nén, Hơi: Van, Xy lanh, Đầu nối, Lọc,...",
    "slug": "thiet-bi-nganh-khi-nen-hoi-van-xy-lanh-dau-noi-loc",
    "parentSourceId": "phu-tung-vat-tu-co-khi",
-   "position": 3
+   "position": 3,
+   "seoTitle": "Thiết bị Vật tư hệ thống Khí nén | Tổng kho công nghiệp OKS",
+   "seoDescription": "Các thiết bị vật tư sử dụng cho hệ thống khí nén như: Van, lọc, sấy, cút nối nhanh thuộc Tổng kho thiết bị phụ tùng vật tư công nghiệp OKS"
   },
   {
    "sourceId": "thiet-bi-thuy-luc-xy-lanh-ong-tuy-o-roang-phot",
    "name": "Thiết bị Thủy lực: Xy lanh, Ống tuy ô, Roăng, Phớt,....",
    "slug": "thiet-bi-thuy-luc-xy-lanh-ong-tuy-o-roang-phot",
    "parentSourceId": "phu-tung-vat-tu-co-khi",
-   "position": 4
+   "position": 4,
+   "seoTitle": "Thiết bị, Vật tư hệ thống Thủy lực | Tổng kho thiết bị phụ tùng công nghiệp OKS",
+   "seoDescription": "Danh mục các thiết bị, vật tư thay thế và lắp đặt cho các thiết bị thủy lực thuộc Tổng kho thiết bị phụ tùng vật tư công nghiệp OKS"
   },
   {
    "sourceId": "dung-cu-co-dien-tools",
    "name": "Dụng cụ Cơ & Điện (Tools)",
    "slug": "dung-cu-co-dien-tools",
    "parentSourceId": null,
-   "position": 2
+   "position": 2,
+   "seoTitle": "Dụng cụ cầm tay, Bộ dụng cụ cầm tay, Dụng cụ cơ khí, Bộ dụng cụ gia công | OKS",
+   "seoDescription": "Dụng cụ cầm tay các hãng Totul, Stanley, Kingtony, Stanley, Bosch do OKS là Đại lý phân phối chính thức tại Việt Nam"
   },
   {
    "sourceId": "dung-cu-co-khi-cam-tay",
    "name": "Dụng cụ Cơ khí cầm tay",
    "slug": "dung-cu-co-khi-cam-tay",
    "parentSourceId": "dung-cu-co-dien-tools",
-   "position": 0
+   "position": 0,
+   "seoTitle": "Dụng cụ cầm tay toptul, dụng cụ cầm tay stanley, dụng cụ cầm tay crossman, dụng cụ cầm tay Bosch",
+   "seoDescription": "Dụng cụ cầm tay các hãng Totul, crossman, Kingtony, Stanley, Bosch do OKS là Đại lý phân phối chính thức tại Việt Nam"
   },
   {
    "sourceId": "dung-cu-dung-dien",
    "name": "Dụng cụ dùng Điện",
    "slug": "dung-cu-dung-dien",
    "parentSourceId": "dung-cu-co-dien-tools",
-   "position": 1
+   "position": 1,
+   "seoTitle": "Máy chà nhám, Máy khoan tay, Máy mài tay, Súng bắt vít | OKS",
+   "seoDescription": "Dụng cụ cầm tay sử dụng bằng điện của các hãng Totul, crossman, Kingtony, Stanley, Bosch do OKS là Đại lý phân phối chính thức tại Việt Nam"
   },
   {
    "sourceId": "dung-khi-nen-thuy-luc",
    "name": "Dùng Khí nén -Thủy lực",
    "slug": "dung-khi-nen-thuy-luc",
    "parentSourceId": "dung-cu-co-dien-tools",
-   "position": 2
+   "position": 2,
+   "seoTitle": "Máy cắt sắt thủy lực, Bộ nguồn thủy lực, Vam cảo Thủy lực, Vam cảo thủy lực 3 chấu",
+   "seoDescription": "Dụng cụ cầm tay sử dụng bằng thủy lực (hoặc khí nén) của các hãng Totul, crossman, Kingtony, Stanley, Bosch do OKS là Đại lý phân phối chính thức tại Việt Nam"
   },
   {
    "sourceId": "dung-cu-do-co-dien",
    "name": "Dụng cụ đo - Cơ & Điện",
    "slug": "dung-cu-do-co-dien",
    "parentSourceId": "dung-cu-co-dien-tools",
-   "position": 3
+   "position": 3,
+   "seoTitle": "Ampe kìm, thước cặp, thước laze, đồng hồ vạn năng, thước thủy levels, thước cuộn",
+   "seoDescription": "Các loại dụng cụ đo, thước cặp, thước laze, đồng hồ vạn năng, thước thủy levels, thước cuộn, đa dạng chủng loại với giá cả cạnh tranh cung cấp bởi Tổng kho cơ điện OKS"
   },
   {
    "sourceId": "dung-cu-thiet-bi-han",
    "name": "Dụng cụ - Thiết bị hàn",
    "slug": "dung-cu-thiet-bi-han",
    "parentSourceId": "dung-cu-co-dien-tools",
-   "position": 4
+   "position": 4,
+   "seoTitle": "Máy hàn, Máy hàn để bàn, Que hàn, Dây cáp hàn, Phụ kiện hàn | Tổng kho OKS",
+   "seoDescription": "Các dụng cụ, thiết bị và phụ kiện ngành hàn: Máy hàn, Que hàn, Dây cáp hàn, Phụ kiện hàn cung cấp bởi Tổng kho Cơ điện OKS với nhiều chủng loại đa dạng và giá cả hợp lý"
   },
   {
    "sourceId": "tieu-hao-mai-mon",
    "name": "Tiêu hao - Mài mòn",
    "slug": "tieu-hao-mai-mon",
    "parentSourceId": "dung-cu-co-dien-tools",
-   "position": 5
+   "position": 5,
+   "seoTitle": "Dao phay ngón, Đá mài, Đĩa cắt, Chổi đánh gỉ, Giấy nhám, giũa, Mũi khoan bê tông, Mũi khoan kim loại",
+   "seoDescription": "Các loại Vật tư công nghiệp mài mòn: Dao phay ngón, Đá mài, Đĩa cắt, Chổi đánh gỉ, Giấy nhám, giũa, Mũi khoan bê tông, Mũi khoan kim loại được cung cấp bởi Tổng kho Cơ điện OKS với chủng loại đa dạng và giá cả cạnh tranh"
   },
   {
    "sourceId": "hop-bo-thung-dung-cu",
    "name": "Hộp - Bộ - Thùng Dụng cụ",
    "slug": "hop-bo-thung-dung-cu",
    "parentSourceId": "dung-cu-co-dien-tools",
-   "position": 6
+   "position": 6,
+   "seoTitle": "Bộ dụng cụ, Hộp dụng cụ, Thùng dụng cụ, Tools boxes, Tools cabinets",
+   "seoDescription": "Các sản phẩm Bộ dụng cụ, Hộp dụng cụ, Thùng dụng cụ, Tools boxes, Tools cabinets của các hãng Toptul, Stanley, Kingtony, Bosch, Crossman do OKS phân phối tại Việt Nam"
   },
   {
    "sourceId": "phong-sach-cleanroom",
    "name": "Phòng sạch - Cleanroom",
    "slug": "phong-sach-cleanroom",
    "parentSourceId": null,
-   "position": 3
+   "position": 3,
+   "seoTitle": "Thiết kế, thi công, cung cấp trang thiết bị phòng sạch - cleanroom | OKS",
+   "seoDescription": "Thiết kế, thi công, cung cấp trang thiết bị phòng sạch - cleanroom, hệ thống Panel, HVAC,... cho nhà máy sản xuất điện tử, dược phẩm,..."
   },
   {
    "sourceId": "thiet-ke-thi-cong-phong-sach-panel-hvac-san-epoxy",
    "name": "Thiết kế Thi công phòng sạch: Panel, HVAC, sàn Epoxy,...",
    "slug": "thiet-ke-thi-cong-phong-sach-panel-hvac-san-epoxy",
    "parentSourceId": "phong-sach-cleanroom",
-   "position": 0
+   "position": 0,
+   "seoTitle": "Thiết kế thi công HVAC phòng sạch, Cơ điện phòng sạch, Panel phòng sạch | OKS",
+   "seoDescription": "Thiết kế thi công HVAC phòng sạch, Cơ điện phòng sạch, Panel phòng sạch - Công ty cổ phần OKS"
   },
   {
    "sourceId": "trang-thiet-bi-phong-sach-quan-ao-mu-giay-dung-cu-inox",
    "name": "Trang thiết bị phòng sạch: Quần áo, Mũ, Giày, Dụng cụ Inox",
    "slug": "trang-thiet-bi-phong-sach-quan-ao-mu-giay-dung-cu-inox",
    "parentSourceId": "phong-sach-cleanroom",
-   "position": 1
+   "position": 1,
+   "seoTitle": "Cung cấp trang thiết bị, dụng cụ inox, vật tư tiêu hao phòng sạch | OKS",
+   "seoDescription": "Cung cấp trang thiết bị, dụng cụ inox, vật tư tiêu hao phòng sạch - Công ty cổ phần OKS"
   },
   {
    "sourceId": "dich-vu-ky-thuat-co-dien",
    "name": "Dịch vụ kỹ thuật Cơ Điện",
    "slug": "dich-vu-ky-thuat-co-dien",
    "parentSourceId": null,
-   "position": 4
+   "position": 4,
+   "seoTitle": "Dịch vụ thi công, sửa chữa, bảo trì các hệ thống cơ điện nhà máy công nghiệp | OKS",
+   "seoDescription": "Dịch vụ thi công, sửa chữa, bảo trì các hệ thống cơ điện nhà máy công nghiệp của Công ty cổ phần OKS"
   },
   {
    "sourceId": "gia-cong-che-tao-do-ga-thiet-bi-dung-cu-phu-tro-san-xuat",
    "name": "Gia công chế tạo Đồ gá, Thiết bị, Dụng cụ phụ trợ sản xuất",
    "slug": "gia-cong-che-tao-do-ga-thiet-bi-dung-cu-phu-tro-san-xuat",
    "parentSourceId": "dich-vu-ky-thuat-co-dien",
-   "position": 0
+   "position": 0,
+   "seoTitle": "Gia công chế tạo đồ gá, thiết bị phụ trợ sản xuất theo yêu cầu | OKS",
+   "seoDescription": "Dịch vụ gia công chế tạo đồ gá, thiết bị phụ trợ sản xuất theo yêu cầu - Công ty cổ phần OKS"
   },
   {
    "sourceId": "thiet-ke-gia-cong-chi-tiet-nhua-cao-su-cong-nghiep",
    "name": "Thiết kế Gia công chi tiết Nhựa, Cao su công nghiệp",
    "slug": "thiet-ke-gia-cong-chi-tiet-nhua-cao-su-cong-nghiep",
    "parentSourceId": "dich-vu-ky-thuat-co-dien",
-   "position": 1
+   "position": 1,
+   "seoTitle": "Gia công chế tạo chi tiết nhựa theo yêu cầu | Công ty cổ phần OKS",
+   "seoDescription": "Dịch vụ Gia công chế tạo chi tiết nhựa theo yêu cầu của Công ty cổ phần OKS"
   },
   {
    "sourceId": "thiet-ke-gia-cong-che-tao-khuon-mau-chi-tiet-kim-loai",
    "name": "Thiết kế Gia công chế tạo Khuôn, Mẫu, Chi tiết kim loại",
    "slug": "thiet-ke-gia-cong-che-tao-khuon-mau-chi-tiet-kim-loai",
    "parentSourceId": "dich-vu-ky-thuat-co-dien",
-   "position": 2
+   "position": 2,
+   "seoTitle": "Thiết kế gia công chế tạo chi tiết máy, chi tiết kim loại theo yêu cầu | OKS",
+   "seoDescription": "Gia công chế tạo chi tiết máy, chi tiết kim loại, chi tiết nhựa theo yêu cầu - Dịch vụ gia công của Công ty cổ phần OKS"
   },
   {
    "sourceId": "thi-cong-bao-tri-he-thong-co-dien-m-e",
    "name": "Thi công, bảo trì Hệ thống Cơ điện M&E",
    "slug": "thi-cong-bao-tri-he-thong-co-dien-m-e",
    "parentSourceId": "dich-vu-ky-thuat-co-dien",
-   "position": 3
+   "position": 3,
+   "seoTitle": "Dịch vụ thi công, sửa chữa, bảo trì các hệ thống cơ điện nhà máy công nghiệp | OKS",
+   "seoDescription": "Dịch vụ thi công, sửa chữa, bảo trì các hệ thống cơ điện nhà máy công nghiệp - Công ty cổ phần OKS"
   },
   {
    "sourceId": "san-pham-thiet-bi-vat-tu-co-khi-tieu-bieu",
    "name": "Sản phẩm Thiết bị Vật tư cơ khí tiêu biểu",
    "slug": "san-pham-thiet-bi-vat-tu-co-khi-tieu-bieu",
    "parentSourceId": null,
-   "position": 5
+   "position": 5,
+   "seoTitle": "Sản phẩm Thiết bị, Vật tư cơ khí được đặt hàng nhiều nhất | OKS",
+   "seoDescription": "Các sản phẩm Cơ khí tiêu biểu do OKS cung cấp bao gồm các loại: Bánh xe công nghiệp, Băng tải lưới Inox, Bulong gầu tải, Pulley răng, Kem đánh bóng kim loại, Kìm các loại, Dao tiện, Xích công nghiệp, Đĩa xích, Vòng phanh trục, Đầu nối các loại, Đầu nối nh"
   },
   {
    "sourceId": "top-10-san-pham-dien-tu-dong-hoa",
    "name": "Top 10 Sản phẩm Điện Tự động hóa",
    "slug": "top-10-san-pham-dien-tu-dong-hoa",
    "parentSourceId": null,
-   "position": 6
+   "position": 6,
+   "seoTitle": "Sản phẩm Điện - Tự động hóa được đặt hàng nhiều nhất | OKS",
+   "seoDescription": "Sản phẩm Điện -Tự động hóa tiêu biểu do OKS cung cấp: Bộ tiếp địa hạ thế di động, Đồng hồ đo dòng điện, Ổ cắm công nghiệp, Bộ điều chỉnh nhiệt độ, Tụ điện CBB65, Bộ đặt thời gian số, Bộ điều khiển tụ bù, Cầu chì ống, Role bảo vệ pha, Màn hình công nghiệp"
   },
   {
    "sourceId": "top-10-san-pham-oks",
    "name": "Top 10 Sản phẩm OKS",
    "slug": "top-10-san-pham-oks",
    "parentSourceId": null,
-   "position": 7
+   "position": 7,
+   "seoTitle": "Thiết bị, Phụ tùng, Vật tư công nghiệp được đặt hàng nhiều nhất | OKS",
+   "seoDescription": "Top 10 Sản phẩm được Khách hàng chọn mua và đặt hàng nhiều nhất :Bơm dầu làm mát, Thiết bị khí nén MAC VALVES, Đầu nối ống nhanh, Van điện từ UNI-D, Ống thủy lực Alfagomma, Thiết bị Danfoss, Bộ điều chỉnh nhiệt độ, Bánh răng nhựa, Điện trở đúc đồng, Vòng"
   },
   {
    "sourceId": "top-10-thiet-bi-gia-cong-che-tao-theo-yeu-cau",
    "name": "Top 10 Thiết bị Gia công chế tạo theo yêu cầu",
    "slug": "top-10-thiet-bi-gia-cong-che-tao-theo-yeu-cau",
    "parentSourceId": null,
-   "position": 8
+   "position": 8,
+   "seoTitle": "Top 10 Sản phẩm Gia công chế tạo theo yêu cầu | OKS",
+   "seoDescription": "Top 10 Sản phẩm Gia công chế tạo theo yêu cầu: Băng tải con lăn, Khuôn mẫu, Bánh răng các loại, Thang máng cáp, Chế tạo dao thép gió, Chế tạo băng tải, Chế tạo khuôn hàn siêu âm, Chi tiết dạng bạc, Chi tiết dạng trục, Chi tiết cơ khí theo yêu cầu"
   }
  ],
  "products": [

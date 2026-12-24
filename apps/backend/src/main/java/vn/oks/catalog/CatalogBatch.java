@@ -21,13 +21,16 @@ public record CatalogBatch(List<BrandRecord> brands, List<CategoryRecord> catego
     /**
      * @param parentSourceId null for a category at the top
      * @param position its place among the categories with the same parent
+     * @param seoTitle null when its page has no title of its own; as with every other member, that replaces the one there is
      */
     public record CategoryRecord(
             @Nullable String sourceId,
             @Nullable String name,
             @Nullable String slug,
             @Nullable String parentSourceId,
-            int position) {}
+            int position,
+            @Nullable String seoTitle,
+            @Nullable String seoDescription) {}
 
     /**
      * @param status {@code DRAFT} or {@code PUBLISHED}
