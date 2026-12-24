@@ -5,7 +5,6 @@ import static vn.oks.jooq.identity.Tables.AUDIT_LOG;
 import com.github.f4b6a3.uuid.UuidCreator;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Clock;
-import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -20,6 +19,7 @@ import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 import tools.jackson.databind.json.JsonMapper;
 import vn.oks.platform.persistence.CurrentActor;
+import vn.oks.platform.persistence.Utc;
 import vn.oks.shared.audit.AuditEntry;
 import vn.oks.shared.audit.AuditRecorder;
 import vn.oks.shared.observability.TraceContext;
@@ -67,7 +67,7 @@ class JooqAuditRecorder implements AuditRecorder {
         HttpServletRequest request = currentRequest();
         dsl.insertInto(AUDIT_LOG)
                 .set(AUDIT_LOG.ID, UuidCreator.getTimeOrderedEpoch())
-                .set(AUDIT_LOG.OCCURRED_AT, clock.instant().atOffset(ZoneOffset.UTC))
+                .set(AUDIT_LOG.OCCURRED_AT, Utc.now(clock))
                 .set(AUDIT_LOG.ACTOR_ID, actorId)
                 .set(AUDIT_LOG.ACTOR_TYPE, actorId == null ? "SYSTEM" : "USER")
                 .set(AUDIT_LOG.ACTION, entry.action())

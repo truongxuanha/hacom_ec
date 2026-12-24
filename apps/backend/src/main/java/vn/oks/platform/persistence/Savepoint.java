@@ -1,4 +1,4 @@
-package vn.oks.catalog.application.command;
+package vn.oks.platform.persistence;
 
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -10,7 +10,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * for rollback, so catching it is not enough; going back to the savepoint takes the mark away again.
  */
 @Component
-class Savepoint {
+public class Savepoint {
 
     private final TransactionTemplate nested;
 
@@ -20,7 +20,7 @@ class Savepoint {
     }
 
     /** Whatever the work throws comes out of here, with everything the work has written taken back. */
-    void run(Runnable work) {
+    public void run(Runnable work) {
         nested.executeWithoutResult(status -> work.run());
     }
 }

@@ -14,6 +14,7 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import vn.oks.delivery.application.port.out.EdgeCache;
+import vn.oks.platform.http.OutgoingHttp;
 
 /**
  * Purges by URL.
@@ -66,7 +67,7 @@ final class CloudflareEdgeCache implements EdgeCache {
                     .body(Map.of("files", urls))
                     .exchange((request, response) -> refusal(response));
         } catch (RestClientException e) {
-            refusal = Outgoing.reason(e);
+            refusal = OutgoingHttp.reason(e);
         }
         if (refusal == null || !refusal.isEmpty()) {
             throw new IllegalStateException(

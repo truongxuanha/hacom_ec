@@ -26,6 +26,7 @@ import vn.oks.catalog.domain.Variant;
 import vn.oks.catalog.domain.VariantId;
 import vn.oks.catalog.events.ProductsChanged;
 import vn.oks.catalog.events.ProductsChanged.Change;
+import vn.oks.platform.persistence.OptimisticLock;
 import vn.oks.routing.SlugRegistry;
 import vn.oks.routing.SlugRegistry.SlugChange;
 import vn.oks.shared.error.DomainException;
@@ -69,10 +70,7 @@ public class UpdateProduct {
     @Transactional
     public ProductForEdit execute(ProductId id, long expectedVersion, ProductEdit edit) {
         Product product = stored(id);
-        if (product.version() != expectedVersion) {
-            throw new DomainException(
-                    PlatformErrorCode.PRECONDITION_FAILED, "The product was changed in the meantime; read it again");
-        }
+        OptimisticLock.requireSameVersion(product.version(), expectedVersion, "product");
         ProductContent before = product.content();
         ProductContent wanted = contentOf(edit, before);
         if (!product.edit(wanted)) {

@@ -1,4 +1,4 @@
-package vn.oks.catalog.domain;
+package vn.oks.shared.text;
 
 import java.nio.charset.StandardCharsets;
 import org.jspecify.annotations.Nullable;
@@ -11,7 +11,7 @@ public final class Texts {
     private Texts() {}
 
     /** One line that has to be there. */
-    static String required(String raw, String field, int maxLength, ErrorCode code) {
+    public static String required(String raw, String field, int maxLength, ErrorCode code) {
         String text = line(raw, field, maxLength, code);
         if (text == null) {
             throw new DomainException(code, field + " must not be empty.");
@@ -20,7 +20,7 @@ public final class Texts {
     }
 
     /** One line, or null when there is nothing in it. */
-    static @Nullable String line(@Nullable String raw, String field, int maxLength, ErrorCode code) {
+    public static @Nullable String line(@Nullable String raw, String field, int maxLength, ErrorCode code) {
         String text = text(raw, field, maxLength, code);
         if (text != null && text.chars().anyMatch(Character::isISOControl)) {
             throw new DomainException(code, field + " must be a single line without control characters.");
@@ -29,7 +29,7 @@ public final class Texts {
     }
 
     /** Text of any number of lines, or null when there is nothing in it. */
-    static @Nullable String text(@Nullable String raw, String field, int maxLength, ErrorCode code) {
+    public static @Nullable String text(@Nullable String raw, String field, int maxLength, ErrorCode code) {
         if (raw == null || raw.isBlank()) {
             return null;
         }

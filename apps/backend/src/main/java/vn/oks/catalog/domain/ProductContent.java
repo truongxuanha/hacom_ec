@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
 import vn.oks.shared.error.DomainException;
+import vn.oks.shared.text.Texts;
 
 /**
  * Everything about a product that an editor can change. Two contents are equal when nothing would change on the page or in

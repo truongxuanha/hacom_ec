@@ -3,6 +3,7 @@ package vn.oks.catalog.domain;
 import org.jmolecules.ddd.annotation.ValueObject;
 import org.jspecify.annotations.Nullable;
 import vn.oks.shared.error.DomainException;
+import vn.oks.shared.text.Texts;
 
 /**
  * A picture of the product.

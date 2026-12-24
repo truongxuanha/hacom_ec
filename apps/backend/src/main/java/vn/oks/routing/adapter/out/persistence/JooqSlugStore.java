@@ -4,7 +4,6 @@ import static vn.oks.jooq.routing.Tables.SLUGS;
 
 import java.time.Clock;
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.Optional;
 import java.util.Set;
 import org.jooq.Condition;
@@ -13,6 +12,8 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Repository;
 import vn.oks.jooq.routing.tables.Slugs;
 import vn.oks.jooq.routing.tables.records.SlugsRecord;
+import vn.oks.platform.persistence.AdvisoryLock;
+import vn.oks.platform.persistence.Utc;
 import vn.oks.routing.EntityRef;
 import vn.oks.routing.EntityType;
 import vn.oks.routing.RouteLookup.Route;
@@ -78,7 +79,7 @@ class JooqSlugStore implements SlugStore {
                     .where(SLUGS.SLUG.eq(previous))
                     .execute();
         }
-        OffsetDateTime now = clock.instant().atOffset(ZoneOffset.UTC);
+        OffsetDateTime now = Utc.now(clock);
         // Waits for whoever is taking or giving up the same slug, and then sees whose it has become.
         int stored = dsl.insertInto(SLUGS)
                 .set(SLUGS.SLUG, slug.value())
@@ -104,7 +105,7 @@ class JooqSlugStore implements SlugStore {
      * query would still not see the slug the other transaction has added.
      */
     private void lock(EntityRef entity) {
-        dsl.execute("select pg_advisory_xact_lock(hashtextextended(?, 0))", "routing.slugs:" + entity);
+        AdvisoryLock.acquireFor(dsl, "routing.slugs:" + entity);
     }
 
     private static Condition isCurrentSlugOf(EntityRef entity) {

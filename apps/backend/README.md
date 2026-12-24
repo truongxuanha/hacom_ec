@@ -146,6 +146,7 @@ $MVN verify
 - `OksApplicationTests`: khởi động toàn bộ ứng dụng với PostgreSQL thật, kiểm tra Flyway và cấu hình bảo mật nền.
 - `DatabaseRolesTests`, `StatementTimeoutTests`, `FlywayModeTests`: kiểm tra phân quyền hai user DB, timeout theo vai trò và hai chế độ Flyway.
 - `JooqTransactionTests`, `JooqConfigurationTests`, `ChildRowsSynchronizerTests`: jOOQ dùng chung transaction của Spring, dialect PostgreSQL, và helper đồng bộ danh sách con.
+- `OptimisticLockTests`, `AuditColumnsTests`, `UtcTests`, `AdvisoryLockTests`, `SavepointTests`, `SecretsTests`, `OutgoingHttpTests`, `TextsTests`: các [phần dùng chung](#phần-dùng-chung). `AdvisoryLockTests` viết thẳng số khóa bằng SQL, vì bản cũ và bản mới của ứng dụng phải chờ nhau trong lúc deploy.
 - `ProblemDetailsTests`, `ProblemResponsesTests`, `MoneyJsonTests` và test trong `vn.oks.shared`: hình dạng response lỗi, JSON của tiền và phân trang, quy tắc của cursor và sort.
 - `WebSecurityTests`, `SessionSecurityTests`, `SecurityProfileConfigurationTests`: bốn chain bảo mật, CSRF, session thật trên Valkey, cấu hình cookie và timeout. `SessionSecurityTests` chạy server thật vì MockMvc không phản ánh đúng session filter và cookie.
 - `PublicPostPatternsTests`: ứng dụng không khởi động khi module đăng ký pattern `POST` công khai quá rộng hoặc trỏ vào phần riêng tư.
@@ -168,6 +169,34 @@ Test dùng chung một PostgreSQL và một Valkey cho cả JVM (`vn.oks.testsup
 
 **Controller chỉ dùng cho test** (`src/test/java/vn/oks/fixtures/`, `@Profile("fixtures")`, `@Hidden` trong springdoc) có đường dẫn bắt đầu bằng `/api/v1/_fixtures/`, `/api/v1/admin/_fixtures/` hoặc `/api/v1/auth/_fixtures/`. Chúng không có trong tài liệu OpenAPI (`OpenApiContractTest` chạy không có profile `fixtures`).
 
+## Phần dùng chung
+
+Xem bảng này trước khi viết helper mới trong một module. Phần dùng chung là hàm và object nhỏ, không có `BaseRepository` hay `BaseService`. `domain` chỉ được dùng `shared`.
+
+| Cần | Có sẵn | Dùng khi nào |
+|---|---|---|
+| Báo lỗi nghiệp vụ | `shared.error`: `DomainException`, `RetryableDomainException`, `ErrorCode` | Từ chối một yêu cầu; mỗi module có enum mã lỗi riêng |
+| Chữ người dùng nhập | `shared.text.Texts`: `required`, `line`, `text`, `isStorable` | Constructor của object domain: bỏ khoảng trắng hai đầu, kiểm độ dài và ký tự cấm |
+| Tiền | `shared.money.Money` | Mọi số tiền, trong domain và trong JSON |
+| Phân trang, sắp xếp | `shared.paging` | Mọi danh sách; `Page` cho trang công khai, `CursorPage` cho admin |
+| Việc nền | `shared.jobs`: `BackgroundJobs`, `BackgroundJobHandler` | Việc nặng, việc gọi ra ngoài, việc phải làm sau khi commit |
+| Nhật ký thao tác | `shared.audit.AuditRecorder` | Mọi thao tác ghi của admin |
+| Chỉ chạy ở một vai trò | `shared.runtime`: `@ApiRole`, `@WorkerRole` | Bean chỉ dành cho `api` hoặc `worker` |
+| Mở `POST` công khai | `shared.web.PublicEndpointContributor` | Biểu mẫu công khai |
+| `version`, `created_*`, `updated_*` | `platform.persistence.AuditColumns`: `ofInsert`, `ofUpdate` | Mọi `INSERT`, `UPDATE` vào bảng aggregate |
+| Khóa lạc quan | `platform.persistence.OptimisticLock`: `requireUpdated`, `requireSameVersion` | Sau `UPDATE ... WHERE version = ?`; khi so version client gửi với version vừa đọc |
+| Giờ cho cột `timestamptz` | `platform.persistence.Utc`: `now(clock)`, `at(instant)` | Ghi hoặc so sánh cột thời gian ngoài các cột của `AuditColumns` |
+| Khóa theo việc, không theo dòng | `platform.persistence.AdvisoryLock` | Khóa dòng không đủ (dòng chưa tồn tại, nhiều bảng). Khóa mới thêm vào enum; mỗi thực thể một khóa thì `acquireFor(dsl, "<schema>.<bảng>:" + id)`. Không đổi số hay chuỗi đã dùng |
+| Phần việc được phép hỏng | `platform.persistence.Savepoint` | Nhập theo lô: bản ghi hỏng không kéo theo cả transaction |
+| Danh sách con của aggregate | `platform.persistence.ChildRowsSynchronizer` | Biến thể, ảnh, vai trò… (mục [Quy ước jOOQ](#quy-ước-jooq)) |
+| Người đang thao tác | `platform.persistence.CurrentActor` | Cột hoặc bản ghi cần biết ai làm, ngoài `AuditColumns` |
+| Key, token trong cấu hình | `platform.security.Secrets`: `isUsableKey`, `isUsableToken`, `matches`, `masked` | Kiểm khi khởi động, so với giá trị client gửi, và viết `toString` của lớp cấu hình |
+| Gọi hệ thống khác qua HTTP | `platform.http.OutgoingHttp`: `client`, `status`, `reason` | Mọi request đi ra: có timeout, không theo redirect, lỗi không lộ dữ liệu |
+| `ETag`, `If-Match` | `platform.web.http`: `ETags`, `IfMatch` | `GET` có version; `PUT` và endpoint hành động |
+| Chống gửi trùng | `platform.idempotency.Idempotent` | `POST` tạo bản ghi |
+| Rate limit, IP khách | `platform.ratelimit`: nhóm trong `application.yml`, `ClientIp` | Endpoint công khai mới; bộ đếm riêng theo địa chỉ |
+| Cache | `platform.cache` qua `@Cacheable(sync = true)` | Dữ liệu công khai đọc nhiều (mục [Cache](#cache)) |
+
 ## Quy ước jOOQ
 
 jOOQ là cách truy cập dữ liệu duy nhất; không dùng JPA hay ORM khác.
@@ -184,21 +213,21 @@ Code sinh ra nằm trong `target/` nên **không commit**; mỗi lần build t�
 **Cấu trúc adapter** (mỗi module, xem mục Cấu trúc module):
 - Adapter ghi đặt ở `adapter/out/persistence`; truy vấn đọc đặt ở `adapter/out/query`.
 - Map record sang domain bằng hàm `toDomain` tĩnh trong adapter. Domain không biết `Record`.
-- `created_by`, `updated_by` lấy từ `CurrentActor.id()` (`platform.persistence`).
+- `version`, `created_*`, `updated_*` điền bằng `AuditColumns` (`platform.persistence`), người thao tác lấy từ `CurrentActor`.
 - Không trả `Record` hay lớp sinh ra khỏi adapter; trả đối tượng domain hoặc DTO của read model.
 
 **Khóa lạc quan.** Mỗi aggregate có cột `version`. Ghi bằng một câu lệnh có điều kiện:
 
 ```java
 int updated = dsl.update(PRODUCTS)
-        .set(PRODUCTS.NAME, name)
-        .set(PRODUCTS.VERSION, PRODUCTS.VERSION.plus(1))
-        .where(PRODUCTS.ID.eq(id).and(PRODUCTS.VERSION.eq(expectedVersion)))
+        .set(PRODUCTS.NAME, product.name())
+        .set(AuditColumns.ofUpdate(PRODUCTS, product.version(), clock)) // version + 1, updated_at, updated_by
+        .where(PRODUCTS.ID.eq(product.id()).and(PRODUCTS.VERSION.eq(product.version())))
         .execute();
-if (updated == 0) {
-    throw new DomainException(PlatformErrorCode.PRECONDITION_FAILED, "The product was changed by someone else.");
-}
+OptimisticLock.requireUpdated(updated, "product"); // 412 platform.precondition-failed
 ```
+
+Use case nhận version từ client (`If-Match`) còn phải gọi `OptimisticLock.requireSameVersion(...)` ngay sau khi đọc, vì câu `UPDATE` ở trên chỉ so với version vừa đọc trong transaction.
 
 **Đọc dữ liệu.**
 - Dữ liệu lồng nhau lấy bằng `multiset(...)` trong cùng một truy vấn, không gọi N lần.
@@ -267,7 +296,7 @@ Với cursor: `@RequestParam(required = false) @Nullable String cursor` và `@Re
 
 **Khóa lạc quan và cache HTTP** (`vn.oks.platform.web.http`):
 - `GET` một tài nguyên admin: `return ETags.versioned(body, version);` → `200` kèm `ETag: "<version>"`.
-- `PUT` và endpoint hành động khai báo tham số `IfMatch ifMatch`. Thiếu header (hoặc `*`) → `428`; giá trị không phải ETag mạnh `"<số>"` (kể cả `W/"3"`) → `412`. Tham số này chỉ đọc header: use case phải so `ifMatch.version()` với version đang lưu (nên đặt ngay trong câu `UPDATE ... WHERE version = ?`) và ném `DomainException(PlatformErrorCode.PRECONDITION_FAILED, ...)` khi lệch.
+- `PUT` và endpoint hành động khai báo tham số `IfMatch ifMatch`. Thiếu header (hoặc `*`) → `428`; giá trị không phải ETag mạnh `"<số>"` (kể cả `W/"3"`) → `412`. Tham số này chỉ đọc header: use case phải so `ifMatch.version()` với version đang lưu (đặt ngay trong câu `UPDATE ... WHERE version = ?`, hoặc gọi `OptimisticLock.requireSameVersion(...)`), lệch thì trả `412`.
 - `GET` công khai: lấy version trước, rồi `return ETags.conditional(request, ETags.of(version), () -> load());` (`request` là tham số kiểu `WebRequest`). `If-None-Match` khớp thì trả `304` và không chạy `load()`.
 - `/api/v1/admin/**` và `/api/v1/auth/**` luôn là `Cache-Control: no-store`, không endpoint nào đổi được: `PrivateNoStoreFilter` đặt header trước khi request được xử lý và bỏ qua mọi giá trị đặt sau đó (kể cả `ResponseEntity...cacheControl(...)`, `StreamingResponseBody`, hay ghi thẳng `HttpServletResponse`).
 - `GET`/`HEAD` công khai thành công (2xx, 304) mặc định là `public, max-age=60`. Response lỗi của đường dẫn công khai là `no-store`, kể cả lỗi trả về dạng giá trị (`ResponseEntity.status(404)`). Endpoint công khai muốn khác thì tự đặt, ví dụ `ResponseEntity.ok().cacheControl(...)`.
@@ -570,8 +599,8 @@ pnpm -F @oks/api-client check
 | `notification` | Email, Zalo OA, Telegram |
 | `delivery` | Revalidate Next.js, warm-up, purge Cloudflare |
 | `migration` | Import Sapo, mapping, redirect |
-| `shared` | Kiểu dùng chung (vai trò runtime, lỗi, phân trang, tiền, hợp đồng web), không chứa nghiệp vụ và không phụ thuộc Spring |
-| `platform` | Hạ tầng kỹ thuật dùng chung (cấu hình Flyway và jOOQ, helper ghi dữ liệu, lỗi HTTP, bảo mật công khai, chống gửi trùng, quan sát hệ thống), không chứa nghiệp vụ |
+| `shared` | Kiểu dùng chung (vai trò runtime, lỗi, phân trang, tiền, quy tắc chữ nhập vào, hợp đồng web), không chứa nghiệp vụ và không phụ thuộc Spring |
+| `platform` | Hạ tầng kỹ thuật dùng chung (cấu hình Flyway và jOOQ, helper ghi dữ liệu, gọi HTTP ra ngoài, khóa bí mật, lỗi HTTP, bảo mật công khai, chống gửi trùng, quan sát hệ thống), không chứa nghiệp vụ |
 
 Quy ước: class ở package gốc của module là API công khai của module; phần cài đặt đặt trong package con (ví dụ `internal`). Bean chỉ chạy ở một vai trò thì gắn `@ApiRole` hoặc `@WorkerRole`.
 

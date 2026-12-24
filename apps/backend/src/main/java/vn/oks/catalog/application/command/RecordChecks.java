@@ -6,8 +6,8 @@ import java.util.Map;
 import java.util.function.Function;
 import org.jspecify.annotations.Nullable;
 import vn.oks.catalog.domain.CatalogErrorCode;
-import vn.oks.catalog.domain.Texts;
 import vn.oks.shared.error.DomainException;
+import vn.oks.shared.text.Texts;
 
 /** What every kind of imported record has to have. */
 final class RecordChecks {

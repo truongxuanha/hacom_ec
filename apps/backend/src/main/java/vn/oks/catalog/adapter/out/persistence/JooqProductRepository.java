@@ -7,8 +7,6 @@ import static vn.oks.jooq.catalog.Tables.PRODUCT_MEDIA;
 import static vn.oks.jooq.catalog.Tables.PRODUCT_VARIANTS;
 
 import java.time.Clock;
-import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -34,10 +32,9 @@ import vn.oks.jooq.catalog.tables.records.ProductDocumentsRecord;
 import vn.oks.jooq.catalog.tables.records.ProductMediaRecord;
 import vn.oks.jooq.catalog.tables.records.ProductVariantsRecord;
 import vn.oks.jooq.catalog.tables.records.ProductsRecord;
+import vn.oks.platform.persistence.AuditColumns;
 import vn.oks.platform.persistence.ChildRowsSynchronizer;
-import vn.oks.platform.persistence.CurrentActor;
-import vn.oks.shared.error.DomainException;
-import vn.oks.shared.error.PlatformErrorCode;
+import vn.oks.platform.persistence.OptimisticLock;
 import vn.oks.shared.money.Money;
 
 @Repository
@@ -67,17 +64,11 @@ class JooqProductRepository implements ProductRepository {
     @Transactional(propagation = Propagation.MANDATORY)
     public void insert(Product product) {
         TaxonomyLock.forProductChange(dsl);
-        OffsetDateTime now = now();
-        UUID actor = CurrentActor.id();
         dsl.insertInto(PRODUCTS)
                 .set(PRODUCTS.ID, product.id().value())
                 .set(PRODUCTS.SOURCE_ID, product.sourceId())
                 .set(columns(product.content()))
-                .set(PRODUCTS.VERSION, product.version())
-                .set(PRODUCTS.CREATED_AT, now)
-                .set(PRODUCTS.UPDATED_AT, now)
-                .set(PRODUCTS.CREATED_BY, actor)
-                .set(PRODUCTS.UPDATED_BY, actor)
+                .set(AuditColumns.ofInsert(PRODUCTS, product.version(), clock))
                 .execute();
         syncChildren(product);
     }
@@ -86,19 +77,13 @@ class JooqProductRepository implements ProductRepository {
     @Transactional(propagation = Propagation.MANDATORY)
     public void update(Product product) {
         TaxonomyLock.forProductChange(dsl);
-        // The version in the condition is the lock: of two changes made to the same reading, the second finds no row.
         int updated = dsl.update(PRODUCTS)
                 .set(columns(product.content()))
-                .set(PRODUCTS.VERSION, product.version() + 1)
-                .set(PRODUCTS.UPDATED_AT, now())
-                .set(PRODUCTS.UPDATED_BY, CurrentActor.id())
+                .set(AuditColumns.ofUpdate(PRODUCTS, product.version(), clock))
                 .where(PRODUCTS.ID.eq(product.id().value()))
                 .and(PRODUCTS.VERSION.eq(product.version()))
                 .execute();
-        if (updated == 0) {
-            throw new DomainException(
-                    PlatformErrorCode.PRECONDITION_FAILED, "The product was changed in the meantime; read it again");
-        }
+        OptimisticLock.requireUpdated(updated, "product");
         syncChildren(product);
     }
 
@@ -200,9 +185,5 @@ class JooqProductRepository implements ProductRepository {
             rows.add(toRow.apply(element, rows.size()));
         }
         return rows;
-    }
-
-    private OffsetDateTime now() {
-        return clock.instant().atOffset(ZoneOffset.UTC);
     }
 }

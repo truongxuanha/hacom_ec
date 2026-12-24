@@ -43,6 +43,7 @@ import vn.oks.catalog.domain.ProductStatus;
 import vn.oks.catalog.domain.Specification;
 import vn.oks.catalog.domain.Variant;
 import vn.oks.catalog.domain.VariantId;
+import vn.oks.platform.persistence.Savepoint;
 import vn.oks.routing.SlugRegistry.SlugChange;
 import vn.oks.shared.error.DomainException;
 import vn.oks.shared.money.Money;

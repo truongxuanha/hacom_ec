@@ -1,6 +1,7 @@
 package vn.oks.catalog.domain;
 
 import org.jmolecules.ddd.annotation.ValueObject;
+import vn.oks.shared.text.Texts;
 
 /** One line of the technical data, such as "Voltage: 220 V". */
 @ValueObject

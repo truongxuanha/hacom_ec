@@ -14,6 +14,8 @@ import vn.oks.delivery.DeliveryProperties;
 import vn.oks.delivery.DeliveryProperties.Cloudflare;
 import vn.oks.delivery.application.port.out.EdgeCache;
 import vn.oks.delivery.application.port.out.Storefronts;
+import vn.oks.platform.http.OutgoingHttp;
+import vn.oks.platform.security.Secrets;
 import vn.oks.shared.runtime.WorkerRole;
 
 /**
@@ -31,10 +33,6 @@ class DeliveryHttpConfiguration {
     private static final String ZONE = "oks.delivery.cloudflare.zone-id (CLOUDFLARE_ZONE_ID)";
     private static final String TOKEN = "oks.delivery.cloudflare.api-token (CLOUDFLARE_API_TOKEN)";
 
-    /** Visible ASCII: a header would not carry anything else unchanged, and the Java client quotes it in its error. */
-    private static final Pattern USABLE_KEY = Pattern.compile("[!-~]{32,}");
-
-    private static final Pattern USABLE_TOKEN = Pattern.compile("[!-~]+");
     private static final Pattern ZONE_ID = Pattern.compile("[0-9a-f]{32}");
 
     @Bean
@@ -49,9 +47,7 @@ class DeliveryHttpConfiguration {
         boolean prod = environment.acceptsProfiles(Profiles.of("prod"));
         require(!prod || !instances.isEmpty(), ORIGINS + " must be set in prod");
         require(instances.isEmpty() || !key.isEmpty(), KEY + " must be set when there is a storefront");
-        require(
-                key.isEmpty() || USABLE_KEY.matcher(key).matches(),
-                KEY + " must have at least 32 characters, all of them visible ASCII without spaces");
+        require(key.isEmpty() || Secrets.isUsableKey(key), KEY + " must " + Secrets.KEY_RULE);
         return new HttpStorefronts(instances, key, client(properties));
     }
 
@@ -66,14 +62,14 @@ class DeliveryHttpConfiguration {
         require(!zone.isEmpty(), ZONE + " must be set together with " + TOKEN);
         require(!token.isEmpty(), TOKEN + " must be set together with " + ZONE);
         require(ZONE_ID.matcher(zone).matches(), ZONE + " must have 32 characters 0-9 and a-f");
-        require(USABLE_TOKEN.matcher(token).matches(), TOKEN + " must be visible ASCII without spaces");
+        require(Secrets.isUsableToken(token), TOKEN + " must be visible ASCII without spaces");
         // An empty address is refused here as well.
         SiteAddress site = SiteAddress.parse(properties.publicBaseUrl().strip(), "With Cloudflare, " + BASE_URL);
         return new CloudflareEdgeCache(cloudflare.apiUrl(), zone, token, site, client(properties), json);
     }
 
     private static RestClient client(DeliveryProperties properties) {
-        return Outgoing.client(properties.connectTimeout(), properties.readTimeout());
+        return OutgoingHttp.client(properties.connectTimeout(), properties.readTimeout());
     }
 
     private static void require(boolean satisfied, String message) {

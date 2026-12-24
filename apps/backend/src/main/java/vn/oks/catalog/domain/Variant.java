@@ -7,6 +7,7 @@ import org.jmolecules.ddd.annotation.Identity;
 import org.jspecify.annotations.Nullable;
 import vn.oks.shared.error.DomainException;
 import vn.oks.shared.money.Money;
+import vn.oks.shared.text.Texts;
 
 /**
  * What a customer orders: a product has one or more. Its id stays the same for as long as it exists, because baskets and

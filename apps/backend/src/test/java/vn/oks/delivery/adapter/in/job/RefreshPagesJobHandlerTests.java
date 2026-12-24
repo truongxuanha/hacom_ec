@@ -26,12 +26,12 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.ComponentScan;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
-import vn.oks.delivery.FakeServer;
-import vn.oks.delivery.FakeServer.Answer;
-import vn.oks.delivery.FakeServer.Behaviour;
-import vn.oks.delivery.FakeServer.Request;
 import vn.oks.delivery.application.RefreshPagesJob;
 import vn.oks.shared.jobs.BackgroundJobs;
+import vn.oks.testsupport.FakeServer;
+import vn.oks.testsupport.FakeServer.Answer;
+import vn.oks.testsupport.FakeServer.Behaviour;
+import vn.oks.testsupport.FakeServer.Request;
 
 /** The job as the worker runs it, with the whole module behind it: two storefronts and Cloudflare are played by servers. */
 @ExtendWith(OutputCaptureExtension.class)

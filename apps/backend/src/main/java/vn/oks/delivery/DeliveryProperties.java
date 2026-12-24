@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.util.List;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
+import vn.oks.platform.security.Secrets;
 
 /**
  * Settings of the delivery module ({@code oks.delivery.*}), as they were given. Only the worker reads them. It checks them
@@ -41,7 +42,7 @@ public record DeliveryProperties(
         /** Without the token: this ends up in logs and diagnostics. */
         @Override
         public String toString() {
-            return "Cloudflare[zoneId=" + shown(zoneId) + ", apiToken=" + shown(apiToken) + "]";
+            return "Cloudflare[zoneId=" + Secrets.masked(zoneId) + ", apiToken=" + Secrets.masked(apiToken) + "]";
         }
     }
 
@@ -49,11 +50,8 @@ public record DeliveryProperties(
     @Override
     public String toString() {
         return "DeliveryProperties[storefrontOrigins=" + storefrontOrigins.size() + ", revalidateKey="
-                + shown(revalidateKey) + ", publicBaseUrl=" + shown(publicBaseUrl) + ", cloudflare=" + cloudflare
+                + Secrets.masked(revalidateKey) + ", publicBaseUrl=" + Secrets.masked(publicBaseUrl) + ", cloudflare="
+                + cloudflare
                 + ", connectTimeout=" + connectTimeout + ", readTimeout=" + readTimeout + "]";
-    }
-
-    private static String shown(String value) {
-        return value.isEmpty() ? "not set" : "hidden";
     }
 }

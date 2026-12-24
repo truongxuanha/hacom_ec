@@ -7,6 +7,7 @@ import java.util.List;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 import org.springframework.validation.annotation.Validated;
+import vn.oks.platform.security.Secrets;
 
 /**
  * Rate limits.
@@ -35,7 +36,7 @@ public record RateLimitProperties(
     /** Without the key: this ends up in logs and diagnostics. */
     @Override
     public String toString() {
-        return "RateLimitProperties[enabled=" + enabled + ", internalKey="
-                + (internalKey.isEmpty() ? "not set" : "hidden") + ", groups=" + groups + "]";
+        return "RateLimitProperties[enabled=" + enabled + ", internalKey=" + Secrets.masked(internalKey) + ", groups="
+                + groups + "]";
     }
 }

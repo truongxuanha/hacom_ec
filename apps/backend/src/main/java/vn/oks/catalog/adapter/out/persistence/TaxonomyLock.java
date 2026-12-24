@@ -1,6 +1,7 @@
 package vn.oks.catalog.adapter.out.persistence;
 
 import org.jooq.DSLContext;
+import vn.oks.platform.persistence.AdvisoryLock;
 
 /**
  * Keeps changes to brands and categories apart from changes to products until the transaction ends.
@@ -19,18 +20,15 @@ import org.jooq.DSLContext;
  */
 final class TaxonomyLock {
 
-    /** Key of the PostgreSQL advisory lock; the identity module uses 7_100_001. */
-    private static final long KEY = 7_100_002;
-
     private TaxonomyLock() {}
 
     /** For adding or changing brands or categories: waits for every product write under way and holds off new ones. */
     static void forTaxonomyChange(DSLContext dsl) {
-        dsl.execute("select pg_advisory_xact_lock(?)", KEY);
+        AdvisoryLock.CATALOG_TAXONOMY.acquire(dsl);
     }
 
     /** For a change to products, any number of which can run at once. */
     static void forProductChange(DSLContext dsl) {
-        dsl.execute("select pg_advisory_xact_lock_shared(?)", KEY);
+        AdvisoryLock.CATALOG_TAXONOMY.acquireShared(dsl);
     }
 }

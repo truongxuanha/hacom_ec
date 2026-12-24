@@ -4,6 +4,7 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import org.jmolecules.ddd.annotation.ValueObject;
 import vn.oks.shared.error.DomainException;
+import vn.oks.shared.text.Texts;
 
 /**
  * An absolute https address. It ends up in the pages as a link or an image, so nothing else is let in: neither

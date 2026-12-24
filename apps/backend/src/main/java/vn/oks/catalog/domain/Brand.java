@@ -3,6 +3,7 @@ package vn.oks.catalog.domain;
 import org.jmolecules.ddd.annotation.AggregateRoot;
 import org.jmolecules.ddd.annotation.Identity;
 import org.jspecify.annotations.Nullable;
+import vn.oks.shared.text.Texts;
 
 /** The maker of a product. */
 @AggregateRoot

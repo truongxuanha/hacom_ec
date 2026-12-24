@@ -4,8 +4,6 @@ import static vn.oks.jooq.catalog.Tables.BRANDS;
 import static vn.oks.jooq.catalog.Tables.CATEGORIES;
 
 import java.time.Clock;
-import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -22,9 +20,9 @@ import vn.oks.catalog.domain.Category;
 import vn.oks.catalog.domain.CategoryId;
 import vn.oks.jooq.catalog.tables.records.BrandsRecord;
 import vn.oks.jooq.catalog.tables.records.CategoriesRecord;
-import vn.oks.platform.persistence.CurrentActor;
+import vn.oks.platform.persistence.AuditColumns;
+import vn.oks.platform.persistence.OptimisticLock;
 import vn.oks.shared.error.DomainException;
-import vn.oks.shared.error.PlatformErrorCode;
 
 @Repository
 class JooqTaxonomyRepository implements TaxonomyRepository {
@@ -63,17 +61,11 @@ class JooqTaxonomyRepository implements TaxonomyRepository {
     @Transactional(propagation = Propagation.MANDATORY)
     public void insert(Brand brand) {
         TaxonomyLock.forTaxonomyChange(dsl);
-        OffsetDateTime now = now();
-        UUID actor = CurrentActor.id();
         dsl.insertInto(BRANDS)
                 .set(BRANDS.ID, brand.id().value())
                 .set(BRANDS.NAME, brand.name())
                 .set(BRANDS.SOURCE_ID, brand.sourceId())
-                .set(BRANDS.VERSION, brand.version())
-                .set(BRANDS.CREATED_AT, now)
-                .set(BRANDS.UPDATED_AT, now)
-                .set(BRANDS.CREATED_BY, actor)
-                .set(BRANDS.UPDATED_BY, actor)
+                .set(AuditColumns.ofInsert(BRANDS, brand.version(), clock))
                 .execute();
     }
 
@@ -83,13 +75,11 @@ class JooqTaxonomyRepository implements TaxonomyRepository {
         TaxonomyLock.forTaxonomyChange(dsl);
         int updated = dsl.update(BRANDS)
                 .set(BRANDS.NAME, brand.name())
-                .set(BRANDS.VERSION, brand.version() + 1)
-                .set(BRANDS.UPDATED_AT, now())
-                .set(BRANDS.UPDATED_BY, CurrentActor.id())
+                .set(AuditColumns.ofUpdate(BRANDS, brand.version(), clock))
                 .where(BRANDS.ID.eq(brand.id().value()))
                 .and(BRANDS.VERSION.eq(brand.version()))
                 .execute();
-        requireUpdated(updated, "brand");
+        OptimisticLock.requireUpdated(updated, "brand");
     }
 
     @Override
@@ -110,17 +100,11 @@ class JooqTaxonomyRepository implements TaxonomyRepository {
     @Transactional(propagation = Propagation.MANDATORY)
     public void insert(Category category) {
         TaxonomyLock.forTaxonomyChange(dsl);
-        OffsetDateTime now = now();
-        UUID actor = CurrentActor.id();
         dsl.insertInto(CATEGORIES)
                 .set(CATEGORIES.ID, category.id().value())
                 .set(CATEGORIES.SOURCE_ID, category.sourceId())
                 .set(columns(category.content()))
-                .set(CATEGORIES.VERSION, category.version())
-                .set(CATEGORIES.CREATED_AT, now)
-                .set(CATEGORIES.UPDATED_AT, now)
-                .set(CATEGORIES.CREATED_BY, actor)
-                .set(CATEGORIES.UPDATED_BY, actor)
+                .set(AuditColumns.ofInsert(CATEGORIES, category.version(), clock))
                 .execute();
     }
 
@@ -136,13 +120,11 @@ class JooqTaxonomyRepository implements TaxonomyRepository {
         }
         int updated = dsl.update(CATEGORIES)
                 .set(columns(category.content()))
-                .set(CATEGORIES.VERSION, category.version() + 1)
-                .set(CATEGORIES.UPDATED_AT, now())
-                .set(CATEGORIES.UPDATED_BY, CurrentActor.id())
+                .set(AuditColumns.ofUpdate(CATEGORIES, category.version(), clock))
                 .where(CATEGORIES.ID.eq(category.id().value()))
                 .and(CATEGORIES.VERSION.eq(category.version()))
                 .execute();
-        requireUpdated(updated, "category");
+        OptimisticLock.requireUpdated(updated, "category");
     }
 
     static Brand toDomain(BrandsRecord row) {
@@ -170,17 +152,5 @@ class JooqTaxonomyRepository implements TaxonomyRepository {
         row.set(CATEGORIES.PARENT_ID, parent == null ? null : parent.value());
         row.set(CATEGORIES.POSITION, content.position());
         return row;
-    }
-
-    private static void requireUpdated(int rows, String what) {
-        if (rows == 0) {
-            throw new DomainException(
-                    PlatformErrorCode.PRECONDITION_FAILED,
-                    "The " + what + " was changed in the meantime; read it again");
-        }
-    }
-
-    private OffsetDateTime now() {
-        return clock.instant().atOffset(ZoneOffset.UTC);
     }
 }

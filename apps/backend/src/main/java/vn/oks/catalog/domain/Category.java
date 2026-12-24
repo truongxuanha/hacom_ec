@@ -4,6 +4,7 @@ import org.jmolecules.ddd.annotation.AggregateRoot;
 import org.jmolecules.ddd.annotation.Identity;
 import org.jspecify.annotations.Nullable;
 import vn.oks.shared.error.DomainException;
+import vn.oks.shared.text.Texts;
 
 /** A group of products, with a page of its own; groups can be inside another. */
 @AggregateRoot

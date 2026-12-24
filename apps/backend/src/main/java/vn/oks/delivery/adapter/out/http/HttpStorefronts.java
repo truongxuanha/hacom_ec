@@ -10,6 +10,7 @@ import org.springframework.http.MediaType;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import vn.oks.delivery.application.port.out.Storefronts;
+import vn.oks.platform.http.OutgoingHttp;
 
 /** The instances of the Next.js application, each at its own address. */
 final class HttpStorefronts implements Storefronts {
@@ -64,10 +65,10 @@ final class HttpStorefronts implements Storefronts {
                     .header(KEY_HEADER, key)
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(Map.of("tags", tags))
-                    .exchange((request, response) -> Outgoing.status(response));
+                    .exchange((request, response) -> OutgoingHttp.status(response));
             return status != null && status == REVALIDATED ? "" : "status " + status;
         } catch (RestClientException e) {
-            return Outgoing.reason(e);
+            return OutgoingHttp.reason(e);
         }
     }
 
@@ -83,8 +84,9 @@ final class HttpStorefronts implements Storefronts {
         for (String slug : slugs) {
             String failure = "";
             try {
-                Integer status =
-                        http.get().uri(instance.page(slug)).exchange((request, response) -> Outgoing.status(response));
+                Integer status = http.get()
+                        .uri(instance.page(slug))
+                        .exchange((request, response) -> OutgoingHttp.status(response));
                 unanswered = 0;
                 if (status != null && WARM.contains(status)) {
                     warm++;
@@ -93,7 +95,7 @@ final class HttpStorefronts implements Storefronts {
                 }
             } catch (RestClientException e) {
                 unanswered++;
-                failure = Outgoing.reason(e);
+                failure = OutgoingHttp.reason(e);
             }
             if (firstFailure.isEmpty() && !failure.isEmpty()) {
                 firstFailure = "/" + slug + ": " + failure;

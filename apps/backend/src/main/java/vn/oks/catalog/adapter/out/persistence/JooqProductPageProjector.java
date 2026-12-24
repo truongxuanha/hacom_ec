@@ -7,7 +7,6 @@ import static vn.oks.jooq.catalog.Tables.PRODUCT_PAGE_VIEW;
 
 import java.time.Clock;
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
@@ -38,6 +37,7 @@ import vn.oks.catalog.domain.ProductId;
 import vn.oks.catalog.domain.ProductStatus;
 import vn.oks.catalog.events.ProductsChanged.Change;
 import vn.oks.jooq.catalog.tables.records.ProductPageViewRecord;
+import vn.oks.platform.persistence.Utc;
 
 @Repository
 class JooqProductPageProjector implements ProductPageProjector {
@@ -207,7 +207,7 @@ class JooqProductPageProjector implements ProductPageProjector {
         if (rows.isEmpty()) {
             return;
         }
-        OffsetDateTime now = clock.instant().atOffset(ZoneOffset.UTC);
+        OffsetDateTime now = Utc.now(clock);
         var insert = dsl.insertInto(
                 PRODUCT_PAGE_VIEW,
                 PRODUCT_PAGE_VIEW.PRODUCT_ID,
