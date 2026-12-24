@@ -13,6 +13,7 @@ import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Attribute;
 import org.jsoup.nodes.Element;
@@ -54,6 +55,9 @@ class JsoupHtmlSanitizerTests {
             Map.entry("br", Set.of()),
             Map.entry("a", Set.of("href", "rel")),
             Map.entry("img", Set.of("src", "alt", "width", "height")));
+
+    /** Far from the 512 of the parser, and of browsers. */
+    private static final int DEEPEST = 80;
 
     private final JsoupHtmlSanitizer sanitizer = new JsoupHtmlSanitizer();
 
@@ -433,11 +437,16 @@ class JsoupHtmlSanitizerTests {
             for (int length = 1 + random.nextInt(12); length > 0; length--) {
                 html.append(pieces.get(random.nextInt(pieces.size())));
             }
+            // Deep templates have a test of their own: the parser fails on them, also when this test calls it.
+            if (random.nextInt(100) == 0 && html.indexOf("template") < 0) {
+                html.repeat(html.toString(), random.nextInt(600));
+            }
             String once = sanitizer.sanitize(html.toString());
             if (once != null) {
                 assertThat(sanitizer.sanitize(once)).as(html.toString()).isEqualTo(once);
                 assertAllowed(once);
                 assertNothingRunsTogether(html.toString(), once);
+                assertThat(depthOf(once)).isLessThanOrEqualTo(DEEPEST);
             }
         }
     }
@@ -458,6 +467,73 @@ class JsoupHtmlSanitizerTests {
 
         assertThat(assertTimeout(Duration.ofSeconds(5), () -> sanitizer.sanitize(html)))
                 .contains("x");
+    }
+
+    /**
+     * The parser closes what is nested more than 512 deep, and then opens it again and again. The numbers of repetitions are
+     * those around which one of the pieces gets there, and the last fills a description.
+     */
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "<b>x<hr>",
+                "<i>x<hr>",
+                "<sup>x<hr>",
+                "<b><i>x<hr>",
+                "<b>x<div>y</div>",
+                "<b>x",
+                "<table><tr><td>x",
+                "<table><tr><td><b>x<hr>",
+                "<table><caption>x",
+                "<ul><li>x",
+                "<ul>x",
+                "<li>x<section>",
+                "<h2>x<div>",
+                "<blockquote><b>x"
+            })
+    void deepNestingIsFlattened(String piece) {
+        for (int times : List.of(33, 128, 131, 257, 260, 511, 515, 200_000 / piece.length())) {
+            String html = piece.repeat(times);
+
+            String once = assertTimeout(Duration.ofSeconds(15), () -> clean(html));
+
+            assertThat(once.equals(sanitizer.sanitize(once)))
+                    .as("%s, %d times", piece, times)
+                    .isTrue();
+            assertThat(once.length()).as("%s, %d times", piece, times).isLessThan(2 * html.length() + 2_000);
+            assertThat(depthOf(once)).as("%s, %d times", piece, times).isLessThanOrEqualTo(DEEPEST);
+            assertNothingRunsTogether(html, once);
+            if (times < 1_000) {
+                assertAllowed(once);
+            }
+        }
+    }
+
+    /** The parser loses track of them where it closes what is too deep, and throws. */
+    @ParameterizedTest
+    @ValueSource(strings = {"<template>", "<template><svg>", "<TEMPLATE\n>x<b><svg>"})
+    void deepTemplatesAreDroppedLikeAnyOther(String piece) {
+        String html = "<p>Mô tả</p>" + piece.repeat(600);
+
+        assertThat(clean(html)).isEqualTo("<p>Mô tả</p>");
+        assertThat(clean(html + "</template>".repeat(600) + "<p>Hai</p>")).startsWith("<p>Mô tả</p>");
+    }
+
+    /** More than any description needs: a table in a table in a list, with text that is marked twice. */
+    @Test
+    void nestingThatSomeoneCouldHaveMeantStays() {
+        String cell = "<td><p><strong><em>x<sup>2<sup>3</sup></sup></em></strong></p></td>";
+        String table = "<table><tbody><tr>" + cell + "</tr></tbody></table>";
+        String nested = "<table><tbody><tr><td>" + table + "</td></tr></tbody></table>";
+        String html = "<ul><li>1<ul><li>2<ul><li>3" + nested + "</li></ul></li></ul></li></ul>";
+
+        assertThat(clean(html)).isEqualTo(html);
+    }
+
+    private static int depthOf(String html) {
+        AtomicInteger deepest = new AtomicInteger();
+        Jsoup.parseBodyFragment(html).body().traverse((node, depth) -> deepest.accumulateAndGet(depth, Math::max));
+        return deepest.get();
     }
 
     private String clean(String html) {
@@ -497,7 +573,10 @@ class JsoupHtmlSanitizerTests {
         Lines before = Lines.of(html);
         Lines after = Lines.of(clean);
         assertThat(after.text()).as(html).isEqualTo(before.text());
-        assertThat(after.starts()).as("%s became %s", html, clean).containsAll(before.starts());
+        // Not with containsAll of AssertJ, which searches the whole set for every element.
+        if (!after.starts().containsAll(before.starts())) {
+            assertThat(after.starts()).as("%s became %s", html, clean).containsAll(before.starts());
+        }
     }
 
     /**

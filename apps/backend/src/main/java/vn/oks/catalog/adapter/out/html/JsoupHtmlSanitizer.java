@@ -15,6 +15,7 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 import org.jsoup.Jsoup;
+import org.jsoup.helper.ValidationException;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
 import org.jsoup.nodes.Node;
@@ -51,9 +52,14 @@ class JsoupHtmlSanitizer implements HtmlSanitizer {
 
     private static final Pattern PIXELS = Pattern.compile("[1-9][0-9]{0,4}");
 
+    private static final Pattern TEMPLATE_TAG = Pattern.compile("(?i)<(/?)template");
+
+    private static final String RENAMED_TEMPLATE = "x-template";
+
     /** Elements whose content is no text of the description. */
     private static final String NOT_TEXT =
-            "script, style, iframe, object, embed, template, noscript, svg, math, title, textarea, select";
+            "script, style, iframe, object, embed, template, noscript, svg, math, title, textarea, select, "
+                    + RENAMED_TEMPLATE;
 
     /** What says the same with an allowed element. A page has one h1, the name of the product. */
     private static final Map<String, String> REPLACED =
@@ -69,6 +75,18 @@ class JsoupHtmlSanitizer implements HtmlSanitizer {
 
     private static final Set<String> ALLOWED_BLOCKS = Set.of(
             "p", "h2", "h3", "h4", "ul", "ol", "li", "table", "caption", "thead", "tbody", "tfoot", "tr", "th", "td");
+
+    private static final Set<String> PARTS = Set.of("caption", "thead", "tbody", "tfoot", "tr", "th", "td", "li");
+    private static final Set<String> WITH_PARTS = Set.of("table", "thead", "tbody", "tfoot", "tr", "ul", "ol");
+
+    /**
+     * Far more than a description needs: 7 levels were the most in 63 of the old shop. Beyond 512 the parser, like browsers, closes
+     * elements that are still open. It opens the inline ones again in every block that follows, so the text would come back
+     * with more elements every time it is read.
+     */
+    private static final int MAX_NESTING = 32;
+
+    private static final Set<String> NOT_COUNTED = Set.of(GROUP, "p", "br", "img");
 
     private static final Set<String> PREFORMATTED = Set.of("pre", "listing", "xmp");
 
@@ -109,13 +127,13 @@ class JsoupHtmlSanitizer implements HtmlSanitizer {
     }
 
     private static @Nullable String clean(String html) {
-        Document dirty = Jsoup.parseBodyFragment(html);
+        Document dirty = parse(html);
         dirty.select(NOT_TEXT).remove();
         REPLACED.forEach((from, to) -> dirty.select(from).forEach(element -> element.tagName(to)));
         showNewLinesOfPreformattedText(dirty);
         dirty.select(OTHER_BLOCKS).forEach(element -> element.tagName(GROUP));
 
-        Document grouped = withoutUselessAddresses(KEEPING_GROUPS.clean(dirty));
+        Document grouped = withoutUselessElements(KEEPING_GROUPS.clean(dirty));
         putTextOfGroupsIntoParagraphs(grouped.body());
         Document clean = CLEANER.clean(grouped);
         for (Element link : clean.select("a[href]")) {
@@ -132,20 +150,61 @@ class JsoupHtmlSanitizer implements HtmlSanitizer {
         return clean.body().html().strip();
     }
 
-    /** Without links that lead nowhere, whose text stays, and without pictures that cannot be shown. */
-    private static Document withoutUselessAddresses(Document clean) {
-        List<Element> useless = clean.select("a, img").stream()
+    private static Document parse(String html) {
+        try {
+            return Jsoup.parseBodyFragment(html);
+        } catch (ValidationException e) {
+            // jsoup 1.24.1 fails on some templates at the greatest depth it allows.
+            // Under another name they are elements like any other, and dropped all the same.
+            return Jsoup.parseBodyFragment(TEMPLATE_TAG.matcher(html).replaceAll("<$1" + RENAMED_TEMPLATE));
+        }
+    }
+
+    /**
+     * Without links that lead nowhere, pictures that cannot be shown and what is nested too deep. The text of all of them
+     * stays.
+     */
+    private static Document withoutUselessElements(Document clean) {
+        List<Element> useless = new ArrayList<>(clean.select("a, img").stream()
                 .filter(element -> element.nameIs("img")
                         ? !PICTURE.matcher(element.attr("src")).matches()
                         : !LINK.matcher(element.attr("href")).matches())
-                .toList();
+                .toList());
+        useless.addAll(nestedTooDeep(clean.body()));
         if (useless.isEmpty()) {
             return clean;
         }
         // Left to the cleaner, which goes through the document once. Taking them out one by one moves all that
         // follow each time: ten seconds for a description full of them.
-        useless.forEach(element -> element.tagName("span"));
+        useless.forEach(element -> element.tagName(isBlock(element) ? GROUP : "span"));
         return KEEPING_GROUPS.clean(clean);
+    }
+
+    /**
+     * What has {@link #MAX_NESTING} elements around it already. Groups do not count, because they go anyway, and neither do
+     * paragraphs: they are not nested in each other, and the ones made of groups would change the count of the next pass.
+     */
+    private static Set<Element> nestedTooDeep(Element body) {
+        Set<Element> tooDeep = Collections.newSetFromMap(new IdentityHashMap<>());
+        Map<Node, Integer> levels = new IdentityHashMap<>();
+        body.traverse((node, depth) -> {
+            Node parent = node.parent();
+            if (node == body || parent == null || !(node instanceof Element element)) {
+                return;
+            }
+            int level = levels.getOrDefault(parent, 0);
+            if (!NOT_COUNTED.contains(element.normalName())) {
+                // A table stays with its rows and cells and a list with its items, or it goes with them.
+                boolean part = PARTS.contains(element.normalName()) && WITH_PARTS.contains(parent.normalName());
+                if (part ? tooDeep.contains(parent) : level >= MAX_NESTING) {
+                    tooDeep.add(element);
+                } else {
+                    level++;
+                }
+            }
+            levels.put(element, level);
+        });
+        return tooDeep;
     }
 
     /** Only pre shows the line breaks of its text. The one at the very end is not seen there either. */
