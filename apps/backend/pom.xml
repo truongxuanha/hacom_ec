@@ -340,7 +340,7 @@
 					<flyway>
 						<locations>filesystem:${project.basedir}/src/main/resources/db/migration</locations>
 						<defaultSchema>platform</defaultSchema>
-						<schemas>platform,identity,jobrunr</schemas>
+						<schemas>platform,identity,routing,jobrunr</schemas>
 						<placeholders.app_role>oks_app</placeholders.app_role>
 						<!--
 							The codegen container has no app role; create it so GRANT statements succeed. It runs on every new connection,
@@ -359,6 +359,9 @@
 									</schema>
 									<schema>
 										<inputSchema>identity</inputSchema>
+									</schema>
+									<schema>
+										<inputSchema>routing</inputSchema>
 									</schema>
 								</schemata>
 								<excludes>flyway_schema_history</excludes>

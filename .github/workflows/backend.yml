@@ -12,6 +12,8 @@ on:
       - "apps/backend/**"
       # OpenApiContractTest compares the live document with this committed file.
       - "apps/packages/api-client/openapi.json"
+      # SlugTests checks every address of the current site.
+      - "docs/baseline/url-inventory.csv"
       # The tests read the role script from here (TestContainers).
       - "infra/**"
       - ".github/workflows/backend.yml"
@@ -20,6 +22,7 @@ on:
     paths:
       - "apps/backend/**"
       - "apps/packages/api-client/openapi.json"
+      - "docs/baseline/url-inventory.csv"
       - "infra/**"
       - ".github/workflows/backend.yml"
 

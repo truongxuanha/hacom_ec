@@ -172,7 +172,7 @@ jOOQ là cách truy cập dữ liệu duy nhất; không dùng JPA hay ORM khác
 **Sinh code.** Plugin `testcontainers-jooq-codegen-maven-plugin` chạy ở pha `generate-sources`:
 1. Bật một PostgreSQL 18 tạm bằng Docker.
 2. Áp dụng mọi migration trong `src/main/resources/db/migration/` bằng Flyway.
-3. Đọc schema `platform` và `identity` rồi sinh code vào `target/generated-sources/jooq`, package `vn.oks.jooq.<schema>` (ví dụ `vn.oks.jooq.platform.Platform`).
+3. Đọc schema `platform`, `identity` và `routing` rồi sinh code vào `target/generated-sources/jooq`, package `vn.oks.jooq.<schema>` (ví dụ `vn.oks.jooq.platform.Platform`).
 
 Code sinh ra nằm trong `target/` nên **không commit**; mỗi lần build tự sinh lại từ migration. Thêm hoặc sửa bảng thì viết migration, rồi chạy lại `$MVN generate-sources` (IDE cần nạp lại Maven project để thấy lớp mới). Package `vn.oks.jooq` không có `@NullMarked`, nên NullAway và Error Prone bỏ qua code sinh ra.
 
@@ -488,6 +488,7 @@ pnpm -F @oks/api-client check
 | `content` | Bài viết, trang tĩnh, banner, nhóm trang chủ |
 | `quotation` | Yêu cầu báo giá (RFQ) |
 | `search` | `SearchPort`, Meilisearch, fallback PostgreSQL |
+| `routing` | Slug một cấp dùng chung toàn site, slug cũ chuyển hướng về slug hiện tại |
 | `media` | Upload, presigned URL, biến thể ảnh |
 | `identity` | Tài khoản admin, phân quyền, bảo mật web, audit log |
 | `notification` | Email, Zalo OA, Telegram |
@@ -597,7 +598,7 @@ Profile `prod` tắt Swagger/OpenAPI, đặt cookie session `Secure` và ghi log
 
 ## Migration và vai trò `migrate`
 
-- File migration: `src/main/resources/db/migration/<module>/V<yyyy>_<MM>_<dd>_<HHmm>__<module>_<mô_tả>.sql`. Version theo thời gian để nhiều module thêm migration song song không đụng số. Mỗi module một schema (`platform`, `identity`, `jobrunr`); bảng lịch sử Flyway ở `platform.flyway_schema_history`. Không có khóa ngoại giữa các schema. Câu `GRANT` dùng placeholder `${app_role}`.
+- File migration: `src/main/resources/db/migration/<module>/V<yyyy>_<MM>_<dd>_<HHmm>__<module>_<mô_tả>.sql`. Version theo thời gian để nhiều module thêm migration song song không đụng số. Mỗi module một schema (`platform`, `identity`, `routing`, `jobrunr`), và migration đầu tiên của schema mới phải tự `CREATE SCHEMA IF NOT EXISTS` (mẫu: `routing`), vì Flyway chỉ tạo schema khai trong `spring.flyway.schemas` ở database chưa migrate lần nào; bảng lịch sử Flyway ở `platform.flyway_schema_history`. Không có khóa ngoại giữa các schema. Câu `GRANT` dùng placeholder `${app_role}`.
 - Đã chạy ở môi trường thật thì **không sửa**; thay đổi phá tương thích làm theo expand → migrate → contract (technical-design mục 9.5).
 - Cột chung của bảng aggregate: `id uuid` (UUIDv7 do domain sinh bằng `UuidCreator.getTimeOrderedEpoch()`), `version bigint`, `created_at`/`updated_at timestamptz`, `created_by`/`updated_by uuid null`. Mọi cột thời gian là `timestamptz`; code lấy giờ từ bean `Clock`.
 - **Chạy `migrate`:** cùng image, `SPRING_PROFILES_ACTIVE=prod,migrate`, ba biến `DB_URL`, `DB_MIGRATOR_USERNAME`, `DB_MIGRATOR_PASSWORD` (ví dụ ở mục Image). Tiến trình chạy Flyway rồi thoát: mã `0` là thành công, khác `0` thì dừng deploy. Nó không mở cổng và không cần Valkey hay OpenTelemetry. `MigrateRoleTests` kiểm: mã thoát `0`, `api` và `worker` ở `prod` dừng khi schema cũ hơn code, `oks_app` chạy DDL bị từ chối.

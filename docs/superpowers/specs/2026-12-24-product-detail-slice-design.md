@@ -127,12 +127,13 @@ Quy tắc:
 
 ### 5.2. Schema `routing`
 
-- `slugs(slug PK, entity_type, entity_id, visible)`, duy nhất trên `(entity_type, entity_id)`. Module sở hữu thực thể đặt `visible`, để `routing` không phải biết trạng thái sản phẩm.
-- `redirects(from_slug PK, to_entity_type, to_entity_id, created_at)`. Trỏ tới thực thể, không trỏ tới slug, nên đổi slug nhiều lần không tạo chuỗi redirect.
+- Một bảng `slugs(slug PK, entity_type, entity_id, is_current, visible, assigned_at)` cho cả slug hiện tại và slug cũ. Mỗi thực thể có đúng một dòng `is_current`; các dòng còn lại là redirect tới dòng đó, nên đổi slug nhiều lần không tạo chuỗi redirect.
+- Dùng một bảng để khóa chính tự ngăn một slug vừa là trang của thực thể này vừa là redirect của thực thể khác, kể cả khi hai transaction chạy song song.
+- Module sở hữu thực thể đặt `visible`, để `routing` không phải biết trạng thái sản phẩm.
 
 Quy tắc:
 
-- Đổi slug thì slug cũ tự thành redirect. Nhận lại slug cũ của chính mình thì redirect đó bị xóa.
+- Đổi slug thì slug cũ tự thành redirect. Thực thể được nhận lại slug cũ của chính mình.
 - Slug đang dùng, hoặc đang là redirect của thực thể khác, thì từ chối: `409 routing.slug-taken`.
 - Slug có 1–200 ký tự gồm `a-z`, `0-9` và `-`, bắt đầu bằng chữ hoặc số. Được phép kết thúc bằng `-` vì dữ liệu hiện tại có một slug như vậy.
 - Từ chối tên dành riêng: `admin`, `api`, `internal`, `collections`, `blogs`, `cart`, `account`, `search`, `products`, `saved`, `news`, `services`, `catalogue`, `about`, `supplier`. Đã đối chiếu: không slug nào trong 1.188 URL trùng danh sách này.

@@ -20,9 +20,9 @@
 ## Task 1: Module `routing`
 
 **File**
-- Tạo: `db/migration/routing/V2026_12_24_1000__routing_slugs_redirects.sql`
-- Tạo: `vn/oks/routing/{package-info,SlugRegistry,RouteLookup,EntityRef,EntityType}.java`, `domain/{Slug,ReservedSlugs,RoutingErrorCode}.java`, `application/...`, `adapter/out/persistence/JooqSlugStore.java`
-- Sửa: thêm `routing,catalog` vào `spring.flyway.schemas` (`application.yml`) và `<schemas>`, thêm hai `<schema>` cho jOOQ (`pom.xml`). Mọi nơi khác liệt kê schema: tìm bằng `grep -rn "platform,identity,jobrunr"`.
+- Tạo: `db/migration/routing/V2026_12_24_1000__routing_slugs.sql`
+- Tạo: `vn/oks/routing/{package-info,SlugRegistry,RouteLookup,EntityRef,EntityType}.java`, `domain/{Slug,RoutingErrorCode}.java`, `application/...`, `adapter/out/persistence/JooqSlugStore.java`
+- Sửa: thêm `routing` (Task 2: `catalog`) vào `spring.flyway.schemas` (`application.yml`) và `<schemas>`, thêm `<schema>` cho jOOQ (`pom.xml`). Mọi nơi khác liệt kê schema: tìm bằng `grep -rn "platform,identity,jobrunr"`.
 
 **Giao diện cho module khác**
 
@@ -43,41 +43,17 @@ public interface RouteLookup {
 }
 ```
 
-**SQL**
+**SQL:** một bảng `routing.slugs` theo spec 5.2, duy nhất một phần trên `(entity_type, entity_id) WHERE is_current`. Migration tự `CREATE SCHEMA IF NOT EXISTS`, vì Flyway chỉ tạo schema trong cấu hình ở database chưa migrate lần nào. Task 2 làm tương tự cho `catalog`.
 
-```sql
-CREATE TABLE routing.slugs (
-    slug        text    NOT NULL,
-    entity_type text    NOT NULL,
-    entity_id   uuid    NOT NULL,
-    -- Set by the module that owns the entity: false for a draft
-    visible     boolean NOT NULL,
-    PRIMARY KEY (slug),
-    CONSTRAINT uq_slugs_entity UNIQUE (entity_type, entity_id),
-    CONSTRAINT ck_slugs_format CHECK (slug ~ '^[a-z0-9][a-z0-9-]{0,199}$')
-);
-CREATE TABLE routing.redirects (
-    from_slug      text        NOT NULL,
-    -- The entity, not its slug: renaming twice makes no chain
-    to_entity_type text        NOT NULL,
-    to_entity_id   uuid        NOT NULL,
-    created_at     timestamptz NOT NULL,
-    PRIMARY KEY (from_slug)
-);
-CREATE INDEX idx_redirects_target ON routing.redirects (to_entity_type, to_entity_id);
-```
-
-Quyền và `CREATE SCHEMA` làm giống migration đầu tiên của `platform` và `identity`.
-
-- [ ] **Bước 1: Test domain.** `Slug`: nhận `a`, `passbox`, slug 150 ký tự, slug kết thúc bằng `-`; từ chối rỗng, chữ hoa, `_`, bắt đầu bằng `-`, 201 ký tự, tên dành riêng (spec 5.2).
-- [ ] **Bước 2: Test tích hợp `SlugRegistryTests`:**
+- [x] **Bước 1: Test domain.** `Slug`: nhận `a`, `passbox`, slug 150 ký tự, slug kết thúc bằng `-`; từ chối rỗng, chữ hoa, `_`, bắt đầu bằng `-`, 201 ký tự, tên dành riêng (spec 5.2).
+- [x] **Bước 2: Test tích hợp `SlugRegistryTests`:**
   - Đổi `a` → `b` → `c`: tra `a` và `b` đều ra `c` với `moved = true`.
-  - Đổi `a` → `b` → `a`: tra `a` ra `moved = false`, không còn dòng redirect cho `a`.
+  - Đổi `a` → `b` → `a`: tra `a` ra `moved = false`, tra `b` ra `a` với `moved = true`.
   - Slug đang thuộc thực thể khác, hoặc là redirect của thực thể khác: `routing.slug-taken` (409), không đổi dữ liệu.
   - `visible = false`: tra slug hiện tại và slug cũ đều rỗng.
   - Hai transaction cùng xin một slug: đúng một bên thành công, bên kia nhận `routing.slug-taken`, không phải 500.
-- [ ] **Bước 3: Đối chiếu dữ liệu thật.** Test đọc `docs/baseline/url-inventory.csv` và kiểm mọi slug khác rỗng đều được `Slug` chấp nhận. Expected: 1.187 slug qua. Thêm `docs/baseline/url-inventory.csv` vào `paths` của `backend.yml`.
-- [ ] **Bước 4: Viết code, chạy `$MVN verify`, commit** `feat(routing): site-wide slugs with permanent redirects`.
+- [x] **Bước 3: Đối chiếu dữ liệu thật.** Test đọc `docs/baseline/url-inventory.csv` và kiểm mọi slug khác rỗng đều được `Slug` chấp nhận. Expected: 1.187 slug qua. Thêm `docs/baseline/url-inventory.csv` vào `paths` của `backend.yml`.
+- [x] **Bước 4: Viết code, chạy `$MVN verify`, commit** `feat(routing): site-wide slugs with permanent redirects`.
 
 ## Task 2: Schema và domain `catalog`
 
