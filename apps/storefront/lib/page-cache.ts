@@ -66,8 +66,9 @@ const now = () => performance.timeOrigin + performance.now();
  * Makes everything with one of the tags unusable, at once. Then waits for pages that are being refreshed: until that
  * has ended, Next.js answers with the old page whatever happened to its tags.
  *
- * One case is left: a request that joins the first rendering of a page gets what that has read so far, perhaps from
- * before the change. It is not used for the request after that.
+ * One case is left: a request that joins a rendering that visitors wait for (of a page that is not cached, or no longer
+ * since an earlier expiry) gets what that has read so far, perhaps from before the change. It is not used for the
+ * request after that.
  *
  * @returns false when a refresh takes too long, and the old page may still be shown
  */

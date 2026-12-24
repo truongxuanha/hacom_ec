@@ -21,7 +21,7 @@ beforeAll(async () => {
     SITE_URL: "http://localhost:3000",
     SITE_ENV: "staging",
   };
-  await build(settings, LIFETIME);
+  await build(settings, { page: LIFETIME });
   site = await start(settings);
 });
 
@@ -58,7 +58,7 @@ async function until(isTrue: () => boolean, limit = 8000) {
 async function see() {
   const begin = performance.now();
   const response = await fetch(`${site.origin}/${slug}`, { redirect: "manual" });
-  const name = /<h1>(.*?)<\/h1>/.exec(await response.text())?.[1];
+  const name = /<h1[^>]*>(.*?)<\/h1>/.exec(await response.text())?.[1];
   return { status: response.status, name, cache: response.headers.get("x-nextjs-cache"), ms: performance.now() - begin };
 }
 

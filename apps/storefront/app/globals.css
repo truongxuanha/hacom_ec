@@ -70,7 +70,7 @@
 
   --shadow-button: 0 3px 7px #0c73af15;
   --shadow-button-hover: 0 5px 12px #096ba52b;
-  --shadow-card: 0 1px 3px #12385408;
+  --shadow-card: 0 2px 8px #1a365407;
   --shadow-menu: 0 15px 35px #07264027;
 
   /* The prototype has max-width: 640, 900, 1000, 1150 and 1250 px; its narrow layout ends one pixel before these. */
@@ -103,6 +103,10 @@
     border-color: var(--color-line);
   }
 
+  html {
+    scroll-behavior: smooth;
+  }
+
   body {
     background: var(--color-page);
     color: var(--color-ink);
@@ -130,7 +134,7 @@
     cursor: pointer;
   }
 
-  :is(a, button, input, select, textarea):focus-visible {
+  :is(a, button, input, select, textarea, summary):focus-visible {
     outline: 3px solid var(--color-focus);
     outline-offset: 2px;
   }
@@ -143,5 +147,173 @@
       transition: none !important;
       scroll-behavior: auto !important;
     }
+  }
+}
+
+/* Under its button, which may have scrolled sideways. `popover` is above everything, wherever it is in the document. */
+.category-menu {
+  inset: auto;
+  margin: 0;
+  max-height: calc(100dvh - 200px);
+
+  &:popover-open {
+    animation: drop-in 0.18s both;
+  }
+
+  /* Browsers without anchors: the header has a fixed height, and the page scrolls the menu with it. */
+  @supports not (top: anchor(bottom)) {
+    position: absolute;
+    top: 169px;
+    left: calc((100% - var(--container-page)) / 2);
+
+    @variant max-lg {
+      top: 161px;
+    }
+
+    @variant max-sm {
+      top: 190px;
+    }
+  }
+
+  @supports (top: anchor(bottom)) {
+    position-anchor: --category-menu-button;
+    top: calc(anchor(bottom) + 2px);
+    left: max(7px, anchor(left));
+  }
+}
+
+.category-menu-button {
+  anchor-name: --category-menu-button;
+}
+
+@keyframes drop-in {
+  from {
+    opacity: 0.65;
+    transform: translateY(4px);
+  }
+}
+
+/*
+ * The description of a product: HTML of the backend, which lets through exactly the elements named here (spec,
+ * section 6), without classes.
+ */
+.description {
+  margin-top: 16px;
+  color: #384f60;
+  font-size: var(--text-15);
+  line-height: 1.76;
+  overflow-wrap: anywhere;
+
+  @variant max-sm {
+    font-size: var(--text-14);
+  }
+
+  :is(h2, h3, h4) {
+    margin: 16px 0 7px;
+    color: #21475e;
+    font-size: var(--text-16);
+    font-weight: 700;
+    line-height: 1.22;
+    letter-spacing: 0;
+  }
+
+  h2 {
+    font-size: var(--text-18);
+  }
+
+  h4 {
+    font-size: var(--text-15);
+  }
+
+  p {
+    margin: 7px 0 12px;
+    color: #405b6c;
+  }
+
+  :is(ul, ol) {
+    margin: 8px 0 12px;
+    padding-left: 22px;
+  }
+
+  ul {
+    list-style: disc;
+  }
+
+  ol {
+    list-style: decimal;
+  }
+
+  li {
+    padding: 2px 0;
+  }
+
+  strong {
+    font-weight: 700;
+  }
+
+  em {
+    font-style: italic;
+  }
+
+  /* Without a line height of their own they would push lines apart. */
+  :is(sub, sup) {
+    line-height: 0;
+  }
+
+  a {
+    color: var(--color-brand);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+
+    &:hover {
+      color: var(--color-brand-dark);
+    }
+  }
+
+  img {
+    display: inline-block;
+    height: auto;
+    border-radius: var(--radius-control);
+  }
+
+  /* A block, so that a table that is too wide scrolls by itself. */
+  table {
+    display: block;
+    width: fit-content;
+    max-width: 100%;
+    margin: 12px 0;
+    overflow-x: auto;
+    border-collapse: collapse;
+    font-size: var(--text-13);
+    line-height: 1.55;
+  }
+
+  caption {
+    padding-bottom: 7px;
+    color: var(--color-muted);
+    text-align: left;
+  }
+
+  :is(th, td) {
+    padding: 8px 12px;
+    border: 1px solid #e2eaf0;
+    text-align: left;
+    vertical-align: top;
+    /* Columns as narrow as their longest word, not as one letter. */
+    overflow-wrap: normal;
+  }
+
+  th {
+    background: var(--color-soft);
+    color: #29465b;
+    font-weight: 650;
+  }
+
+  :is(th, td) p {
+    margin: 0;
+  }
+
+  > :first-child {
+    margin-top: 0;
   }
 }

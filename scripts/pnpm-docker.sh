@@ -8,7 +8,8 @@
 #   repository.
 # - The image is Alpine (musl): node_modules installed here works only in here, native packages of a glibc host are not
 #   in it. Run every pnpm command through this script, or none.
-# - The image has no git and no browser: "pnpm -F @oks/api-client check" needs the first, Playwright the second.
+# - The image has no git and no browser: "pnpm -F @oks/api-client check" needs the first, Playwright the second, which
+#   playwright-docker.sh brings.
 set -euo pipefail
 
 repo_root="$(git rev-parse --show-toplevel)"
@@ -39,6 +40,7 @@ exec docker run --rm --init ${tty_flags[@]+"${tty_flags[@]}"} \
   -e NEXT_TELEMETRY_DISABLED=1 \
   -e npm_config_update_notifier=false \
   -e CI \
+  -e PW_TEST_CONNECT_WS_ENDPOINT \
   -e OKS_API_BASE_URL -e OKS_INTERNAL_KEY -e OKS_REVALIDATE_KEY -e SITE_URL -e SITE_ENV \
   -v "${repo_root}:/workspace" \
   -v "${cache_dir}:${container_home}" \

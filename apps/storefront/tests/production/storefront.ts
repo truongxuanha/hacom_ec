@@ -25,27 +25,31 @@ function next(args: string[], settings: Settings) {
   return { child, exit, output: () => output };
 }
 
-/**
- * Copies the application, with the page of the test while it has none of its own, and builds it.
- *
- * @param lifetime seconds after which pages and answers are refreshed, in place of the hour
- */
-export async function build(settings: Settings, lifetime = 3600): Promise<string> {
+interface Lifetimes {
+  /** Seconds after which pages and answers are refreshed, in place of the hour. */
+  page?: number;
+  /** The same for a page that has to do without its related products, in place of the minute. */
+  incompletePage?: number;
+}
+
+/** Copies the application and builds it. */
+export async function build(settings: Settings, { page = 3600, incompletePage = 60 }: Lifetimes = {}): Promise<string> {
   rmSync(COPY, { recursive: true, force: true });
   for (const file of FILES) {
     if (existsSync(join(ROOT, file))) cpSync(join(ROOT, file), join(COPY, file), { recursive: true });
   }
-  if (!existsSync(join(COPY, "app/[slug]"))) {
-    cpSync(join(import.meta.dirname, "fixture"), join(COPY, "app"), { recursive: true });
-  }
-  for (const file of ["lib/api.ts", "app/[slug]/page.tsx"]) {
-    const code = readFileSync(join(COPY, file), "utf8");
-    if (!code.includes("= 3600;")) throw new Error(`${file} does not name its lifetime of 3600 seconds`);
-    writeFileSync(join(COPY, file), code.replace("= 3600;", `= ${lifetime};`));
-  }
+  setLifetime("lib/api.ts", 3600, page);
+  setLifetime("lib/api.ts", 60, incompletePage);
+  setLifetime("app/[slug]/page.tsx", 3600, page);
   const run = next(["build"], settings);
   if ((await run.exit) !== 0) throw new Error(`next build failed:\n${run.output()}`);
   return run.output();
+}
+
+function setLifetime(file: string, from: number, to: number): void {
+  const code = readFileSync(join(COPY, file), "utf8");
+  if (!code.includes(`= ${from};`)) throw new Error(`${file} does not name its lifetime of ${from} seconds`);
+  writeFileSync(join(COPY, file), code.replace(`= ${from};`, `= ${to};`));
 }
 
 export interface Running {

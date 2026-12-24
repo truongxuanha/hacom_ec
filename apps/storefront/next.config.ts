@@ -8,6 +8,8 @@ const noindex = process.env.SITE_ENV !== "production";
 const config: NextConfig = {
   transpilePackages: ["@oks/api-client"],
   poweredByHeader: false,
+  // `next dev` would write an AGENTS.md into the application.
+  agentRules: false,
   env: { BUILT_WITH_NOINDEX: String(noindex) },
   // Pages are kept in memory only. On disk nothing would bound them, and anyone can ask for slugs that do not exist.
   // About 700 pages of the site (estimate); beyond that, the least recently used goes.

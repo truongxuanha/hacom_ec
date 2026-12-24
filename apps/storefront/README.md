@@ -14,7 +14,25 @@ pnpm typecheck && pnpm lint && pnpm test && pnpm build
 pnpm test:production         # build, chạy bản production với API giả (khoảng 70 giây)
 ```
 
-`build` không cần backend hay key. `test:production` build một bản sao trong `.production-test/`, nên không đụng tới `.next`.
+`next dev` có thể mất giới hạn 5 giây của request tới backend sau khi nạp lại code (hot reload). Khởi động lại `pnpm dev` là có lại; bản production không bị.
+
+### Test trên trình duyệt
+
+Playwright mở bản production với API giả trong `e2e/stub-api.ts`; không cần backend hay mạng. Chromium của Playwright cần glibc nên không chạy được trong container Alpine.
+
+```bash
+# Máy dùng scripts/pnpm-docker.sh: trình duyệt chạy trong image chính thức của Playwright
+../../scripts/playwright-docker.sh
+../../scripts/playwright-docker.sh --grep "menu"
+
+# Máy có Node 26 và glibc
+pnpm exec playwright install chromium   # một lần
+pnpm test:e2e
+```
+
+Test hỏng để lại trace trong `.playwright/`.
+
+`build` không cần backend hay key. `test:production` và `test:e2e` build một bản sao trong `.production-test/`, nên không đụng tới `.next`; đừng chạy hai lệnh cùng lúc.
 
 ## Biến môi trường
 
@@ -34,6 +52,13 @@ Server kiểm các biến khi khởi động; thiếu hoặc sai thì dừng nga
 
 | File | Việc |
 |---|---|
+| `app/[slug]/page.tsx` | Trang sản phẩm. Slug cũ thì chuyển hướng 308, slug không có thì 404 |
+| `components/product/` | Các phần của trang sản phẩm, ghép trong `ProductView.tsx` |
+| `components/layout/` | Đầu trang, menu danh mục, chân trang: nằm trong layout nên có ở mọi trang |
+| `components/Icon.tsx`, `lib/icons.ts` | Icon SVG của prototype |
+| `lib/navigation.ts` | Cây danh mục và các link cố định. Đổi tên hay thứ tự danh mục thì sửa ở đây |
+| `lib/contact.ts` | Điện thoại, email, tên công ty |
+| `lib/description.ts`, `lib/price.ts` | Ảnh trong mô tả tải khi cần; cách viết giá |
 | `lib/api.ts` | Nơi duy nhất gọi backend. Mỗi câu trả lời được giữ tối đa 1 giờ, gắn tag |
 | `lib/backend-fetch.ts` | Giới hạn 5 giây cho mỗi request tới backend, kể cả phần thân. `instrumentation.ts` đặt nó bên dưới `fetch` của Next.js |
 | `lib/page-cache.ts` | Nơi Next.js giữ trang và câu trả lời của backend (`cacheHandler`) |
@@ -51,6 +76,7 @@ Mỗi danh sách giữ tối đa 200 sản phẩm (`MAX_ITEMS`).
 Cache nằm trong bộ nhớ (tối đa 256 MB mỗi instance), không ghi ra đĩa. Khởi động lại là cache trống.
 
 - **Quá 1 giờ:** khách nhận trang cũ ngay, Next.js làm mới ở phía sau. Backend lỗi hoặc treo quá 5 giây thì giữ trang cũ.
+- **Không lấy được sản phẩm liên quan:** trang vẫn hiện, thiếu khối đó, và chỉ được giữ 1 phút thay vì 1 giờ.
 - **Khi tag hết hạn** (`POST /internal/revalidate`): trang và câu trả lời có tag đó bị bỏ, kể cả khi chúng được đọc trước thay đổi mà lưu sau. Request đang chờ backend có tag đó được gửi lại, vẫn trong 5 giây ban đầu. Nếu trang liên quan đang được làm mới, câu trả lời `204` chờ việc đó xong, tối đa 8 giây; quá thì trả `503` để worker gửi lại.
 - Dùng `expireTags` của `lib/page-cache.ts`, không dùng `revalidateTag` của Next.js: hàm đó không chờ như trên.
 - Next.js tự nạp `lib/page-cache.ts`, không qua bản build. File này phải có mặt khi chạy `next start`, và chỉ được import kiểu.

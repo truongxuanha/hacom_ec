@@ -1,4 +1,5 @@
 import "server-only";
+import { unstable_cache } from "next/cache";
 import { cache } from "react";
 import type { components } from "@oks/api-client";
 import type { BackendRequestInit } from "./backend-fetch";
@@ -14,6 +15,7 @@ export type ProductCard = Schemas["ProductCardResponse"];
 export type Route = Schemas["RouteResponse"] & { type: "PRODUCT" };
 
 const HOUR = 3600;
+const MINUTE = 60;
 
 /**
  * Asks the backend. The time limit is in lib/backend-fetch.ts, below the cache of Next.js. Each reader below is wrapped
@@ -60,10 +62,25 @@ const readRelated = cache((slug: string, id: string, categoryId: string) =>
   read<ProductCard[]>(`/api/v1/products/${slug}/related`, [productTag(id), categoryTag(categoryId)]),
 );
 
-/** Up to 5 products of the same primary category. Throws like the others: the page decides to do without. */
+/**
+ * Up to 5 products of the same primary category. Throws like the others: a page that does without them calls
+ * `refreshSoon`.
+ */
 export async function getRelatedProducts(
   product: Pick<Product, "id" | "slug" | "primaryCategoryId">,
 ): Promise<ProductCard[]> {
   if (product.primaryCategoryId === null) return [];
   return (await readRelated(product.slug, product.id, product.primaryCategoryId)) ?? [];
+}
+
+/**
+ * Lets the page that is being rendered live for a minute instead of an hour, because something is missing from it.
+ * Next.js gives a page the shortest lifetime among all that was read for it, so this reads something short-lived.
+ */
+export async function refreshSoon(product: Pick<Product, "id">): Promise<void> {
+  const readNothing = unstable_cache(async () => null, ["incomplete-page", product.id], {
+    revalidate: MINUTE,
+    tags: [productTag(product.id)],
+  });
+  await readNothing();
 }

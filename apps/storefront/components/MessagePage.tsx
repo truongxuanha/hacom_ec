@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
+import { MAIN_ID } from "./main-id";
 
 /** A page that only has something to say, in the box the prototype shows for a list without products. */
 export function MessagePage({ title, text, children }: { title: string; text: string; children: ReactNode }) {
   return (
-    <main className="mx-auto w-page py-[26px]">
+    <main id={MAIN_ID} tabIndex={-1} className="mx-auto w-page py-[26px]">
       <div className="rounded-panel border bg-white px-5 py-10 text-center">
         <h1 className="mb-2.5 text-25">{title}</h1>
         <p className="mb-4 text-muted">{text}</p>

@@ -26,7 +26,7 @@ beforeAll(async () => {
   };
   // The first build has no setting at all, the second every one: neither needs them, neither may give them away.
   await build({});
-  await build(settings);
+  await build(settings, { incompletePage: 1 });
   expect(api.takeRequests()).toEqual([]);
   site = await start(settings);
 });
@@ -43,6 +43,7 @@ beforeEach(() => {
 
 afterEach(() => {
   api.mode = "answering";
+  api.failingPaths.clear();
 });
 
 const get = (path: string) => fetch(`${site.origin}${path}`, { redirect: "manual" });
@@ -115,6 +116,48 @@ describe("a page", () => {
     await revalidate([`slug:${slug}`]);
     const moved = await get(`/${slug}`);
     expect([moved.status, moved.headers.get("Location")]).toEqual([308, `/${slug}-new`]);
+  });
+});
+
+describe("a page whose related products fail", () => {
+  const RELATED = "Sản phẩm liên quan";
+
+  it("does without them, and has them again soon after the backend recovered", async () => {
+    const categoryId = id(902);
+    api.add(slug, { id: id(count), name: "Page", categoryId });
+    api.add(`${slug}-sibling`, { id: id(500 + count), name: "Sibling", categoryId });
+    api.failingPaths.add(`/api/v1/products/${slug}/related`);
+
+    const incomplete = await get(`/${slug}`);
+    expect(incomplete.status).toBe(200);
+    expect(incomplete.headers.get("Cache-Control")).toMatch(/s-maxage=1,/);
+    const html = await incomplete.text();
+    expect(html).toContain("Page");
+    expect(html).not.toContain(RELATED);
+
+    api.failingPaths.clear();
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    // Gets the old page and starts the refresh.
+    await get(`/${slug}`);
+    await expect.poll(async () => (await get(`/${slug}`)).text()).toContain("Sibling");
+    const complete = await get(`/${slug}`);
+    expect(complete.headers.get("Cache-Control")).toMatch(/s-maxage=3600/);
+    // Only what had failed was asked for again.
+    expect(paths().filter((path) => !path.endsWith("/related"))).toEqual([
+      `/api/v1/routes/${slug}`,
+      `/api/v1/products/${slug}`,
+    ]);
+  });
+
+  it("does not hold up a tag", async () => {
+    api.add(slug, { id: id(count), name: "First name", categoryId: CATEGORY });
+    api.failingPaths.add(`/api/v1/products/${slug}/related`);
+    await get(`/${slug}`);
+    api.failingPaths.clear();
+
+    api.add(slug, { id: id(count), name: "Second name", categoryId: CATEGORY });
+    expect((await revalidate([`product:${id(count)}`])).status).toBe(204);
+    expect(await (await get(`/${slug}`)).text()).toContain("Second name");
   });
 });
 

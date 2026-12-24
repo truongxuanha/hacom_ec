@@ -1,10 +1,15 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import type { components } from "@oks/api-client";
 
-export interface FakeProduct {
+type Schemas = components["schemas"];
+type ProductResponse = Schemas["ProductResponse"];
+
+/** What a test says about a product. Whatever it leaves out is missing from the product too. */
+export interface FakeProduct extends Partial<Omit<ProductResponse, "slug" | "primaryCategoryId">> {
   id: string;
   name: string;
-  categoryId: string;
+  categoryId: string | null;
 }
 
 /** A backend that answers the three reads of the storefront from what the test put into it, and writes them down. */
@@ -18,6 +23,8 @@ export class FakeApi {
    * `stalling` sends the headers and half of the body.
    */
   mode: "answering" | "failing" | "silent" | "stalling" = "answering";
+  /** Paths that are answered with 503 while the rest works. */
+  readonly failingPaths = new Set<string>();
   /** For each request whose connection was closed before it had its answer: how long it had been open, in ms. */
   readonly givenUp: number[] = [];
   /** Requests that have no complete answer yet. */
@@ -40,9 +47,10 @@ export class FakeApi {
       });
       if (this.mode === "silent") return;
       // Made now, sent later: a held answer carries what was true when it was asked for.
-      const body = this.mode === "failing" ? undefined : this.answer(path);
+      const isFailing = this.mode === "failing" || this.failingPaths.has(path);
+      const body = isFailing ? undefined : this.answer(path);
       const text = JSON.stringify(body ?? {});
-      response.writeHead(this.mode === "failing" ? 503 : body === undefined ? 404 : 200, {
+      response.writeHead(isFailing ? 503 : body === undefined ? 404 : 200, {
         "Content-Type": "application/json",
       });
       if (this.mode === "stalling") {
@@ -91,10 +99,47 @@ export class FakeApi {
     const product = this.products.get(slug);
     if (product === undefined) return undefined;
     if (related) {
-      return [...this.products.values()]
-        .filter((other) => other.categoryId === product.categoryId && other.id !== product.id)
-        .map(({ id, name }) => ({ id, name }));
+      if (product.categoryId === null) return [];
+      return [...this.products]
+        .filter(([, other]) => other.categoryId === product.categoryId && other.id !== product.id)
+        .slice(0, 5)
+        .map(([otherSlug, other]) => cardOf(otherSlug, other));
     }
-    return { id: product.id, slug, name: product.name, primaryCategoryId: product.categoryId };
+    return pageOf(slug, product);
   }
+}
+
+function pageOf(slug: string, { categoryId, ...product }: FakeProduct): ProductResponse {
+  return {
+    slug,
+    primaryCategoryId: categoryId,
+    brand: null,
+    breadcrumb: [],
+    descriptionHtml: null,
+    documents: [],
+    media: [],
+    seoDescription: null,
+    seoTitle: null,
+    specifications: [],
+    summary: null,
+    // A product has at least one variant. Its id only has to be a UUID of its own.
+    variants: [{ id: product.id.replace("-7abc-", "-7abd-"), name: null, price: null, sku: null }],
+    ...product,
+  };
+}
+
+function cardOf(slug: string, product: FakeProduct): Schemas["ProductCardResponse"] {
+  const { id, name, brand, media, variants } = pageOf(slug, product);
+  const [variant] = variants;
+  if (variant === undefined) throw new Error(`${slug} has no variant`);
+  return {
+    id,
+    slug,
+    name,
+    brandName: brand?.name ?? null,
+    image: media[0] ?? null,
+    price: variant.price,
+    sku: variant.sku,
+    variantId: variant.id,
+  };
 }

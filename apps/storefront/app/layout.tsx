@@ -1,5 +1,8 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
+import { Footer } from "@/components/layout/Footer";
+import { Header } from "@/components/layout/Header";
+import { MAIN_ID } from "@/components/main-id";
 import "./globals.css";
 
 /**
@@ -10,8 +13,19 @@ export const metadata: Metadata = { title: "OKS Việt Nam — Thiết bị côn
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="vi">
-      <body>{children}</body>
+    // The attribute tells Next.js that globals.css has smooth scrolling, which it turns off while it changes the page.
+    <html lang="vi" data-scroll-behavior="smooth">
+      <body>
+        <a
+          className="fixed top-2 left-2 z-50 -translate-y-20 rounded-control bg-white px-4 py-2 text-14 font-bold text-brand shadow-menu focus:translate-y-0"
+          href={`#${MAIN_ID}`}
+        >
+          Đến nội dung chính
+        </a>
+        <Header />
+        {children}
+        <Footer />
+      </body>
     </html>
   );
 }

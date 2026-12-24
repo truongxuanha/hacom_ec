@@ -1,0 +1,292 @@
+import type { Page } from "@playwright/test";
+import { BARE, COMPLETE, expect, id, LONG, test } from "./stub-api";
+
+/** Pages stay cached for the whole run, so each test has a slug of its own. */
+let slug: string;
+
+test.beforeEach(({ api }, { testId }) => {
+  slug = `p-${testId}`;
+  api.products.clear();
+  api.routes.clear();
+  api.failingPaths.clear();
+  api.mode = "answering";
+  api.takeRequests();
+});
+
+const main = (page: Page) => page.getByRole("main");
+const breadcrumb = (page: Page) => page.getByRole("navigation", { name: "Đường dẫn" });
+const specifications = (page: Page) => page.locator("#thong-so");
+
+test.describe("without JavaScript", () => {
+  test.use({ javaScriptEnabled: false });
+
+  test("a product with everything can be read, and every link is one", async ({ page, api }) => {
+    api.add(slug, COMPLETE);
+    api.add("san-pham-khac", { id: id(50), name: "Sản phẩm khác", categoryId: COMPLETE.categoryId });
+    await page.goto(`/${slug}`);
+
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText([COMPLETE.name]);
+    await expect(breadcrumb(page).getByRole("link")).toHaveText([
+      "Trang chủ",
+      "Sản phẩm",
+      ...COMPLETE.breadcrumb!.map(({ name }) => name),
+    ]);
+    await expect(breadcrumb(page).getByRole("link").last()).toHaveAttribute("href", `/${COMPLETE.breadcrumb![1]!.slug}`);
+    await expect(breadcrumb(page).locator('[aria-current="page"]')).toHaveText(COMPLETE.name);
+
+    await expect(main(page).getByText("Mã sản phẩm: MSK060C-0300")).toBeVisible();
+    await expect(main(page).getByText("Dòng tóm tắt thứ nhất.")).toBeVisible();
+    await expect(main(page).getByText("1.250.000 ₫")).toBeVisible();
+    await expect(main(page).locator("strong", { hasText: "Liên hệ báo giá" })).toHaveCount(0);
+
+    const description = page.locator("#mo-ta");
+    await expect(description.getByRole("heading")).toHaveText(["Mô tả sản phẩm", "Giới thiệu", "Đặc điểm", "Ghi chú"]);
+    await expect(description.locator("sup")).toHaveText("-3");
+    await expect(description.getByRole("link", { name: "Liên kết ngoài" })).toHaveAttribute("href", "https://example.com/x");
+
+    await expect(specifications(page).getByRole("term")).toHaveText([
+      "Mã sản phẩm",
+      "Thương hiệu",
+      "Danh mục",
+      "Điện áp",
+      "Công suất",
+    ]);
+    await expect(specifications(page).getByRole("definition")).toHaveText([
+      "MSK060C-0300",
+      "Bosch Rexroth",
+      COMPLETE.breadcrumb![1]!.name,
+      "220 V",
+      "750 W",
+    ]);
+    await expect(specifications(page).getByText("Thông số chi tiết sẽ được bổ sung")).toHaveCount(0);
+
+    const document = page.locator("#tai-lieu").getByRole("link");
+    await expect(document).toContainText("Hướng dẫn lắp đặt");
+    await expect(document).toHaveAttribute("href", "https://example.com/huong-dan.pdf");
+
+    const related = page.getByRole("region", { name: "Sản phẩm liên quan" });
+    await expect(related.getByRole("link", { name: "Sản phẩm khác", exact: true })).toHaveAttribute("href", "/san-pham-khac");
+    await expect(related.getByRole("link", { name: "Xem cùng danh mục" })).toHaveAttribute(
+      "href",
+      `/${COMPLETE.breadcrumb![1]!.slug}`,
+    );
+  });
+
+  test("the category menu opens, and so does a group in it", async ({ page, api }) => {
+    api.add(slug, BARE);
+    await page.goto(`/${slug}`);
+    const child = page.getByRole("link", { name: "Dụng cụ dùng Điện" });
+    await expect(child).toBeHidden();
+    await page.getByRole("button", { name: "Danh mục sản phẩm" }).click();
+    await page.getByText("Dụng cụ Cơ & Điện (Tools)").locator("visible=true").first().click();
+    await expect(child).toBeVisible();
+    await expect(child).toHaveAttribute("href", "/dung-cu-dung-dien");
+    await expect(page.getByRole("link", { name: "Xem tất cả Dụng cụ Cơ & Điện (Tools)" })).toHaveAttribute(
+      "href",
+      "/dung-cu-co-dien-tools",
+    );
+  });
+
+  test("the search box is a form that leads to the search page", async ({ page, api, errors }) => {
+    api.add(slug, BARE);
+    await page.goto(`/${slug}`);
+    await page.getByRole("searchbox", { name: "Tìm kiếm thiết bị" }).fill("vòng bi");
+    await page.getByRole("button", { name: "Tìm kiếm" }).click();
+    await expect(page).toHaveURL(/\/search\?q=v%C3%B2ng\+bi$/);
+    // There is no such page yet, which the browser reports.
+    expect(errors.splice(0)).toEqual([expect.stringContaining("404")]);
+  });
+});
+
+test.describe("what is missing leaves no trace", () => {
+  test("a product that only has a name", async ({ page, api }) => {
+    api.add(slug, BARE);
+    await page.goto(`/${slug}`);
+
+    await expect(breadcrumb(page)).toHaveText(`Trang chủSản phẩm${BARE.name}`);
+    await expect(main(page).getByText("Mã sản phẩm")).toHaveCount(0);
+    await expect(main(page).getByRole("button", { name: "Sao chép" })).toHaveCount(0);
+    await expect(main(page).getByText("Thương hiệu")).toHaveCount(0);
+    await expect(main(page).getByText("Danh mục")).toHaveCount(0);
+    await expect(specifications(page).getByRole("term")).toHaveCount(0);
+    await expect(specifications(page)).toContainText("Thông số chi tiết sẽ được bổ sung khi có dữ liệu đã xác minh.");
+    await expect(page.locator("#mo-ta")).toContainText("Thông tin chi tiết đang được cập nhật.");
+    await expect(main(page).locator("strong", { hasText: "Liên hệ báo giá" })).toBeVisible();
+
+    const jump = page.getByRole("navigation", { name: "Nội dung chi tiết" });
+    await expect(jump.getByRole("link")).toHaveText(["Mô tả sản phẩm", "Thông số kỹ thuật"]);
+    await expect(page.locator("#tai-lieu, #san-pham-lien-quan")).toHaveCount(0);
+    // Nothing to enlarge.
+    await expect(main(page).getByRole("button", { name: /Phóng to ảnh/ })).toHaveCount(0);
+    expect(await main(page).innerText()).not.toMatch(/null|undefined|NaN/);
+  });
+
+  const without = (key: string, change: Partial<typeof COMPLETE>, terms: string[]) =>
+    test(`no ${key}`, async ({ page, api }) => {
+      api.add(slug, { ...COMPLETE, ...change });
+      await page.goto(`/${slug}`);
+      await expect(specifications(page).getByRole("term")).toHaveText([...terms, "Điện áp", "Công suất"]);
+      await expect(main(page).getByRole("button", { name: "Sao chép" })).toHaveCount(key === "SKU" ? 0 : 1);
+      await expect(main(page).getByText("Bosch Rexroth", { exact: true })).toHaveCount(key === "brand" ? 0 : 2);
+      await expect(breadcrumb(page).getByRole("link")).toHaveCount(key === "category" ? 2 : 4);
+    });
+  without("brand", { brand: null }, ["Mã sản phẩm", "Danh mục"]);
+  without("SKU", { variants: [{ ...COMPLETE.variants![0]!, sku: null }] }, ["Thương hiệu", "Danh mục"]);
+  without("category", { categoryId: null, breadcrumb: [] }, ["Mã sản phẩm", "Thương hiệu"]);
+
+  test("the frame without a picture is as large as the one with a picture", async ({ page, api }) => {
+    const frame = page.locator("[data-frame]").first();
+    api.add(slug, COMPLETE);
+    api.add(`${slug}-2`, { ...COMPLETE, media: [] });
+    await page.goto(`/${slug}`);
+    const box = await frame.boundingBox();
+    await page.goto(`/${slug}-2`);
+    expect(await frame.boundingBox()).toEqual(box);
+    await expect(frame.getByRole("img")).toHaveAttribute("src", "/assets/logo.jpg");
+  });
+});
+
+test("one h1, no heading level left out, landmarks and a way past the header", async ({ page, api }) => {
+  api.add(slug, COMPLETE);
+  api.add("san-pham-khac", { id: id(50), name: "Sản phẩm khác", categoryId: COMPLETE.categoryId });
+  await page.goto(`/${slug}`);
+  const levels = await page.getByRole("heading").evaluateAll((all) => all.map(({ tagName }) => Number(tagName[1])));
+  expect(levels.filter((level) => level === 1)).toHaveLength(1);
+  expect(levels[0]).toBe(1);
+  for (const [i, level] of levels.entries()) if (i > 0) expect(level - levels[i - 1]!).toBeLessThanOrEqual(1);
+  for (const landmark of ["banner", "main", "contentinfo", "search"] as const) {
+    await expect(page.getByRole(landmark)).toHaveCount(1);
+  }
+
+  await page.keyboard.press("Tab");
+  const skip = page.getByRole("link", { name: "Đến nội dung chính" });
+  await expect(skip).toBeFocused();
+  await expect(skip).toBeInViewport();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await expect(breadcrumb(page).getByRole("link").first()).toBeFocused();
+});
+
+test("the category menu works with the keyboard", async ({ page, api }) => {
+  api.add(slug, BARE);
+  await page.goto(`/${slug}`);
+  const button = page.getByRole("button", { name: "Danh mục sản phẩm" });
+  await button.focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await expect(page.locator("summary").first()).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("link", { name: "Xem tất cả Thiết bị Điện & Tự động hóa" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("summary").first()).toBeHidden();
+  await expect(button).toBeFocused();
+});
+
+test("pictures: the main one first, the rest when they are needed, all with a text", async ({ page, api }) => {
+  api.add(slug, COMPLETE);
+  api.add("san-pham-khac", {
+    id: id(50),
+    name: "Sản phẩm khác",
+    categoryId: COMPLETE.categoryId,
+    media: [{ url: "https://cdn.example/khac.jpg", alt: null, width: null, height: null }],
+  });
+  await page.goto(`/${slug}`);
+  const picture = main(page).getByRole("img", { name: "Động cơ nhìn từ bên trái" });
+  await expect(picture).toHaveAttribute("src", "https://cdn.example/servo.jpg");
+  await expect(picture).toHaveAttribute("fetchpriority", "high");
+  await expect(picture).not.toHaveAttribute("loading", "lazy");
+  await expect(picture).toHaveAttribute("width", "800");
+  await expect(main(page).getByRole("img", { name: "Sản phẩm khác" })).toHaveAttribute("loading", "lazy");
+  await expect(main(page).getByRole("img", { name: "Ảnh trong mô tả" })).toHaveAttribute("loading", "lazy");
+});
+
+for (const width of [320, 390, 768, 1440]) {
+  test(`nothing is wider than a screen of ${width} px, and a wide table scrolls by itself`, async ({ page, api }) => {
+    await page.setViewportSize({ width, height: 800 });
+    api.add(slug, LONG);
+    api.add(`${slug}-2`, COMPLETE);
+    await page.goto(`/${slug}`);
+    const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(await overflow()).toBe(0);
+    const table = await page.locator("#mo-ta table").evaluate((element) => ({
+      isScrollable: element.scrollWidth > element.clientWidth && getComputedStyle(element).overflowX === "auto",
+      inside: element.getBoundingClientRect().right <= element.parentElement!.getBoundingClientRect().right + 1,
+    }));
+    expect(table.inside).toBe(true);
+    if (width < 1000) expect(table.isScrollable).toBe(true);
+    await page.goto(`/${slug}-2`);
+    expect(await overflow()).toBe(0);
+  });
+}
+
+test("HTML in a description that got past the backend's checks stays inside a text", async ({ page, api }) => {
+  api.add(slug, {
+    ...BARE,
+    // jsoup leaves "<" in attributes as it is.
+    descriptionHtml: '<p><img src="https://cdn.example/a.jpg" alt="<img src=x onerror=document.title=1>"></p>',
+  });
+  await page.goto(`/${slug}`);
+  await expect(page.locator("#mo-ta img")).toHaveCount(1);
+  await expect(page.locator("#mo-ta img")).not.toHaveAttribute("onerror");
+});
+
+test("an unknown slug is 404, a former one leads to the current one in a single step", async ({ page, api, errors }) => {
+  const missing = await page.goto(`/${slug}`);
+  expect(missing?.status()).toBe(404);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Không tìm thấy trang");
+  await expect(page.getByRole("banner")).toBeVisible();
+  // The browser reports the status itself.
+  expect(errors.splice(0)).toEqual([expect.stringContaining("404")]);
+
+  api.add(`${slug}-new`, COMPLETE);
+  api.routes.set(`${slug}-old`, { type: "PRODUCT", id: COMPLETE.id, slug: `${slug}-new`, moved: true });
+  const page2 = await page.goto(`/${slug}-old`);
+  expect(page2?.status()).toBe(200);
+  const first = page2?.request().redirectedFrom();
+  expect((await first?.response())?.status()).toBe(308);
+  expect(first?.redirectedFrom()).toBeNull();
+  await expect(page).toHaveURL(new RegExp(`/${slug}-new$`));
+});
+
+test("a failing backend gives 500 with a phone number, and the page once it is back", async ({ page, api, errors }) => {
+  api.add(slug, COMPLETE);
+  api.mode = "failing";
+  const failed = await page.goto(`/${slug}`);
+  expect(failed?.status()).toBe(500);
+  expect(failed?.headers()["cache-control"]).toContain("no-store");
+  await expect(main(page).getByRole("link", { name: "0912 371 688" })).toBeVisible();
+  expect(errors.splice(0).length).toBeGreaterThan(0);
+
+  api.mode = "answering";
+  await page.getByRole("button", { name: "Thử lại" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(COMPLETE.name);
+});
+
+test("a second visit comes from the cache, a change is there with the next one", async ({ page, api, site }) => {
+  const missing = await fetch(`${site.origin}/${slug}`);
+  expect(missing.status).toBe(404);
+
+  // Created after someone had asked for it.
+  api.add(slug, COMPLETE);
+  expect(await site.revalidate(`slug:${slug}`)).toBe(204);
+  expect((await page.goto(`/${slug}`))?.status()).toBe(200);
+  api.takeRequests();
+  expect((await page.goto(`/${slug}`))?.headers()["x-nextjs-cache"]).toBe("HIT");
+  expect(api.takeRequests()).toEqual([]);
+
+  api.add(slug, { ...COMPLETE, name: "Tên đã sửa" });
+  expect(await site.revalidate(`product:${COMPLETE.id}`)).toBe(204);
+  await page.goto(`/${slug}`);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Tên đã sửa");
+});
+
+test("related products that fail take only their block with them", async ({ page, api }) => {
+  api.add(slug, COMPLETE);
+  api.add("san-pham-khac", { id: id(50), name: "Sản phẩm khác", categoryId: COMPLETE.categoryId });
+  api.failingPaths.add(`/api/v1/products/${slug}/related`);
+  expect((await page.goto(`/${slug}`))?.status()).toBe(200);
+  await expect(page.locator("#mo-ta")).toBeVisible();
+  await expect(page.locator("#san-pham-lien-quan")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Sản phẩm liên quan" })).toHaveCount(0);
+});

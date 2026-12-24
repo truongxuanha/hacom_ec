@@ -250,16 +250,16 @@ export default async function SlugPage({ params }: Props) {
 }
 ```
 
-- [ ] **Bước 1: Test Playwright** với API giả, trên bản build production:
+- [x] **Bước 1: Test Playwright** với API giả, trên bản build production:
   - Tắt JavaScript: có `h1`, mô tả, thông số, breadcrumb, link sản phẩm liên quan.
   - Slug lạ 404; slug cũ 308 đúng một bước. Backend lỗi khi chưa có cache trả 500 và không cache.
   - Lượt hai có `x-nextjs-cache: HIT`, API giả không nhận thêm request.
   - Sau khi gọi `/internal/revalidate`, request kế tiếp có nội dung mới. Sản phẩm vừa tạo với slug từng 404 hiện ngay.
   - Mọi biến thể thiếu dữ liệu ở spec 8.3.
-- [ ] **Bước 2: Chuyển component** từ prototype, giữ cấu trúc thẻ, thay class bằng utility Tailwind, đổi `<button>` điều hướng thành link. Mỗi component xong thì so ảnh với prototype ở 390, 768 và 1440 px, kể cả trạng thái hover và focus, rồi mới sang component kế tiếp. Prototype có nhiều lớp CSS ghi đè nhau: lấy giá trị từ computed style của trình duyệt, không đọc từ file CSS.
-- [ ] **Bước 3: `lib/navigation.ts`** đúng cây danh mục Sapo ở spec 8.6. Test kiểm mọi link trong menu có trong `docs/baseline/url-inventory.csv`.
-- [ ] **Bước 4: Mô tả HTML** đặt trong một lớp riêng viết tay ở `globals.css`, vì HTML này không gắn utility được. Bổ sung CSS cho bảng (bọc cuộn ngang trên mobile), ảnh và `h4`, vì prototype chưa có.
-- [ ] **Bước 5: Chạy test, commit** `feat(storefront): server-rendered product page`.
+- [x] **Bước 2: Chuyển component** từ prototype, giữ cấu trúc thẻ, thay class bằng utility Tailwind, đổi `<button>` điều hướng thành link. Mỗi component xong thì so ảnh với prototype ở 390, 768 và 1440 px, kể cả trạng thái hover và focus, rồi mới sang component kế tiếp. Prototype có nhiều lớp CSS ghi đè nhau: lấy giá trị từ computed style của trình duyệt, không đọc từ file CSS.
+- [x] **Bước 3: `lib/navigation.ts`** đúng cây danh mục Sapo ở spec 8.6. Test kiểm mọi link trong menu có trong `docs/baseline/url-inventory.csv`.
+- [x] **Bước 4: Mô tả HTML** đặt trong một lớp riêng viết tay ở `globals.css`, vì HTML này không gắn utility được. Bổ sung CSS cho bảng (bọc cuộn ngang trên mobile), ảnh và `h4`, vì prototype chưa có.
+- [x] **Bước 5: Chạy test, commit** `feat(storefront): server-rendered product page`.
 
 ## Task 10: Phần tương tác
 
