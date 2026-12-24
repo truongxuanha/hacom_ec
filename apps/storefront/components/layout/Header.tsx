@@ -65,7 +65,7 @@ export function Header() {
             <BasketButton className={headAction}>
               <span className="relative h-[28.5px]">
                 <Icon name="list" className={headIcon} />
-                <BasketCount className="absolute -top-2 left-3.5" />
+                <BasketCount className="absolute -top-2 -right-[7px]" />
               </span>
               <HeadText title="Yêu cầu báo giá" text="Danh sách của bạn" />
             </BasketButton>

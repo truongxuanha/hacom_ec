@@ -60,6 +60,7 @@ Server kiểm các biến khi khởi động; thiếu hoặc sai thì dừng nga
 | `components/ui/` | Component dùng chung, xem bên dưới |
 | `components/product/` | Các phần của trang sản phẩm, ghép trong `ProductView.tsx` |
 | `components/layout/` | Đầu trang, menu danh mục, chân trang: nằm trong layout nên có ở mọi trang |
+| `components/overlay/` | Hộp danh sách báo giá và hộp liên hệ, nằm trong layout. Mở từ bất cứ đâu bằng `openOverlay` của `lib/overlay.ts`; sang trang khác thì tự đóng |
 | `components/layout/HistoryGuard.tsx` | Tải lại trang khi khách bấm Back về một link `#...` mà Next.js bỏ qua, để nội dung khớp với địa chỉ |
 | `components/Icon.tsx`, `lib/icons.ts` | Icon SVG của prototype |
 | `lib/navigation.ts` | Cây danh mục và các link cố định. Đổi tên hay thứ tự danh mục thì sửa ở đây |
@@ -72,10 +73,18 @@ Server kiểm các biến khi khởi động; thiếu hoặc sai thì dừng nga
 | `lib/env.ts` | Biến môi trường, chỉ dùng ở server |
 | `app/internal/revalidate` | Backend gọi sau khi dữ liệu đổi, để bỏ cache theo tag |
 | `lib/basket.ts`, `lib/saved.ts` | Danh sách báo giá và sản phẩm đã lưu, giữ trong `localStorage`, đồng bộ giữa các tab |
+| `lib/toast.ts` | `notify("…")` hiện một thông báo ngắn cho khách |
+| `lib/shared-value.ts` | Giá trị dùng chung giữa các component, mất khi tải lại trang. `toast` và `overlay` dùng nó |
 
 Đổi trường của một dòng trong `localStorage` thì tăng `version` trong file tương ứng; dữ liệu cũ của khách sẽ bị bỏ.
 
-Mỗi danh sách giữ tối đa 200 sản phẩm (`MAX_ITEMS`).
+Mỗi danh sách giữ tối đa 200 sản phẩm (`MAX_ITEMS`), mỗi sản phẩm tối đa 9.999 (`MAX_QUANTITY`). `addToBasket` và `toggleSaved` trả về kết quả, và nơi gọi phải báo cho khách:
+
+- `stored`: đã lưu.
+- `temporary`: trình duyệt không cho lưu, danh sách mất khi tải lại trang.
+- `full`: đã đủ 200 sản phẩm, không có gì thay đổi.
+
+`describeOutcome` trong `lib/list-texts.ts` viết sẵn câu báo. Số trên đầu trang là tổng số lượng, không phải số dòng; quá 999 thì hiện `999+`.
 
 ## Cache
 
@@ -101,12 +110,16 @@ Có sẵn gì trong `components/ui/`, dùng khi nào:
 | `Input`, `Textarea`, `Select` | Ô nhập, trong hoặc ngoài `Field` | `Input variant="bare"` khi khung bên ngoài đã hiện viền và focus |
 | `QuantityInput` | Số lượng từ 1 đến `MAX_QUANTITY` | `size`: `page` (trang sản phẩm), `row` (dòng trong giỏ) |
 | `Dialog` | Hộp thoại. Nội dung vẫn được render khi hộp đóng, để giữ chữ đã gõ; thứ nặng như ảnh lớn thì chỉ render khi mở: `{open && <img … />}` | `size`: `form`, `picture` |
+| `Toast` | Đã có sẵn trong layout và trong mỗi `Dialog` đang mở; chỉ cần gọi `notify` | |
 | `Panel` | Khung trắng có viền | `as`, `radius` |
 | `Badge` | Nhãn nhỏ | `variant`: `brand`, `count`, `picture` |
 
 - `className` truyền vào chỉ để đặt vị trí (cột, lề, `absolute`), trừ `variant="bare"`. Cần dáng khác thì thêm `variant` hoặc `size` trong component, không ghi đè bằng `!`.
 - ESLint báo lỗi khi dùng thẳng `<button>`, `<input>`, `<select>`, `<textarea>`, `<dialog>` ngoài `components/ui/`.
-- `QuantityInput` và `Dialog` là client component. Các component còn lại dùng được ở cả server và client.
+- `IconButton` có `aria-pressed` thì hiện dáng "đang bật" (tim đã lưu), ở `outline` và `floating`.
+- Khách gõ quá `MAX_QUANTITY` thì `QuantityInput` tự báo khi rời ô. `onChange` phải đổi `value` ngay; đổi trễ (`startTransition`, chờ server) thì mất chữ đang gõ.
+- Không đặt `transform` lên `Dialog`, kể cả trong animation: thông báo bên trong sẽ lệch chỗ.
+- `QuantityInput`, `Dialog` và `Toast` là client component. Các component còn lại dùng được ở cả server và client.
 
 ## Token Tailwind
 
@@ -122,14 +135,14 @@ Khai trong `@theme` của `app/globals.css`, giá trị lấy từ computed styl
 | Nút phụ | `outline`, `outline-soft`, `outline-line` | Chữ; nền và viền khi rê chuột |
 | Thanh trên, chân trang | `topbar`, `topbar-ink`, `footer`, `footer-ink`, `footer-*` | Nền và chữ; tiêu đề, chữ phụ, đường kẻ ở chân trang |
 | Đầu trang | `company`, `slogan`, `search-*`, `menu-*` | Tên cạnh logo; ô tìm kiếm; menu danh mục |
-| Form, hộp thoại | `field-line`, `placeholder`, `hint`, `danger`, `control-hover`, `quantity*`, `backdrop`, `close*` | Ô nhập và chữ quanh nó; ô số lượng; nền mờ và nút đóng |
+| Form, hộp thoại | `field-line`, `placeholder`, `hint`, `danger`, `control-hover`, `quantity*`, `backdrop`, `close*`, `notice*`, `toast`, `saved*` | Ô nhập và chữ quanh nó; ô số lượng; nền mờ và nút đóng; khung liên hệ; thông báo; nút lưu đang bật |
 | Thẻ sản phẩm | `card-*`, `floating-*` | Từng phần của thẻ; nút lưu nổi trên ảnh |
 | Trang sản phẩm | `meta*`, `badge*`, `sku*`, `summary`, `price*`, `picture*`, `help*`, `jump-link`, `document*`, `table-*` | Tên theo phần của trang. `table-*` dùng cho cả bảng thông số và bảng trong mô tả |
 | Focus | `focus` | Viền focus, đã đặt sẵn cho link, nút và ô nhập |
 | Cỡ chữ | `text-11` … `text-25` | Tên là số px ở cỡ chữ gốc 16px. Không kèm `line-height`: mặc định kế thừa 1.6 |
 | Khoảng chữ | `tracking-control` | Chữ trong nút |
 | Bo góc | `rounded-chip` 5, `-control` 7, `-field` 9, `-panel` 11, `-card` 12 px | Nhãn nhỏ; nút; ô tìm kiếm; khung nội dung; thẻ sản phẩm |
-| Bóng | `shadow-button`, `-button-hover`, `-card`, `-menu`, `-dialog` | Nút chính; thẻ sản phẩm; menu xổ xuống; hộp thoại |
+| Bóng | `shadow-button`, `-button-hover`, `-card`, `-menu`, `-dialog`, `-toast` | Nút chính; thẻ sản phẩm; menu xổ xuống; hộp thoại; thông báo |
 | | `shadow-top-edge`, `-header`, `-search-focus`, `-support`, `-support-hover`, `-floating`, `-picture-badge` | Một nơi mỗi token, theo tên |
 | Điểm gãy | `sm` 641, `md` 901, `lg` 1001, `xl` 1151, `2xl` 1251 px | `max-sm:` đúng bằng `max-width: 640px` của prototype, tương tự với các mốc khác |
 | Bề rộng | `w-page` | Khung nội dung 1360 px, lề tự đổi theo màn hình. Đi cùng `mx-auto` |

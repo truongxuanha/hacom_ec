@@ -1,4 +1,4 @@
-import { createBrowserStore } from "./browser-store";
+import { createBrowserStore, type Outcome } from "./browser-store";
 import { parseProductReference, type ProductReference } from "./product-reference";
 import { normalizeQuantity } from "./quantity";
 
@@ -21,16 +21,28 @@ const store = createBrowserStore<BasketLine>({
 });
 
 export const useBasket = store.useItems;
+export const useIsBasketStored = store.useIsStored;
 
-/** Adds a product. When its variant is there already, the quantities add up and the other fields are renewed. */
-export function addToBasket(product: ProductReference, quantity: number): void {
+/** All products together, as the header shows it. */
+export function countPieces(lines: readonly BasketLine[]): number {
+  return lines.reduce((sum, { quantity }) => sum + quantity, 0);
+}
+
+/**
+ * Adds a product. When its variant is there already, the quantities add up and the other fields are renewed.
+ *
+ * @returns what came of it, and the quantity that is wanted of the variant now: no more than MAX_QUANTITY
+ */
+export function addToBasket(product: ProductReference, quantity: number): { outcome: Outcome; quantity: number } {
   const { productId, variantId, slug, name, sku, image } = product;
-  store.update((lines) => {
+  let total = 0;
+  const outcome = store.update((lines) => {
     const present = lines.find((line) => line.variantId === variantId);
-    const total = normalizeQuantity(normalizeQuantity(quantity) + (present?.quantity ?? 0));
+    total = normalizeQuantity(normalizeQuantity(quantity) + (present?.quantity ?? 0));
     const added = { productId, variantId, slug, name, sku, image, quantity: total };
     return present ? lines.map((line) => (line === present ? added : line)) : [...lines, added];
   });
+  return { outcome, quantity: total };
 }
 
 export function setQuantity(variantId: string, quantity: number): void {

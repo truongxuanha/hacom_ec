@@ -1,0 +1,462 @@
+import type { Locator, Page } from "@playwright/test";
+import type { FakeApi } from "../tests/production/fake-api";
+import { BARE, COMPLETE, expect, id, openPage, prepare, reactIsReady, test } from "./stub-api";
+
+/** Pages stay cached for the whole run, so each test has a slug of its own. */
+let slug: string;
+
+test.beforeEach(({ api }, { testId }) => {
+  slug = `i-${testId}`;
+  api.products.clear();
+  api.routes.clear();
+  api.mode = "answering";
+});
+
+const SERVO = COMPLETE.name;
+const RELAY = "Rơ le nhiệt";
+const SENSOR = "Cảm biến tiệm cận";
+const PICTURES = [
+  { url: "https://cdn.example/servo.jpg", alt: "Động cơ nhìn từ bên trái", width: 800, height: 600 },
+  { url: "https://cdn.example/servo-2.jpg", alt: "Trục động cơ", width: 600, height: 900 },
+  { url: "https://cdn.example/servo-3.jpg", alt: null, width: null, height: null },
+];
+
+/** The product at `slug`, and two more on cards below it. */
+function addThree(api: FakeApi): void {
+  api.add(slug, { ...COMPLETE, media: PICTURES });
+  [RELAY, SENSOR].forEach((name, i) =>
+    api.add(`${slug}-${i + 2}`, { id: id(50 + i), name, categoryId: COMPLETE.categoryId }),
+  );
+}
+
+const main = (page: Page) => page.getByRole("main");
+const header = (page: Page) => page.getByRole("banner");
+const basketButton = (page: Page) => header(page).getByRole("button", { name: "Yêu cầu báo giá" });
+const count = (page: Page) => basketButton(page).locator("span span");
+const basket = (page: Page) => page.getByRole("dialog", { name: "Danh sách yêu cầu báo giá" });
+const contact = (page: Page) => page.getByRole("dialog", { name: "Tư vấn kỹ thuật & tìm nguồn hàng" });
+const line = (page: Page, name: string) => basket(page).getByRole("listitem").filter({ hasText: name });
+const request = (page: Page) => main(page).getByRole("button", { name: "Yêu cầu báo giá" });
+const add = (page: Page) => main(page).getByRole("button", { name: "Thêm vào danh sách" });
+const addCard = (page: Page, name: string) => main(page).getByRole("button", { name: `Báo giá: thêm ${name}` });
+const quantity = (page: Page) => main(page).getByRole("spinbutton", { name: "số lượng", exact: true });
+/** A message on the page itself, or in the dialog that covers it. */
+const toast = (within: Page | Locator) => within.getByRole("status").filter({ hasText: /\S/ }).last();
+const isFocusIn = (dialog: Locator) => dialog.evaluate((element) => element.contains(document.activeElement));
+
+const stored = (page: Page, key: string) =>
+  page.evaluate((name) => (JSON.parse(localStorage.getItem(name) ?? '{"items":[]}') as { items: unknown[] }).items, key);
+
+/** Fills a list of the browser before the page looks at it. */
+async function fill(page: Page, key: "oks.basket" | "oks.saved", length: number): Promise<void> {
+  const items = Array.from({ length }, (_, i) => ({
+    productId: id(1000 + i),
+    variantId: id(5000 + i),
+    slug: `co-san-${i}`,
+    name: `Có sẵn ${i}`,
+    sku: null,
+    image: null,
+    quantity: 1,
+  }));
+  await page.addInitScript(
+    ([name, text]) => {
+      if (localStorage.getItem(name) === null) localStorage.setItem(name, text);
+    },
+    [key, JSON.stringify({ version: 1, items })] as const,
+  );
+}
+
+test.describe("the list of products to be quoted", () => {
+  test("counts the pieces, survives a reload and is the same in another tab", async ({ page, context, api, errors }) => {
+    addThree(api);
+    await openPage(page, `/${slug}`);
+    const other = await context.newPage();
+    await prepare(other, errors);
+    await openPage(other, `/${slug}`);
+    await expect(count(page)).toHaveText("0");
+
+    await quantity(page).fill("3");
+    await add(page).click();
+    await expect(toast(page)).toHaveText("Đã thêm vào danh sách báo giá");
+    await expect(add(page)).toBeFocused();
+    await addCard(page, RELAY).click();
+    await addCard(page, SENSOR).click();
+    await expect(count(page)).toHaveText("5");
+    await expect(count(other)).toHaveText("5");
+    await page.reload();
+    await expect(count(page)).toHaveText("5");
+
+    await basketButton(other).click();
+    await expect(basket(other).getByRole("listitem")).toHaveCount(3);
+    await line(other, RELAY).getByRole("button", { name: "Bỏ sản phẩm" }).click();
+    await expect(count(page)).toHaveText("4");
+  });
+
+  test("opens with the product that was asked for, and can be changed", async ({ page, api }) => {
+    addThree(api);
+    await openPage(page, `/${slug}`);
+    await quantity(page).fill("2");
+    await request(page).click();
+    await expect(basket(page)).toContainText("Bạn có 2 thiết bị trong danh sách.");
+    const servo = line(page, SERVO);
+    await expect(servo.getByRole("link", { name: SERVO })).toHaveAttribute("href", `/${slug}`);
+    await expect(servo).toContainText("MSK060C-0300");
+    await expect(servo.locator("img")).toHaveAttribute("src", PICTURES[0]!.url);
+    await expect(basket(page).getByRole("link", { name: "0912 371 688" })).toHaveAttribute("href", "tel:0912371688");
+    await expect(basket(page).getByRole("link", { name: "hvhung@oks.com.vn" })).toHaveAttribute(
+      "href",
+      "mailto:hvhung@oks.com.vn",
+    );
+
+    const field = servo.getByRole("spinbutton");
+    await field.press("ControlOrMeta+a");
+    await field.press("Delete");
+    await field.pressSequentially("25");
+    await expect(basket(page)).toContainText("Bạn có 25 thiết bị");
+    await field.fill("");
+    await field.blur();
+    await expect(field).toHaveValue("1");
+
+    await servo.getByRole("button", { name: `Bỏ sản phẩm ${SERVO}` }).press("Enter");
+    await expect(basket(page)).toContainText("Chưa có sản phẩm trong danh sách.");
+    // Not lost with the button.
+    expect(await isFocusIn(basket(page))).toBe(true);
+    await expect(basket(page).getByRole("link", { name: "0912 371 688" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(basket(page)).toBeHidden();
+    await expect(request(page)).toBeFocused();
+    await expect(count(page)).toHaveText("0");
+  });
+
+  test("leads to a product and closes, and so does the Back button", async ({ page, api }) => {
+    addThree(api);
+    await openPage(page, `/${slug}`);
+    await addCard(page, RELAY).click();
+    await basketButton(page).click();
+    await line(page, RELAY).getByRole("link", { name: RELAY }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(RELAY);
+    await expect(basket(page)).toBeHidden();
+
+    // The page that is shown already.
+    await basketButton(page).click();
+    await line(page, RELAY).getByRole("link", { name: RELAY }).click();
+    await expect(basket(page)).toBeHidden();
+
+    await basketButton(page).click();
+    await expect(basket(page)).toBeVisible();
+    await page.goBack();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(SERVO);
+    await expect(basket(page)).toBeHidden();
+  });
+
+  test("opens from the foot of the page, too, and works with the keyboard alone", async ({ page, api }) => {
+    addThree(api);
+    await openPage(page, `/${slug}`);
+    await add(page).focus();
+    await page.keyboard.press("Enter");
+    await expect(count(page)).toHaveText("1");
+    const opener = page.getByRole("contentinfo").getByRole("button", { name: "Yêu cầu báo giá" });
+    await opener.focus();
+    await page.keyboard.press("Enter");
+    await expect(basket(page).getByRole("button", { name: "Đóng" })).toBeFocused();
+    for (let i = 0; i < 15; i++) {
+      await page.keyboard.press("Tab");
+      expect(await page.evaluate(() => document.activeElement!.closest("body > :not(dialog)"))).toBeNull();
+    }
+    await basket(page).getByRole("button", { name: "Tăng số lượng" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(count(page)).toHaveText("2");
+    await page.keyboard.press("Escape");
+    await expect(basket(page)).toBeHidden();
+    await expect(opener).toBeFocused();
+  });
+
+  test("takes no more than 200 products, and says so", async ({ page, api }) => {
+    addThree(api);
+    await fill(page, "oks.basket", 200);
+    await openPage(page, `/${slug}`);
+    await expect(count(page)).toHaveText("200");
+    await add(page).click();
+    await expect(toast(page)).toContainText("đã đủ 200 sản phẩm");
+    await expect(count(page)).toHaveText("200");
+
+    // The list opens all the same: this is where to make room.
+    await request(page).click();
+    await expect(toast(basket(page))).toContainText("đã đủ 200 sản phẩm");
+    await expect(basket(page).getByRole("listitem")).toHaveCount(200);
+    await line(page, "Có sẵn 7").first().getByRole("button", { name: /^Bỏ sản phẩm/ }).click();
+    await page.keyboard.press("Escape");
+    await add(page).click();
+    await expect(toast(page)).toHaveText("Đã thêm vào danh sách báo giá");
+    expect(await stored(page, "oks.basket")).toHaveLength(200);
+  });
+
+  test("says when a quantity stops at 9,999", async ({ page, api }) => {
+    addThree(api);
+    await openPage(page, `/${slug}`);
+    await quantity(page).fill("99999");
+    await quantity(page).blur();
+    await expect(quantity(page)).toHaveValue("9999");
+    await expect(toast(page)).toContainText("tối đa là 9.999");
+
+    await quantity(page).fill("6000");
+    await add(page).click();
+    await expect(toast(page)).toHaveText("Đã thêm vào danh sách báo giá");
+    await add(page).click();
+    await expect(toast(page)).toContainText("Số lượng trong danh sách là 9.999, mức tối đa");
+    // As far to the right as a count of one digit: the text begins there.
+    await expect(count(page)).toHaveText("999+");
+    const [badge, icon] = [(await count(page).boundingBox())!, (await basketButton(page).locator("svg").boundingBox())!];
+    expect(badge.x + badge.width).toBeCloseTo(icon.x + icon.width + 7, 0);
+    await basketButton(page).click();
+    await expect(line(page, SERVO).getByRole("spinbutton")).toHaveValue("9999");
+    await line(page, SERVO).getByRole("spinbutton").fill("123456");
+    await page.keyboard.press("Tab");
+    await expect(toast(basket(page))).toContainText("tối đa là 9.999");
+  });
+});
+
+test.describe("a browser that stores nothing", () => {
+  const ways = {
+    blocked: () =>
+      Object.defineProperty(window, "localStorage", {
+        get() {
+          throw new DOMException("denied", "SecurityError");
+        },
+      }),
+    full: () => {
+      Storage.prototype.setItem = () => {
+        throw new DOMException("full", "QuotaExceededError");
+      };
+    },
+  };
+  for (const [way, script] of Object.entries(ways)) {
+    test(`still has the lists while the page lasts, and says so (${way})`, async ({ page, api }) => {
+      addThree(api);
+      await page.addInitScript(script);
+      await openPage(page, `/${slug}`);
+      await add(page).click();
+      await expect(toast(page)).toContainText("Đã thêm vào danh sách báo giá");
+      await expect(toast(page)).toContainText("sẽ mất khi bạn tải lại hoặc đóng trang");
+      await expect(count(page)).toHaveText("1");
+      await basketButton(page).click();
+      await expect(line(page, SERVO)).toBeVisible();
+      await expect(basket(page).getByText("sẽ mất khi bạn tải lại hoặc đóng trang").first()).toBeVisible();
+      await page.keyboard.press("Escape");
+
+      const heart = main(page).getByRole("button", { name: `Lưu sản phẩm ${SERVO}` });
+      await heart.click();
+      await expect(heart).toHaveAttribute("aria-pressed", "true");
+      await expect(toast(page)).toContainText("Đã lưu sản phẩm");
+      await expect(toast(page)).toContainText("sẽ mất khi bạn tải lại hoặc đóng trang");
+    });
+  }
+});
+
+test.describe("a message", () => {
+  test("shows above an open dialog, at the foot of the window, and takes no focus", async ({ page, api }) => {
+    addThree(api);
+    await openPage(page, `/${slug}`);
+    await request(page).click();
+    const message = toast(basket(page));
+    await expect(message).toHaveText("Đã thêm vào danh sách báo giá");
+    await expect(basket(page).getByRole("button", { name: "Đóng" })).toBeFocused();
+    const box = async () => (await message.locator("span").boundingBox())!;
+    const window = page.viewportSize()!;
+    // It comes up from below.
+    await expect.poll(async () => Math.round((await box()).y + (await box()).height)).toBe(window.height - 28);
+    expect((await box()).x + (await box()).width / 2).toBeCloseTo(window.width / 2, 0);
+    // It goes on when the dialog is gone, and ends by itself.
+    await page.keyboard.press("Escape");
+    await expect(toast(page)).toHaveText("Đã thêm vào danh sách báo giá");
+    await expect(page.getByRole("status").filter({ hasText: /\S/ })).toHaveCount(0, { timeout: 9000 });
+  });
+});
+
+test.describe("saved products", () => {
+  test("have a heart that stays, on the page and on cards, in every tab", async ({ page, context, api, errors }) => {
+    addThree(api);
+    await openPage(page, `/${slug}`);
+    const heart = (on: Page, name: string) => main(on).getByRole("button", { name: `Lưu sản phẩm ${name}` });
+    for (const name of [SERVO, RELAY]) {
+      const outline = await heart(page, name).locator("svg").evaluate((icon) => getComputedStyle(icon).fill);
+      await expect(heart(page, name)).toHaveAttribute("aria-pressed", "false");
+      await heart(page, name).click();
+      await expect(heart(page, name)).toHaveAttribute("aria-pressed", "true");
+      await expect(toast(page)).toHaveText("Đã lưu sản phẩm");
+      // Filled, not only of another colour.
+      expect(outline).toBe("none");
+      await expect(heart(page, name).locator("svg")).not.toHaveCSS("fill", "none");
+    }
+    await page.reload();
+    await expect(heart(page, SERVO)).toHaveAttribute("aria-pressed", "true");
+    await reactIsReady(page);
+
+    const other = await context.newPage();
+    await prepare(other, errors);
+    // Its own page shows the heart that the card got.
+    await openPage(other, `/${slug}-2`);
+    await expect(heart(other, RELAY)).toHaveAttribute("aria-pressed", "true");
+    await heart(other, RELAY).click();
+    await expect(toast(other)).toHaveText("Đã bỏ lưu sản phẩm");
+    await expect(heart(page, RELAY)).toHaveAttribute("aria-pressed", "false");
+    await expect(header(page).getByRole("link", { name: "Đã lưu" })).toHaveAttribute("href", "/saved");
+  });
+
+  test("are 200 at most, which is said", async ({ page, api }) => {
+    api.add(slug, BARE);
+    await fill(page, "oks.saved", 200);
+    await openPage(page, `/${slug}`);
+    const heart = main(page).getByRole("button", { name: `Lưu sản phẩm ${BARE.name}` });
+    await heart.click();
+    await expect(toast(page)).toContainText("đã đủ 200 sản phẩm");
+    await expect(heart).toHaveAttribute("aria-pressed", "false");
+  });
+});
+
+test.describe("pictures", () => {
+  const frame = (page: Page) => page.locator("[data-frame]");
+  const strip = (page: Page) => main(page).getByRole("list", { name: "Các ảnh của sản phẩm" });
+  const small = (page: Page, name: string) => strip(page).getByRole("button", { name });
+  /** On the page, however far that is scrolled. */
+  const place = (element: Locator) =>
+    element.evaluate((it) => {
+      const { x, y, width, height } = it.getBoundingClientRect();
+      return { x, y: y + scrollY, width, height };
+    });
+  const large = (page: Page) => page.getByRole("dialog", { name: SERVO });
+
+  test("a small one takes the place of the main one, and the large one follows", async ({ page, api }) => {
+    addThree(api);
+    await openPage(page, `/${slug}`);
+    await expect(strip(page).getByRole("button")).toHaveCount(3);
+    await expect(small(page, "Ảnh 1: Động cơ nhìn từ bên trái")).toHaveAttribute("aria-current", "true");
+    // The data has no text for the third one.
+    await expect(small(page, `Ảnh 3: ${SERVO}`)).not.toHaveAttribute("aria-current");
+    for (const picture of await strip(page).locator("img").all()) await expect(picture).toHaveAttribute("loading", "lazy");
+
+    const before = await place(frame(page));
+    await small(page, "Ảnh 2: Trục động cơ").focus();
+    await page.keyboard.press("Enter");
+    await expect(frame(page).getByRole("img", { name: "Trục động cơ" })).toHaveAttribute("src", PICTURES[1]!.url);
+    await expect(small(page, "Ảnh 2: Trục động cơ")).toHaveAttribute("aria-current", "true");
+    await expect(small(page, "Ảnh 1")).not.toHaveAttribute("aria-current");
+    expect(await place(frame(page))).toEqual(before);
+
+    await expect(page.locator("dialog img")).toHaveCount(0);
+    await frame(page).focus();
+    await page.keyboard.press("Enter");
+    await expect(large(page).getByRole("img", { name: "Trục động cơ" })).toBeVisible();
+    await expect(large(page)).toContainText("Ảnh 2 / 3");
+    // It has come to its place.
+    await large(page).evaluate((dialog) => Promise.all(dialog.getAnimations().map(({ finished }) => finished)));
+    const next = large(page).getByRole("button", { name: "Ảnh sau" });
+    const box = await place(next);
+    await next.click();
+    await expect(large(page)).toContainText("Ảnh 3 / 3");
+    expect(await place(next)).toEqual(box);
+    await next.click();
+    await expect(large(page).getByRole("img", { name: "Động cơ nhìn từ bên trái" })).toBeVisible();
+    await large(page).getByRole("button", { name: "Ảnh trước" }).click();
+    await page.keyboard.press("Escape");
+    await expect(large(page)).toBeHidden();
+    await expect(frame(page)).toBeFocused();
+    await expect(small(page, "Ảnh 3")).toHaveAttribute("aria-current", "true");
+  });
+
+  test("the first one is shown when the chosen one is gone", async ({ page, api, site }) => {
+    addThree(api);
+    await openPage(page, `/${slug}`);
+    await add(page).click();
+    await small(page, "Ảnh 3").click();
+    api.add(slug, { ...COMPLETE, media: PICTURES.slice(0, 2) });
+    expect(await site.revalidate(`product:${COMPLETE.id}`)).toBe(204);
+    await basketButton(page).click();
+    await line(page, SERVO).getByRole("link", { name: SERVO }).click();
+    await expect(strip(page).getByRole("button")).toHaveCount(2);
+    await expect(frame(page).getByRole("img", { name: "Động cơ nhìn từ bên trái" })).toBeVisible();
+  });
+
+  test("a single one has no strip and nothing to go on to", async ({ page, api }) => {
+    api.add(slug, { ...COMPLETE, media: PICTURES.slice(0, 1) });
+    await openPage(page, `/${slug}`);
+    await expect(strip(page)).toHaveCount(0);
+    await frame(page).click();
+    await expect(large(page).getByRole("img")).toBeVisible();
+    await expect(large(page).getByRole("button")).toHaveCount(1);
+  });
+
+  for (const width of [320, 390, 768, 1440]) {
+    test(`a long strip scrolls by itself at ${width} px`, async ({ page, api }) => {
+      await page.setViewportSize({ width, height: 900 });
+      const media = Array.from({ length: 12 }, (_, i) => ({ ...PICTURES[0]!, alt: `Góc chụp ${i + 1}` }));
+      api.add(slug, { ...COMPLETE, media });
+      await openPage(page, `/${slug}`);
+      const last = small(page, "Ảnh 12");
+      await expect(last).not.toBeInViewport();
+      await last.focus();
+      await expect(last).toBeInViewport({ ratio: 0.99 });
+      expect(await strip(page).evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+      ).toBe(0);
+    });
+  }
+
+  test.describe("without JavaScript", () => {
+    test.use({ javaScriptEnabled: false });
+    test("the first one is there", async ({ page, api }) => {
+      addThree(api);
+      await page.goto(`/${slug}`);
+      const first = frame(page).getByRole("img", { name: "Động cơ nhìn từ bên trái" });
+      await expect(first).toBeVisible();
+      await expect(first).toHaveAttribute("fetchpriority", "high");
+    });
+  });
+});
+
+test.describe("the ways to reach OKS", () => {
+  test("open from each place, with the product where there is one", async ({ page, api }) => {
+    addThree(api);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openPage(page, `/${slug}`);
+    const openers = [
+      { button: header(page).getByRole("button", { name: "Hỗ trợ kỹ thuật" }), sku: false },
+      { button: page.getByRole("contentinfo").getByRole("button", { name: "Hỗ trợ kỹ thuật" }), sku: false },
+      { button: page.getByRole("button", { name: "Hỗ trợ trực tuyến" }), sku: false },
+      { button: main(page).getByRole("button", { name: "Tư vấn" }), sku: true },
+    ];
+    for (const { button, sku } of openers) {
+      await button.focus();
+      await page.keyboard.press("Enter");
+      await expect(contact(page).getByRole("link", { name: "0912 371 688" })).toHaveAttribute("href", "tel:0912371688");
+      await expect(contact(page).getByRole("link", { name: "hvhung@oks.com.vn" })).toBeVisible();
+      await expect(contact(page).getByText("MSK060C-0300")).toHaveCount(sku ? 1 : 0);
+      await page.keyboard.press("Escape");
+      await expect(contact(page)).toBeHidden();
+      await expect(button).toBeFocused();
+    }
+  });
+});
+
+test.describe("copying the product code", () => {
+  const copy = (page: Page) => main(page).getByRole("button", { name: "Sao chép" });
+
+  test("puts it on the clipboard", async ({ page, context, api }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    addThree(api);
+    await openPage(page, `/${slug}`);
+    await copy(page).click();
+    await expect(toast(page)).toHaveText("Đã sao chép mã MSK060C-0300");
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("MSK060C-0300");
+  });
+
+  test("says so where the browser does not allow it, as without https", async ({ page, api }) => {
+    await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", { value: undefined }));
+    addThree(api);
+    await openPage(page, `/${slug}`);
+    await copy(page).click();
+    await expect(toast(page)).toContainText("không cho sao chép");
+    await expect(toast(page)).toContainText("MSK060C-0300");
+  });
+});

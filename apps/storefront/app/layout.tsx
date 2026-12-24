@@ -4,6 +4,7 @@ import { Footer } from "@/components/layout/Footer";
 import { Header } from "@/components/layout/Header";
 import { HistoryGuard } from "@/components/layout/HistoryGuard";
 import { MAIN_ID } from "@/components/main-id";
+import { Overlays } from "@/components/overlay/Overlays";
 import "./globals.css";
 
 /**
@@ -26,6 +27,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <Header />
         {children}
         <Footer />
+        <Overlays />
         {/* It reads the query, which no page has when it is rendered for the cache. */}
         <Suspense>
           <HistoryGuard />

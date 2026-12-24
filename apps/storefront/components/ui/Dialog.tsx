@@ -3,6 +3,7 @@
 import { type ReactNode, useId, useLayoutEffect, useRef } from "react";
 import { classes } from "./classes";
 import { IconButton } from "./IconButton";
+import { Toast } from "./Toast";
 
 const SIZES = {
   form: "max-w-[650px]",
@@ -68,7 +69,7 @@ export function Dialog({ title, size = "form", open, onClose, children }: Props)
       aria-labelledby={titleId}
       className={classes(
         "m-auto max-h-[90dvh] w-[calc(100%-44px)] flex-col rounded-[15px] bg-white text-16 text-ink shadow-dialog open:flex",
-        "animate-[drop-in_0.22s_ease_both] backdrop:bg-backdrop backdrop:backdrop-blur-[2px]",
+        "animate-[dialog-in_0.22s_ease] backdrop:bg-backdrop backdrop:backdrop-blur-[2px]",
         "max-sm:max-h-[94dvh] max-sm:w-[calc(100%-20px)]",
         SIZES[size],
       )}
@@ -110,6 +111,7 @@ export function Dialog({ title, size = "form", open, onClose, children }: Props)
       <div className="min-h-0 overflow-y-auto overscroll-contain px-[26px] pt-1.5 pb-[26px] max-sm:px-5 max-sm:pb-5">
         {children}
       </div>
+      {open && <Toast />}
     </dialog>
   );
 }

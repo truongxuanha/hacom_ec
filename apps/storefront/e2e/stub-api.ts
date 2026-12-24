@@ -1,4 +1,4 @@
-import { test as base, expect } from "@playwright/test";
+import { test as base, expect, type Page } from "@playwright/test";
 import { FakeApi, type FakeProduct } from "../tests/production/fake-api";
 import { start } from "../tests/production/storefront";
 
@@ -61,6 +61,29 @@ function cells(tag: string, text: string): string {
 /** The smallest picture there is: the tests reach no other server. */
 const PICTURE = '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600"><rect width="800" height="600" fill="#789"/></svg>';
 
+/** Writes down what the browser reports, and gives it pictures. For each page that a test opens besides its first. */
+export async function prepare(page: Page, errors: string[]): Promise<void> {
+  page.on("console", (message) => {
+    if (message.type() === "error" || message.type() === "warning") errors.push(message.text());
+  });
+  page.on("pageerror", (error) => errors.push(String(error)));
+  await page.route(/^https:/, (route) => route.fulfill({ contentType: "image/svg+xml", body: PICTURE }));
+}
+
+/** Opens a page and waits until React answers to its buttons: a key pressed before that does nothing. */
+export async function openPage(page: Page, address: string): Promise<void> {
+  await page.goto(address);
+  await reactIsReady(page);
+}
+
+export async function reactIsReady(page: Page): Promise<void> {
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll("button")].every((button) =>
+      Object.keys(button).some((key) => key.startsWith("__reactProps$")),
+    ),
+  );
+}
+
 interface Fixtures {
   /** Fails the test when the browser reports an error. A test that expects one empties the list. */
   errors: string[];
@@ -109,11 +132,7 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
   errors: [
     async ({ page }, provide) => {
       const errors: string[] = [];
-      page.on("console", (message) => {
-        if (message.type() === "error" || message.type() === "warning") errors.push(message.text());
-      });
-      page.on("pageerror", (error) => errors.push(String(error)));
-      await page.route(/^https:/, (route) => route.fulfill({ contentType: "image/svg+xml", body: PICTURE }));
+      await prepare(page, errors);
       await provide(errors);
       expect(errors).toEqual([]);
     },

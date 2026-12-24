@@ -208,8 +208,9 @@ apps/storefront/
 ├── components/
 │   ├── layout/    Header, Footer (server) + CategoryMenu, SearchBox, BasketButton (client)
 │   ├── product/   ProductView, Specifications, ProductCard (server)
-│   │              + PurchasePanel, CopySku, ImageZoom, SaveButton (client)
-│   └── overlay/   Dialog, BasketDialog, ContactDialog, Toast (client)
+│   │              + PurchasePanel, AddButton, CopySku, Gallery, ImageZoom, SaveButton (client)
+│   ├── overlay/   BasketDialog, ContactDialog (client)
+│   └── ui/        component dùng chung: Button, Dialog, QuantityInput, Toast…
 └── lib/           api.ts, basket.ts, saved.ts, seo.ts, navigation.ts
 ```
 
@@ -225,6 +226,8 @@ apps/storefront/
 | Tin dữ liệu trong `localStorage` | Kiểm tra khi đọc, hỏng thì bỏ dòng hỏng. Đồng bộ giữa các tab |
 | Cộng dồn vượt 9.999, ô số lượng nhảy về 1 khi đang gõ | Chặn ở 9.999, chỉ chuẩn hóa khi rời ô |
 | Hộp thoại không giữ focus | Dùng `<dialog>` của trình duyệt |
+| Chỉ có một ảnh | Sản phẩm có từ 2 ảnh thì có dải ảnh nhỏ dưới ảnh chính (chủ dự án duyệt 24/12/2026). Chọn ảnh nào thì ảnh chính và ảnh lớn theo ảnh đó; hộp ảnh lớn có nút ảnh trước, ảnh sau. Ảnh đầu tiên nằm trong HTML và được tải ưu tiên, ảnh nhỏ tải khi cần |
+| Không báo khi danh sách không lưu được hoặc số lượng bị chặn | Báo khi đã đủ 200 sản phẩm, khi số lượng chạm 9.999 và khi trình duyệt không cho lưu |
 | Link "Quản trị" công khai ở đầu và cuối trang | Bỏ |
 
 ### 8.3. Khi thiếu dữ liệu
@@ -234,6 +237,8 @@ apps/storefront/
 - Không có danh mục: breadcrumb còn "Trang chủ / Sản phẩm / tên".
 - Không có mô tả hoặc thông số: hiện câu thông báo có sẵn của prototype.
 - Không có ảnh: hiện khung trống cùng kích thước với logo OKS.
+- Chỉ có một ảnh: không có dải ảnh nhỏ. Ảnh không có chữ thay thế: dùng tên sản phẩm.
+- Không có JavaScript: hiện ảnh đầu tiên.
 
 ### 8.4. SEO
 
@@ -245,7 +250,7 @@ apps/storefront/
 
 ### 8.5. Phần tạm trong lát cắt này
 
-- Hộp thoại báo giá cho xem và sửa danh sách, kèm số điện thoại và email. Form gửi chưa có, vì chưa có nơi nhận. Site chưa ra ngoài trước khi có lát cắt `quotation`.
+- Hộp thoại báo giá cho xem và sửa danh sách, kèm số điện thoại và email. Form gửi chưa có, vì chưa có nơi nhận. Hộp thoại tư vấn cũng vậy: chỉ có số điện thoại, email và mã sản phẩm đang xem. Site chưa ra ngoài trước khi có lát cắt `quotation`.
 - Menu lấy từ `lib/navigation.ts` (mục 8.6) cho tới khi có API danh mục. Link tới trang chưa làm sẽ ra 404 ở máy dev cho tới khi có trang đó.
 - Ảnh dùng thẳng URL nguồn (CDN của Sapo). **Phải chuyển ảnh sang R2 trước khi hủy Sapo**, nếu không ảnh mất. Việc này thuộc lát cắt `media`.
 

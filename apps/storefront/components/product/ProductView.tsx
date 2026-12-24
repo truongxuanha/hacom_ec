@@ -12,11 +12,11 @@ import { prepareDescription } from "@/lib/description";
 import { PRODUCTS_LINK } from "@/lib/navigation";
 import { formatPrice } from "@/lib/price";
 import { CopySku } from "./CopySku";
-import { ImageZoom } from "./ImageZoom";
+import { Gallery } from "./Gallery";
 import { ProductCard } from "./ProductCard";
 import { PurchasePanel } from "./PurchasePanel";
 import { Specifications } from "./Specifications";
-import { panelTitle, SECTIONS } from "./styles";
+import { panelTitle, pictureFrame, pictureHeight, SECTIONS } from "./styles";
 
 export function ProductView({ product, related }: { product: Product; related: readonly Card[] }) {
   // There is nothing to choose a variant with yet; the first one stands for the product, as on its card.
@@ -77,7 +77,7 @@ function Overview({ product, variant }: { product: Product; variant: Product["va
       className="grid grid-cols-[minmax(0,0.82fr)_minmax(0,1.18fr)] gap-8 p-6 max-xl:gap-6 max-xl:p-5 max-md:grid-cols-[minmax(0,0.85fr)_minmax(0,1fr)] max-md:gap-4 max-md:p-4 max-sm:block max-sm:p-3"
       aria-label="Thông tin chính"
     >
-      <Picture image={media[0]} name={name} />
+      {media.length > 0 ? <Gallery name={name} images={media} /> : <NoPicture />}
       <div className="pt-1.5 pr-[5px] max-md:p-0 max-sm:px-0.5 max-sm:pt-[17px] max-sm:pb-0.5">
         {(brand || category) && (
           <div className="flex flex-wrap items-center gap-3 text-13 text-meta max-sm:gap-2 max-sm:text-12">
@@ -118,44 +118,27 @@ function Overview({ product, variant }: { product: Product; variant: Product["va
             image: media[0]?.url ?? null,
           }}
         />
-        <Help />
+        <Help topic={variant.sku ?? name} />
       </div>
     </Panel>
   );
 }
 
-function Picture({ image, name }: { image: Product["media"][number] | undefined; name: string }) {
-  const frame =
-    "relative flex h-full max-h-[500px] min-h-[365px] w-full items-center justify-center overflow-hidden rounded-[10px] border border-picture-line bg-picture p-10 max-md:min-h-[325px] max-md:p-[22px] max-sm:h-[265px] max-sm:min-h-0";
-  const height = "h-[330px] max-sm:h-[218px]";
-  if (image === undefined) {
-    return (
-      <div className={frame} data-frame>
-        <img
-          className={`${height} w-[180px] object-contain opacity-60 mix-blend-multiply`}
-          src="/assets/logo.jpg"
-          alt="Chưa có ảnh sản phẩm"
-          width={180}
-          height={90}
-        />
-      </div>
-    );
-  }
+function NoPicture() {
   return (
-    <ImageZoom name={name} className={frame}>
+    <div className={`h-full ${pictureFrame}`} data-frame>
       <img
-        className={`${height} w-full object-contain mix-blend-multiply transition-transform duration-280 group-hover:scale-[1.025]`}
-        src={image.url}
-        alt={image.alt ?? name}
-        width={image.width ?? undefined}
-        height={image.height ?? undefined}
-        fetchPriority="high"
+        className={`${pictureHeight} w-[180px] object-contain opacity-60 mix-blend-multiply`}
+        src="/assets/logo.jpg"
+        alt="Chưa có ảnh sản phẩm"
+        width={180}
+        height={90}
       />
-    </ImageZoom>
+    </div>
   );
 }
 
-function Help() {
+function Help({ topic }: { topic: string }) {
   return (
     <div className="grid grid-cols-[38px_minmax(0,1fr)_auto_auto] items-center gap-[9px] rounded-field border border-help-line bg-help px-[11px] py-3 max-xl:grid-cols-[38px_minmax(0,1fr)_auto] max-sm:grid-cols-[34px_minmax(0,1fr)_auto] max-sm:gap-[7px] max-sm:px-[7px] max-sm:py-[9px]">
       <div className="grid size-[38px] place-items-center rounded-control bg-help-icon-soft text-help-icon max-sm:size-[34px]">
@@ -170,7 +153,10 @@ function Help() {
       <a className="text-13 font-[750] whitespace-nowrap text-help-phone max-sm:text-12" href={PHONE.href}>
         {PHONE.text}
       </a>
-      <SupportButton className="rounded-[6px] border border-help-button-line bg-white p-2 py-[7px] text-12 font-bold whitespace-nowrap text-brand hover:bg-control-hover max-xl:col-[2/4] max-xl:justify-self-start">
+      <SupportButton
+        className="rounded-[6px] border border-help-button-line bg-white p-2 py-[7px] text-12 font-bold whitespace-nowrap text-brand hover:bg-control-hover max-xl:col-[2/4] max-xl:justify-self-start"
+        topic={topic}
+      >
         Tư vấn
       </SupportButton>
     </div>

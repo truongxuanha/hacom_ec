@@ -1,10 +1,25 @@
+"use client";
+
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/Button";
+import { openOverlay } from "@/lib/overlay";
 
-/** Will open the contact dialog (Task 10). */
-export function SupportButton({ className, children }: { className: string; children: ReactNode }) {
+interface Props {
+  className: string;
+  /** The product that the question is about. */
+  topic?: string;
+  children: ReactNode;
+}
+
+/** Opens the dialog with the ways to reach OKS. */
+export function SupportButton({ className, topic, children }: Props) {
   return (
-    <Button variant="bare" className={className}>
+    <Button
+      variant="bare"
+      className={className}
+      aria-haspopup="dialog"
+      onClick={() => openOverlay({ name: "contact", topic })}
+    >
       {children}
     </Button>
   );

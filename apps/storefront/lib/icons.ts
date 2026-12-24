@@ -1,5 +1,6 @@
-/** The icons of the prototype that are in use, as the content of a 24 × 24 SVG. */
+/** The icons of the prototype that are in use, and `back`, as the content of a 24 × 24 SVG. */
 export const ICONS = {
+  back: '<path d="m15 18-6-6 6-6"/>',
   bolt: '<path d="m13 2-9 12h7l-1 8 10-12h-7l1-8Z"/>',
   chat:
     '<path d="M21 11a9 9 0 0 1-9 9 10 10 0 0 1-3-.5l-5 1.5 1.5-5A9 9 0 1 1 21 11Z"/><path d="M8 11h.01m4 0h.01m4 0h.01" stroke-width="3"/>',

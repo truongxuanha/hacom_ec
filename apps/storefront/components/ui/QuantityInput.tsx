@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
-import { MAX_QUANTITY, normalizeQuantity } from "@/lib/quantity";
+import { formatQuantity, MAX_QUANTITY, normalizeQuantity } from "@/lib/quantity";
+import { notify } from "@/lib/toast";
 import { classes } from "./classes";
 
 const SIZES = {
@@ -52,6 +53,12 @@ export function QuantityInput({ id, label, size, value, onChange }: Props) {
     if (quantity !== value) onChange(quantity);
   }
 
+  /** The field is left with this text in it. */
+  function settle(text: string): void {
+    if (Number(text) > MAX_QUANTITY) notify(`Số lượng tối đa là ${formatQuantity(MAX_QUANTITY)} cho mỗi sản phẩm`);
+    set(normalizeQuantity(Number(text)));
+  }
+
   // The visitor can type before React takes over, which leaves the field as it is and says nothing.
   const adoptTyped = useEffectEvent(() => {
     const field = input.current;
@@ -59,9 +66,9 @@ export function QuantityInput({ id, label, size, value, onChange }: Props) {
     if (field === document.activeElement) {
       type(field.value);
     } else {
-      const quantity = normalizeQuantity(Number(field.value));
-      field.value = String(quantity);
-      set(quantity);
+      const { value: text } = field;
+      field.value = String(normalizeQuantity(Number(text)));
+      settle(text);
     }
   });
   useLayoutEffect(() => adoptTyped(), []);
@@ -102,7 +109,7 @@ export function QuantityInput({ id, label, size, value, onChange }: Props) {
         autoComplete="off"
         value={draft?.text ?? String(value)}
         onChange={(event) => type(event.target.value)}
-        onBlur={() => set(settled)}
+        onBlur={() => draft && settle(draft.text)}
         // The wheel changes a number only while it has the focus. Without it, the wheel scrolls the page as elsewhere.
         onWheel={(event) => event.currentTarget.blur()}
       />

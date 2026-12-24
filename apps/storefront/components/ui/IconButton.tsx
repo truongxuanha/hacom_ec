@@ -6,12 +6,18 @@ import { classes } from "./classes";
 
 const round = "grid flex-none place-items-center rounded-full";
 
+/** With `aria-pressed`: the icon is filled, too. */
+const pressed =
+  "aria-pressed:border-saved-line aria-pressed:bg-saved-soft aria-pressed:text-saved aria-pressed:[&>svg]:fill-current";
+const pressedFloating =
+  "aria-pressed:border-floating-saved-line aria-pressed:bg-floating-saved-soft aria-pressed:text-floating-saved aria-pressed:[&>svg]:fill-current";
+
 const VARIANTS = {
   /** In a row with buttons of the size "column". */
-  outline: { button: buttonClass("outline", "icon"), icon: "size-5" },
+  outline: { button: buttonClass("outline", "icon", pressed), icon: "size-5" },
   /** On a picture. */
   floating: {
-    button: `${round} size-[35px] border border-floating-line bg-white text-floating-icon shadow-floating max-sm:size-[29px]`,
+    button: `${round} size-[35px] border border-floating-line bg-white text-floating-icon shadow-floating max-sm:size-[29px] ${pressedFloating}`,
     icon: "size-[17px] max-sm:size-[15px]",
   },
   /** In the corner of a box, to close it. */

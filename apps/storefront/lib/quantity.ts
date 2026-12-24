@@ -5,3 +5,7 @@ export const MAX_QUANTITY = 9_999;
 export function normalizeQuantity(value: number): number {
   return Math.min(MAX_QUANTITY, Math.max(1, Math.trunc(value) || 1));
 }
+
+export function formatQuantity(quantity: number): string {
+  return quantity.toLocaleString("vi-VN");
+}

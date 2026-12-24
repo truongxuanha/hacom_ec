@@ -160,7 +160,7 @@ test.describe("what is missing leaves no trace", () => {
 
   test("the frame without a picture is as large as the one with a picture", async ({ page, api }) => {
     const frame = page.locator("[data-frame]").first();
-    api.add(slug, COMPLETE);
+    api.add(slug, { ...COMPLETE, media: COMPLETE.media!.slice(0, 1) });
     api.add(`${slug}-2`, { ...COMPLETE, media: [] });
     await page.goto(`/${slug}`);
     const box = await frame.boundingBox();

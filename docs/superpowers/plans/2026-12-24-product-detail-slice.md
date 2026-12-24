@@ -266,15 +266,15 @@ export default async function SlugPage({ params }: Props) {
 **File**
 - Tạo: `components/layout/{CategoryMenu,SearchBox,BasketButton}.tsx`, `components/product/{PurchasePanel,CopySku,ImageZoom,SaveButton}.tsx`, `components/overlay/{Dialog,BasketDialog,ContactDialog,Toast}.tsx`
 
-- [ ] **Bước 1: Test Playwright:**
+- [x] **Bước 1: Test Playwright:**
   - Thêm 3 sản phẩm, tải lại trang, số lượng trên header còn đúng. Tab thứ hai cập nhật theo.
   - Xóa trống ô số lượng rồi gõ `25` ra 25; rời ô khi trống thì về 1; nhập 99999 thì về 9.999.
   - Hộp thoại: focus không ra ngoài, Esc đóng, focus về nút đã mở.
   - Menu, tìm kiếm và hộp thoại dùng được chỉ bằng bàn phím.
   - Không có lỗi hydration hay lỗi console trên mọi trang test.
-- [ ] **Bước 2: Viết component.** Component client chỉ nhận đúng các trường cần, không nhận cả object sản phẩm, để HTML không chứa dữ liệu hai lần.
-- [ ] **Bước 3: `SearchBox`** là form `GET /search?q=`. Chưa có gợi ý, vì API tìm kiếm chưa có.
-- [ ] **Bước 4: Chạy test, commit** `feat(storefront): basket, quantity, zoom and dialogs`.
+- [x] **Bước 2: Viết component.** Component client chỉ nhận đúng các trường cần, không nhận cả object sản phẩm, để HTML không chứa dữ liệu hai lần.
+- [x] **Bước 3: `SearchBox`** là form `GET /search?q=`. Chưa có gợi ý, vì API tìm kiếm chưa có.
+- [x] **Bước 4: Chạy test, commit** `feat(storefront): basket, quantity, zoom and dialogs`.
 
 ## Task 11: SEO, ngân sách và CI
 

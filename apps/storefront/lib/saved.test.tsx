@@ -59,6 +59,22 @@ it("keeps the products for the next visit, apart from the basket", async () => {
   expect(localStorage.getItem("oks.basket")).toBeNull();
 });
 
+it("tells what it did, and that no more can be saved", async () => {
+  const { toggleSaved } = await openPage();
+  act(() => expect(toggleSaved(product(1))).toEqual({ outcome: "stored", isSaved: true }));
+  act(() => expect(toggleSaved(product(1))).toEqual({ outcome: "stored", isSaved: false }));
+
+  act(() => root.unmount());
+  localStorage.setItem(
+    "oks.saved",
+    JSON.stringify({ version: 1, items: Array.from({ length: 200 }, (_, i) => product(100 + i)) }),
+  );
+  const full = await openPage();
+  act(() => expect(full.toggleSaved(product(1))).toEqual({ outcome: "full", isSaved: false }));
+  expect(latest).toHaveLength(200);
+  act(() => expect(full.toggleSaved(product(100))).toEqual({ outcome: "stored", isSaved: false }));
+});
+
 it("drops what is broken", async () => {
   localStorage.setItem("oks.saved", JSON.stringify({ version: 1, items: [{ productId: id(1) }, product(2)] }));
   await openPage();

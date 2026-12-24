@@ -283,6 +283,59 @@ describe("without storage", () => {
   });
 });
 
+describe("what a change says about itself", () => {
+  function refuseToStore() {
+    return vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("full", "QuotaExceededError");
+    });
+  }
+
+  it("names the quantity that is in the basket now", async () => {
+    const basket = await openPage();
+    expect(basket.addToBasket(product(1), 9_000)).toEqual({ outcome: "stored", quantity: 9_000 });
+    expect(basket.addToBasket(product(1), 9_000)).toEqual({ outcome: "stored", quantity: 9_999 });
+    expect(basket.addToBasket(product(1), 1)).toEqual({ outcome: "stored", quantity: 9_999 });
+  });
+
+  it("tells that the basket is full, but not for a product that is there", async () => {
+    store(Array.from({ length: 200 }, (_, i) => ({ ...line(1), variantId: id(1000 + i) })));
+    const basket = await openPage();
+    expect(basket.addToBasket(product(1), 1).outcome).toBe("full");
+    expect(basket.addToBasket({ ...product(1), variantId: id(1000) }, 1)).toEqual({ outcome: "stored", quantity: 2 });
+  });
+
+  it("tells that the browser does not keep it, until it does again", async () => {
+    const basket = await openPage();
+    const seen: boolean[] = [];
+    function Probe() {
+      seen.push(basket.useIsBasketStored());
+      return null;
+    }
+    const root = createRoot(document.createElement("div"));
+    roots.push(root);
+    act(() => root.render(<Probe />));
+    expect(seen.at(-1)).toBe(true);
+
+    const setItem = refuseToStore();
+    act(() => expect(basket.addToBasket(product(1), 1).outcome).toBe("temporary"));
+    expect(seen.at(-1)).toBe(false);
+
+    setItem.mockRestore();
+    act(() => basket.setQuantity(product(1).variantId, 3));
+    expect(seen.at(-1)).toBe(true);
+    expect(stored().items).toEqual([line(1, 3)]);
+  });
+
+  it("is about what is stored again after another tab has written", async () => {
+    const basket = await openPage();
+    refuseToStore();
+    expect(basket.addToBasket(product(1), 1).outcome).toBe("temporary");
+    vi.restoreAllMocks();
+    store([line(7)]);
+    expect(basket.addToBasket(product(7), 1)).toEqual({ outcome: "stored", quantity: 2 });
+  });
+});
+
 describe("rendering", () => {
   it("hydrates from the empty basket of the server, then shows the stored one", async () => {
     store([line(1), line(2)]);

@@ -1,22 +1,14 @@
 import type { Page } from "@playwright/test";
-import { COMPLETE, expect, test } from "./stub-api";
+import { COMPLETE, expect, openPage, test } from "./stub-api";
 
 /** e2e/pages/ui-page: only the build of these tests has it. */
 const UI_PAGE = "/ui-page";
 
-/** Opens a page and waits until React answers to its buttons: a key pressed before that does nothing. */
-async function openPage(page: Page, address: string): Promise<void> {
-  await page.goto(address);
-  await page.waitForFunction(() =>
-    [...document.querySelectorAll("main button")].every((button) =>
-      Object.keys(button).some((key) => key.startsWith("__reactProps$")),
-    ),
-  );
-}
-
 const form = (page: Page) => page.getByRole("dialog", { name: "Yêu cầu tư vấn" });
 const opener = (page: Page) => page.getByRole("button", { name: "Mở biểu mẫu" });
 const closeButton = (page: Page) => page.getByRole("dialog").getByRole("button", { name: "Đóng" });
+/** What the page received; the messages of the site are a status, too. */
+const status = (page: Page) => page.getByRole("main").getByRole("status");
 const scrollY = (page: Page) => page.evaluate(() => window.scrollY);
 
 /** Turns the wheel over the edge of the page and says how far that moved it. */
@@ -218,7 +210,7 @@ test.describe("a quantity", () => {
   test("may be typed; what is no quantity becomes one when the field is left", async ({ page }) => {
     await openPage(page, UI_PAGE);
     const field = page.getByRole("spinbutton", { name: "số lượng của Servo" });
-    const received = page.getByRole("status");
+    const received = status(page);
     await field.press("ControlOrMeta+a");
     await field.press("Delete");
     await expect(field).toHaveValue("");
@@ -255,7 +247,7 @@ test.describe("a quantity", () => {
     const field = page.getByRole("spinbutton");
     await field.fill("7");
     release();
-    await expect(page.getByRole("status")).toHaveText("Đã nhận: 7");
+    await expect(status(page)).toHaveText("Đã nhận: 7");
     await expect(field).toHaveValue("7");
     await page.getByRole("button", { name: "Tăng số lượng" }).click();
     await expect(field).toHaveValue("8");
@@ -269,7 +261,7 @@ test.describe("a quantity", () => {
       await field.fill(typed);
       await field.blur();
       release();
-      await expect(page.getByRole("status")).toHaveText(`Đã nhận: ${settled}`);
+      await expect(status(page)).toHaveText(`Đã nhận: ${settled}`);
       await expect(field).toHaveValue(settled);
     });
   }
@@ -284,13 +276,13 @@ test.describe("a quantity", () => {
     await page.mouse.wheel(0, 200);
     await expect.poll(() => scrollY(page)).toBeGreaterThan(0);
     await expect(field).toHaveValue("6");
-    await expect(page.getByRole("status")).toHaveText("Đã nhận: 6");
+    await expect(status(page)).toHaveText("Đã nhận: 6");
   });
 
   test("being typed gives way to a button and to a change from outside", async ({ page }) => {
     await openPage(page, UI_PAGE);
     const field = page.getByRole("spinbutton");
-    const received = page.getByRole("status");
+    const received = status(page);
     // Not a real click: a tap leaves the focus in the field on some phones.
     const press = (name: string) =>
       page.getByRole("button", { name }).evaluate((button) => (button as HTMLButtonElement).click());

@@ -3,14 +3,19 @@ import { useSyncExternalStore } from "react";
 /** The most items of one list. */
 export const MAX_ITEMS = 200;
 
+/**
+ * What came of a change. `temporary`: the browser refused to store the list, which is lost with the page. `full`: nothing
+ * changed, because the list would have more than MAX_ITEMS.
+ */
+export type Outcome = "stored" | "temporary" | "full";
+
 export interface BrowserStore<T> {
   /** The items, and a new render when they change here or in another tab. Always empty on the server. */
   useItems(): readonly T[];
-  /**
-   * Replaces the items by what the function makes of the current ones. The same list back means no change, and so does
-   * one of more than MAX_ITEMS.
-   */
-  update(change: (items: readonly T[]) => readonly T[]): void;
+  /** Whether the items will be there on the next visit. */
+  useIsStored(): boolean;
+  /** Replaces the items by what the function makes of the current ones. The same list back means no change. */
+  update(change: (items: readonly T[]) => readonly T[]): Outcome;
 }
 
 interface Options<T> {
@@ -34,6 +39,7 @@ export function createBrowserStore<T>({ key, version, parse, idOf }: Options<T>)
   let items = empty;
   /** The stored text that `items` was made of; undefined before the first look. */
   let text: string | null | undefined;
+  let isStored = true;
   const listeners = new Set<() => void>();
 
   /** Takes over what is stored, unless that is what we have seen last. */
@@ -46,6 +52,7 @@ export function createBrowserStore<T>({ key, version, parse, idOf }: Options<T>)
     }
     if (stored === text) return;
     text = stored;
+    isStored = true;
     items = stored === null ? empty : parseItems(stored);
   }
 
@@ -105,22 +112,31 @@ export function createBrowserStore<T>({ key, version, parse, idOf }: Options<T>)
     return items;
   }
 
+  function outcome(): Outcome {
+    return isStored ? "stored" : "temporary";
+  }
+
   return {
     useItems: () => useSyncExternalStore(subscribe, getSnapshot, () => empty),
+    useIsStored: () => useSyncExternalStore(subscribe, () => isStored, () => true),
     update(change) {
       // Another tab may have written a moment ago, and its event is still on the way.
       refresh();
       const next = change(items);
-      if (next === items || next.length > MAX_ITEMS) return;
+      if (next.length > MAX_ITEMS) return "full";
+      if (next === items) return outcome();
       items = next;
       const newText = JSON.stringify({ version, items });
       try {
         localStorage.setItem(key, newText);
         text = newText;
+        isStored = true;
       } catch {
         // `text` still names what is stored, so the next refresh keeps our items.
+        isStored = false;
       }
       notify();
+      return outcome();
     },
   };
 }
