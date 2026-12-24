@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { revalidateTag } from "next/cache";
+import { expireTags } from "@/lib/page-cache";
 import { POST } from "./route";
 
-vi.mock("next/cache", () => ({ revalidateTag: vi.fn() }));
+vi.mock("@/lib/page-cache", () => ({ expireTags: vi.fn() }));
 
 const KEY = "r".repeat(32);
 const ID = "0197f3a0-1111-7abc-8def-0123456789ab";
 
 beforeEach(() => {
-  vi.mocked(revalidateTag).mockReset();
+  vi.mocked(expireTags).mockReset().mockResolvedValue(true);
   vi.stubEnv("OKS_API_BASE_URL", "http://api:8080");
   vi.stubEnv("OKS_INTERNAL_KEY", "i".repeat(32));
   vi.stubEnv("OKS_REVALIDATE_KEY", KEY);
@@ -37,13 +37,19 @@ it("expires every tag at once and answers 204", async () => {
 
   expect(response.status).toBe(204);
   expect(response.headers.get("Cache-Control")).toBe("no-store");
-  expect(vi.mocked(revalidateTag).mock.calls).toEqual(wanted.map((tag) => [tag, { expire: 0 }]));
+  expect(expireTags).toHaveBeenCalledExactlyOnceWith(wanted);
+});
+
+it("answers 503, so that the tags are sent again, when an old page may still be shown", async () => {
+  vi.mocked(expireTags).mockResolvedValue(false);
+  const response = await post(JSON.stringify({ tags: ["slug:passbox"] }));
+  expect([response.status, response.headers.get("Cache-Control")]).toEqual([503, "no-store"]);
 });
 
 it("takes 100 tags of the greatest length", async () => {
   const longest = Array.from({ length: 100 }, (_, i) => `slug:${String(i).padEnd(200, "x")}`);
   expect((await post(JSON.stringify({ tags: longest }))).status).toBe(204);
-  expect(revalidateTag).toHaveBeenCalledTimes(100);
+  expect(expireTags).toHaveBeenCalledExactlyOnceWith(longest);
 });
 
 it.each([
@@ -55,7 +61,7 @@ it.each([
   ["the internal key", "i".repeat(32)],
 ])("refuses %s with 401", async (_, key) => {
   expect((await post(JSON.stringify({ tags: ["slug:a"] }), key)).status).toBe(401);
-  expect(revalidateTag).not.toHaveBeenCalled();
+  expect(expireTags).not.toHaveBeenCalled();
 });
 
 it.each([
@@ -71,7 +77,7 @@ it.each([
   ["one unknown tag among good ones", '{"tags":["slug:a","_N_T_/layout"]}'],
 ])("refuses %s with 400 and expires nothing", async (_, body) => {
   expect((await post(body)).status).toBe(400);
-  expect(revalidateTag).not.toHaveBeenCalled();
+  expect(expireTags).not.toHaveBeenCalled();
 });
 
 it("stops reading a body that is too large", async () => {
@@ -85,7 +91,7 @@ it("stops reading a body that is too large", async () => {
 
   expect((await post(endless)).status).toBe(413);
   expect(sent).toBeLessThan(64 * 1024);
-  expect(revalidateTag).not.toHaveBeenCalled();
+  expect(expireTags).not.toHaveBeenCalled();
 });
 
 it("does not read the body of a caller without the key", async () => {

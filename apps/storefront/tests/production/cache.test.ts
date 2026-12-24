@@ -42,7 +42,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  api.isDown = false;
+  api.mode = "answering";
 });
 
 const get = (path: string) => fetch(`${site.origin}${path}`, { redirect: "manual" });
@@ -147,13 +147,24 @@ describe("not found", () => {
     expect((await get(`/${slug}`)).status).toBe(404);
   });
 
-  it("says so in Vietnamese and keeps search engines away", async () => {
-    for (const path of [`/${slug}`, "/not/a/page"]) {
-      const html = await (await get(path)).text();
-      expect(html).toContain("<title>Không tìm thấy trang</title>");
-      expect(html).toContain("tel:0912371688");
-      expect(html).toContain('<meta name="robots" content="noindex"');
-    }
+  const withoutScripts = (html: string) => html.replace(/<script\b[^>]*>.*?<\/script>/gs, "");
+
+  it("says so in Vietnamese for an address that has no route", async () => {
+    const html = withoutScripts(await (await get("/not/a/page")).text());
+    expect(html).toContain("<title>Không tìm thấy trang</title>");
+    expect(html).toContain('<meta name="robots" content="noindex"');
+    expect(html).toMatch(/<h1[^>]*>[^<]*Không tìm thấy trang/);
+    expect(html).toContain('href="tel:0912371688"');
+  });
+
+  it("tells search engines so for a slug, but shows the text only with JavaScript", async () => {
+    const html = await (await get(`/${slug}`)).text();
+    expect(withoutScripts(html)).toContain("<title>Không tìm thấy trang</title>");
+    expect(withoutScripts(html)).toContain('<meta name="robots" content="noindex"');
+    // A known limitation of Next.js: when a page calls notFound(), the body comes as script data and the browser
+    // builds it. When this fails because the text is there, the limitation is gone: use the test above for both.
+    expect(withoutScripts(html)).not.toContain("tel:0912371688");
+    expect(html).toContain("tel:0912371688");
   });
 });
 
@@ -161,17 +172,17 @@ describe("a failing backend", () => {
   it("does not touch the pages that are cached", async () => {
     api.add(slug, { id: id(count), name: "Name", categoryId: CATEGORY });
     await get(`/${slug}`);
-    api.isDown = true;
+    api.mode = "failing";
     expect((await get(`/${slug}`)).status).toBe(200);
   });
 
   it("gives 500 for a page that is not, and that is not remembered", async () => {
     api.add(slug, { id: id(count), name: "Name", categoryId: CATEGORY });
-    api.isDown = true;
+    api.mode = "failing";
     const failed = await get(`/${slug}`);
     expect(failed.status).toBe(500);
     expect(failed.headers.get("Cache-Control")).toMatch(/no-store/);
-    api.isDown = false;
+    api.mode = "answering";
     expect((await get(`/${slug}`)).status).toBe(200);
   });
 });
@@ -202,6 +213,11 @@ describe("the server", () => {
       expect(headers.get("X-Robots-Tag")).toBe("noindex");
       expect(headers.get("X-Powered-By")).toBeNull();
     }
+  });
+
+  it("serves its icon, which is part of the build", async () => {
+    const icon = await get("/icon.png");
+    expect([icon.status, icon.headers.get("Content-Type")]).toEqual([200, "image/png"]);
   });
 
   it("writes no page and no answer to the disk", async () => {

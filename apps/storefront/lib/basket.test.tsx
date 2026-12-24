@@ -83,6 +83,17 @@ describe("changes", () => {
     expect(read().map((it) => it.quantity)).toEqual([9_999, 9_999]);
   });
 
+  it("takes no line beyond 200, but still more of one that is there", async () => {
+    store(Array.from({ length: 200 }, (_, i) => ({ ...line(1), variantId: id(1000 + i) })));
+    const basket = await openPage();
+    const { read } = show(basket);
+    act(() => basket.addToBasket(product(1), 1));
+    act(() => basket.addToBasket({ ...product(1), variantId: id(1000) }, 1));
+    expect(read()).toHaveLength(200);
+    expect(read()[0]!.quantity).toBe(2);
+    expect(stored().items).toEqual(read());
+  });
+
   it("sets a quantity, removes a line and empties the basket", async () => {
     const basket = await openPage();
     const { read } = show(basket);
@@ -135,6 +146,9 @@ describe("what is stored is not trusted", () => {
     ["has a variantId that is no UUID", { ...line(1), variantId: "1" }],
     ["has a slug that leads to another site", { ...line(1), slug: "/evil.example" }],
     ["has an empty name", { ...line(1), name: "" }],
+    ["has a name of 301 characters", { ...line(1), name: "x".repeat(301) }],
+    ["has a sku of 101 characters", { ...line(1), sku: "x".repeat(101) }],
+    ["has an image address of 2,001 characters", { ...line(1), image: "https://cdn.example/".padEnd(2001, "x") }],
     ["has no sku field", { ...line(1), sku: undefined }],
     ["has a script for an image", { ...line(1), image: "javascript:alert(1)" }],
     ["has no quantity", { ...line(1), quantity: undefined }],
@@ -145,6 +159,24 @@ describe("what is stored is not trusted", () => {
   ])("drops a line that %s and keeps the others", async (_, broken) => {
     store([line(2), broken, line(3)]);
     expect(show(await openPage()).read()).toEqual([line(2), line(3)]);
+  });
+
+  it("keeps texts of the greatest length the backend allows", async () => {
+    const longest = {
+      ...line(1),
+      name: "x".repeat(300),
+      sku: "x".repeat(100),
+      image: "https://cdn.example/".padEnd(2000, "x"),
+    };
+    store([longest]);
+    expect(show(await openPage()).read()).toEqual([longest]);
+  });
+
+  it("takes the first 200 lines", async () => {
+    store(Array.from({ length: 1000 }, (_, i) => ({ ...line(1), variantId: id(1000 + i) })));
+    const lines = show(await openPage()).read();
+    expect(lines).toHaveLength(200);
+    expect(lines.at(-1)!.variantId).toBe(id(1199));
   });
 
   it("keeps the first of two lines with one variant", async () => {
@@ -169,6 +201,37 @@ describe("other tabs", () => {
     localStorage.clear();
     storageEvent(null);
     expect(read()).toEqual([]);
+  });
+
+  const pageShow = (persisted: boolean) =>
+    act(() => window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted })));
+
+  it("shows what changed while the page was in the back/forward cache", async () => {
+    const { read } = show(await openPage());
+    store([line(7)]);
+    pageShow(true);
+    expect(read()).toEqual([line(7)]);
+  });
+
+  it("does not look again when a page is loaded the usual way", async () => {
+    const { count } = show(await openPage());
+    const before = count();
+    const getItem = vi.spyOn(Storage.prototype, "getItem");
+    pageShow(false);
+    expect([count(), getItem.mock.calls.length]).toEqual([before, 0]);
+  });
+
+  it("stops listening when nothing shows the basket any more", async () => {
+    const added = vi.spyOn(window, "addEventListener");
+    const removed = vi.spyOn(window, "removeEventListener");
+    const ours = (spy: typeof added | typeof removed) =>
+      spy.mock.calls.filter(([type]) => type === "storage" || type === "pageshow").map(([type]) => type).sort();
+    const basket = await openPage();
+    const root = createRoot(document.createElement("div"));
+    act(() => root.render(<Show basket={basket} />));
+    act(() => root.unmount());
+    expect(ours(added)).toEqual(["pageshow", "storage"]);
+    expect(ours(removed)).toEqual(["pageshow", "storage"]);
   });
 
   it("does not render again for the key of something else", async () => {

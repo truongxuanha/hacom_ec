@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { revalidateTag } from "next/cache";
 import { env } from "@/lib/env";
+import { expireTags } from "@/lib/page-cache";
 import { isCacheTag, type CacheTag } from "@/lib/tags";
 
 const MAX_TAGS = 100;
@@ -19,9 +19,9 @@ export async function POST(request: Request): Promise<Response> {
   const tags = parseTags(body);
   if (tags === null) return answer(400);
 
-  // expire: 0, or the request that follows would still be answered with the old page.
-  for (const tag of tags) revalidateTag(tag, { expire: 0 });
-  return answer(204);
+  // Not revalidateTag of Next.js: after it, a page that is being refreshed is still answered with its old content.
+  // The tags have expired in any case; 503 has the backend send them again.
+  return answer((await expireTags(tags)) ? 204 : 503);
 }
 
 function answer(status: number): Response {

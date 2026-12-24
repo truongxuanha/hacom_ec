@@ -1,6 +1,7 @@
 import "server-only";
 import { cache } from "react";
 import type { components } from "@oks/api-client";
+import type { BackendRequestInit } from "./backend-fetch";
 import { env } from "./env";
 import { isSlug } from "./slug";
 import { categoryTag, productTag, slugTag, type CacheTag } from "./tags";
@@ -13,21 +14,21 @@ export type ProductCard = Schemas["ProductCardResponse"];
 export type Route = Schemas["RouteResponse"] & { type: "PRODUCT" };
 
 const HOUR = 3600;
-const TIMEOUT_MS = 5000;
 
 /**
- * Asks the backend. Each reader below is wrapped in `cache`, because React does not merge equal requests that have a
- * signal: the metadata and the page would ask twice.
+ * Asks the backend. The time limit is in lib/backend-fetch.ts, below the cache of Next.js. Each reader below is wrapped
+ * in `cache`: the metadata and the page of one render share the answer.
  *
  * @returns null when the backend answers 404
  */
 async function read<T>(path: string, tags: CacheTag[]): Promise<T | null> {
   const { apiBaseUrl, internalKey } = env();
-  const response = await fetch(`${apiBaseUrl}${path}`, {
+  const init: BackendRequestInit = {
     headers: { "X-OKS-Internal-Key": internalKey },
     next: { tags, revalidate: HOUR },
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-  });
+    cacheTags: tags,
+  };
+  const response = await fetch(`${apiBaseUrl}${path}`, init);
   if (response.status === 404) return null;
   // Thrown, not returned: Next.js then keeps the page it has instead of storing a failure.
   if (!response.ok) throw new Error(`The API answered ${response.status} for ${path}`);

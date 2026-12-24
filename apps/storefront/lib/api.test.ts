@@ -61,7 +61,7 @@ describe.each(READS)("$name", ({ read, path, tags, body, unknown }) => {
     expect(url).toBe(`http://api:8080${path}`);
     expect(new Headers(init?.headers).get("X-OKS-Internal-Key")).toBe("i".repeat(32));
     expect(init?.next).toEqual({ tags, revalidate: 3600 });
-    expect(init?.signal).toBeInstanceOf(AbortSignal);
+    expect(init).toHaveProperty("cacheTags", tags);
   });
 
   it("takes 404 for an answer", async () => {
@@ -80,13 +80,6 @@ describe.each(READS)("$name", ({ read, path, tags, body, unknown }) => {
     backend.mockRejectedValue(new TypeError("fetch failed"));
     await expect(read()).rejects.toThrow("fetch failed");
   });
-});
-
-it("gives up after 5 seconds", async () => {
-  const timeout = vi.spyOn(AbortSignal, "timeout");
-  backend.mockResolvedValue(Response.json(ROUTE));
-  await findRoute("passbox");
-  expect(timeout).toHaveBeenCalledExactlyOnceWith(5000);
 });
 
 it.each(["", "Passbox", "a/../b", "a%2Fb", "favicon.ico", "products", "admin", "x".repeat(201)])(

@@ -1,9 +1,15 @@
 import { useSyncExternalStore } from "react";
 
+/** The most items of one list. */
+export const MAX_ITEMS = 200;
+
 export interface BrowserStore<T> {
   /** The items, and a new render when they change here or in another tab. Always empty on the server. */
   useItems(): readonly T[];
-  /** Replaces the items by what the function makes of the current ones. The same list back means no change. */
+  /**
+   * Replaces the items by what the function makes of the current ones. The same list back means no change, and so does
+   * one of more than MAX_ITEMS.
+   */
   update(change: (items: readonly T[]) => readonly T[]): void;
 }
 
@@ -53,6 +59,7 @@ export function createBrowserStore<T>({ key, version, parse, idOf }: Options<T>)
     if (content?.version !== version || !Array.isArray(content.items)) return empty;
     const byId = new Map<string, T>();
     for (const value of content.items) {
+      if (byId.size === MAX_ITEMS) break;
       const item = parse(value);
       if (item !== null && !byId.has(idOf(item))) byId.set(idOf(item), item);
     }
@@ -70,16 +77,26 @@ export function createBrowserStore<T>({ key, version, parse, idOf }: Options<T>)
     notify();
   }
 
+  function onPageShow(event: PageTransitionEvent): void {
+    // A page in the back/forward cache gets no storage events.
+    if (!event.persisted) return;
+    refresh();
+    notify();
+  }
+
   function subscribe(listener: () => void): () => void {
     if (listeners.size === 0) {
       window.addEventListener("storage", onStorage);
+      window.addEventListener("pageshow", onPageShow);
       // Nobody listened until now. React compares the snapshot once more after subscribing.
       refresh();
     }
     listeners.add(listener);
     return () => {
       listeners.delete(listener);
-      if (listeners.size === 0) window.removeEventListener("storage", onStorage);
+      if (listeners.size > 0) return;
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("pageshow", onPageShow);
     };
   }
 
@@ -94,7 +111,7 @@ export function createBrowserStore<T>({ key, version, parse, idOf }: Options<T>)
       // Another tab may have written a moment ago, and its event is still on the way.
       refresh();
       const next = change(items);
-      if (next === items) return;
+      if (next === items || next.length > MAX_ITEMS) return;
       items = next;
       const newText = JSON.stringify({ version, items });
       try {

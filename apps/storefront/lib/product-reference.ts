@@ -12,6 +12,11 @@ export interface ProductReference {
   image: string | null;
 }
 
+/** The limits of the backend (AdminProductDtos.java). */
+const MAX_NAME = 300;
+const MAX_SKU = 100;
+const MAX_IMAGE = 2000;
+
 /** The reference in a stored value, without any other field, or null when one is missing or cannot be right. */
 export function parseProductReference(value: unknown): ProductReference | null {
   if (typeof value !== "object" || value === null) return null;
@@ -26,7 +31,9 @@ export function parseProductReference(value: unknown): ProductReference | null {
     isSlug(slug) &&
     typeof name === "string" &&
     name !== "" &&
-    (sku === null || typeof sku === "string") &&
-    (image === null || (typeof image === "string" && image.startsWith("https://")));
+    name.length <= MAX_NAME &&
+    (sku === null || (typeof sku === "string" && sku.length <= MAX_SKU)) &&
+    (image === null ||
+      (typeof image === "string" && image.startsWith("https://") && image.length <= MAX_IMAGE));
   return isValid ? { productId, variantId, slug, name, sku, image } : null;
 }

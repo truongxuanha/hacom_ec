@@ -11,7 +11,7 @@ pnpm install
 cp .env.example .env.local   # rồi điền hai key
 pnpm dev                     # http://127.0.0.1:3000
 pnpm typecheck && pnpm lint && pnpm test && pnpm build
-pnpm test:production         # build, chạy bản production với API giả (khoảng 15 giây)
+pnpm test:production         # build, chạy bản production với API giả (khoảng 70 giây)
 ```
 
 `build` không cần backend hay key. `test:production` build một bản sao trong `.production-test/`, nên không đụng tới `.next`.
@@ -35,6 +35,8 @@ Server kiểm các biến khi khởi động; thiếu hoặc sai thì dừng nga
 | File | Việc |
 |---|---|
 | `lib/api.ts` | Nơi duy nhất gọi backend. Mỗi câu trả lời được giữ tối đa 1 giờ, gắn tag |
+| `lib/backend-fetch.ts` | Giới hạn 5 giây cho mỗi request tới backend, kể cả phần thân. `instrumentation.ts` đặt nó bên dưới `fetch` của Next.js |
+| `lib/page-cache.ts` | Nơi Next.js giữ trang và câu trả lời của backend (`cacheHandler`) |
 | `lib/tags.ts`, `lib/slug.ts` | Dạng của tag và slug, giống luật ở backend |
 | `lib/env.ts` | Biến môi trường, chỉ dùng ở server |
 | `app/internal/revalidate` | Backend gọi sau khi dữ liệu đổi, để bỏ cache theo tag |
@@ -42,7 +44,16 @@ Server kiểm các biến khi khởi động; thiếu hoặc sai thì dừng nga
 
 Đổi trường của một dòng trong `localStorage` thì tăng `version` trong file tương ứng; dữ liệu cũ của khách sẽ bị bỏ.
 
+Mỗi danh sách giữ tối đa 200 sản phẩm (`MAX_ITEMS`).
+
+## Cache
+
 Cache nằm trong bộ nhớ (tối đa 256 MB mỗi instance), không ghi ra đĩa. Khởi động lại là cache trống.
+
+- **Quá 1 giờ:** khách nhận trang cũ ngay, Next.js làm mới ở phía sau. Backend lỗi hoặc treo quá 5 giây thì giữ trang cũ.
+- **Khi tag hết hạn** (`POST /internal/revalidate`): trang và câu trả lời có tag đó bị bỏ, kể cả khi chúng được đọc trước thay đổi mà lưu sau. Request đang chờ backend có tag đó được gửi lại, vẫn trong 5 giây ban đầu. Nếu trang liên quan đang được làm mới, câu trả lời `204` chờ việc đó xong, tối đa 8 giây; quá thì trả `503` để worker gửi lại.
+- Dùng `expireTags` của `lib/page-cache.ts`, không dùng `revalidateTag` của Next.js: hàm đó không chờ như trên.
+- Next.js tự nạp `lib/page-cache.ts`, không qua bản build. File này phải có mặt khi chạy `next start`, và chỉ được import kiểu.
 
 ## Token Tailwind
 

@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { cpSync, existsSync, rmSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
 
@@ -25,14 +25,23 @@ function next(args: string[], settings: Settings) {
   return { child, exit, output: () => output };
 }
 
-/** Copies the application, with the page of the test while it has none of its own, and builds it. */
-export async function build(settings: Settings): Promise<string> {
+/**
+ * Copies the application, with the page of the test while it has none of its own, and builds it.
+ *
+ * @param lifetime seconds after which pages and answers are refreshed, in place of the hour
+ */
+export async function build(settings: Settings, lifetime = 3600): Promise<string> {
   rmSync(COPY, { recursive: true, force: true });
   for (const file of FILES) {
     if (existsSync(join(ROOT, file))) cpSync(join(ROOT, file), join(COPY, file), { recursive: true });
   }
   if (!existsSync(join(COPY, "app/[slug]"))) {
     cpSync(join(import.meta.dirname, "fixture"), join(COPY, "app"), { recursive: true });
+  }
+  for (const file of ["lib/api.ts", "app/[slug]/page.tsx"]) {
+    const code = readFileSync(join(COPY, file), "utf8");
+    if (!code.includes("= 3600;")) throw new Error(`${file} does not name its lifetime of 3600 seconds`);
+    writeFileSync(join(COPY, file), code.replace("= 3600;", `= ${lifetime};`));
   }
   const run = next(["build"], settings);
   if ((await run.exit) !== 0) throw new Error(`next build failed:\n${run.output()}`);
