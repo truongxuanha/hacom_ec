@@ -212,7 +212,10 @@ function Documents({ documents }: { documents: Product["documents"] }) {
             target="_blank"
             rel="noopener noreferrer"
           >
-            <Icon name="file" className="size-5 text-document-icon" />
+            {/* On a line of text, as in the prototype: that makes the row a little higher. */}
+            <span className="text-document-icon">
+              <Icon name="file" className="inline size-5 align-baseline" />
+            </span>
             <span>{name}</span>
             <span className="ml-auto flex flex-none items-center gap-[5px] text-12 text-brand">
               Xem tài liệu <Icon name="chevron" className="size-3.5" />

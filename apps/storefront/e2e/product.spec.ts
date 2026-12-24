@@ -170,6 +170,16 @@ test.describe("what is missing leaves no trace", () => {
   });
 });
 
+test("a document has the height and the icon position of the prototype", async ({ page, api }) => {
+  api.add(slug, COMPLETE);
+  await page.goto(`/${slug}`);
+  const row = main(page).getByRole("link", { name: "Hướng dẫn lắp đặt" });
+  const box = (await row.boundingBox())!;
+  const icon = (await row.locator("svg").first().boundingBox())!;
+  expect(box.height).toBeCloseTo(52.4, 0);
+  expect(icon.y - box.y).toBeCloseTo(13, 0);
+});
+
 test("one h1, no heading level left out, landmarks and a way past the header", async ({ page, api }) => {
   api.add(slug, COMPLETE);
   api.add("san-pham-khac", { id: id(50), name: "Sản phẩm khác", categoryId: COMPLETE.categoryId });
