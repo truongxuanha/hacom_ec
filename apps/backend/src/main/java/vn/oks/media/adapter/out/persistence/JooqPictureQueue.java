@@ -1,0 +1,277 @@
+package vn.oks.media.adapter.out.persistence;
+
+import static vn.oks.jooq.media.Tables.ASSETS;
+import static vn.oks.jooq.media.Tables.SOURCES;
+import static vn.oks.jooq.media.Tables.UNANNOUNCED;
+
+import com.github.f4b6a3.uuid.UuidCreator;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.OffsetDateTime;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import org.jooq.Condition;
+import org.jooq.DSLContext;
+import org.jooq.impl.DSL;
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import vn.oks.jooq.media.tables.records.AssetsRecord;
+import vn.oks.jooq.media.tables.records.SourcesRecord;
+import vn.oks.media.application.ClaimedSource;
+import vn.oks.media.application.SourceProblem;
+import vn.oks.media.application.port.out.PictureQueue;
+import vn.oks.media.domain.Asset;
+import vn.oks.media.domain.ContentHash;
+import vn.oks.media.domain.SourceStatus;
+import vn.oks.platform.persistence.AdvisoryLock;
+import vn.oks.platform.persistence.Utc;
+
+@Repository
+class JooqPictureQueue implements PictureQueue {
+
+    /** By all workers together: the server the pictures come from is somebody else's. */
+    private static final int MAX_LEASES = 2;
+
+    private static final Duration LEASE = Duration.ofMinutes(5);
+
+    private static final Duration LONGEST_WAIT = Duration.ofHours(6);
+
+    /** So many failures are no longer a passing one. */
+    private static final int FAILURES_OF_A_PROBLEM = 3;
+
+    /** For a picture whose lease ran out each time: the worker had no chance to say anything. */
+    private static final String NO_REASON = "The worker stopped before the picture was done";
+
+    private final DSLContext dsl;
+    private final Clock clock;
+
+    JooqPictureQueue(DSLContext dsl, Clock clock) {
+        this.dsl = dsl;
+        this.clock = clock;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<String> register(Collection<String> sourceUrls) {
+        if (sourceUrls.isEmpty()) {
+            return List.of();
+        }
+        OffsetDateTime now = Utc.now(clock);
+        // In the same order everywhere: two that add the same addresses wait for each other instead of ending in a
+        // deadlock.
+        List<SourcesRecord> rows = sourceUrls.stream()
+                .distinct()
+                .sorted()
+                .map(url -> newSource(url, now))
+                .toList();
+        return dsl.insertInto(SOURCES)
+                .set(rows)
+                .onConflict(SOURCES.URL)
+                .doNothing()
+                .returningResult(SOURCES.URL)
+                .fetch(SOURCES.URL);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Map<String, Asset> ready(Collection<String> sourceUrls) {
+        // On its own, before anything is read: a statement that had to wait for a row still sees the other tables as
+        // they were
+        // when it started, and would miss the asset the row has just got. Not FOR KEY SHARE, which lets an update pass.
+        dsl.select(SOURCES.ID)
+                .from(SOURCES)
+                .where(SOURCES.URL.in(sourceUrls))
+                .orderBy(SOURCES.URL)
+                .forShare()
+                .execute();
+        return dsl.select(SOURCES.URL, ASSETS)
+                .from(SOURCES)
+                .join(ASSETS)
+                .on(ASSETS.HASH.eq(SOURCES.ASSET_HASH))
+                .where(SOURCES.URL.in(sourceUrls))
+                .and(hasStatus(SourceStatus.READY))
+                .fetchMap(row -> row.value1(), row -> toDomain(row.value2()));
+    }
+
+    @Override
+    @Transactional
+    public Optional<ClaimedSource> claim() {
+        // One at a time: two that count the leases at once would both find room for one more.
+        AdvisoryLock.MEDIA_CLAIM.acquire(dsl);
+        OffsetDateTime now = Utc.now(clock);
+        if (dsl.fetchCount(SOURCES, isLeased(now)) >= MAX_LEASES) {
+            return Optional.empty();
+        }
+        return dsl.selectFrom(SOURCES)
+                .where(hasStatus(SourceStatus.PENDING))
+                .and(SOURCES.NEXT_ATTEMPT_AT.le(now))
+                .and(DSL.not(isLeased(now)))
+                .orderBy(SOURCES.NEXT_ATTEMPT_AT, SOURCES.ID)
+                .limit(1)
+                .forNoKeyUpdate()
+                .skipLocked()
+                .fetchOptional()
+                .map(row -> lease(row, now));
+    }
+
+    @Override
+    public Optional<Asset> asset(ContentHash hash) {
+        return dsl.selectFrom(ASSETS).where(ASSETS.HASH.eq(hash.value())).fetchOptional(JooqPictureQueue::toDomain);
+    }
+
+    @Override
+    @Transactional
+    public void finish(UUID sourceId, Asset asset) {
+        SourcesRecord source = lock(sourceId);
+        if (source.getStatus().equals(SourceStatus.READY.name())) {
+            return;
+        }
+        OffsetDateTime now = Utc.now(clock);
+        dsl.insertInto(ASSETS)
+                .set(ASSETS.HASH, asset.hash().value())
+                .set(ASSETS.WIDTH, asset.width())
+                .set(ASSETS.HEIGHT, asset.height())
+                .set(ASSETS.WIDTHS, asset.widths().toArray(Integer[]::new))
+                .set(ASSETS.FALLBACK_WIDTH, asset.fallbackWidth())
+                .set(ASSETS.CREATED_AT, now)
+                .onConflict(ASSETS.HASH)
+                .doNothing()
+                .execute();
+        source.setStatus(SourceStatus.READY.name());
+        source.setAssetHash(asset.hash().value());
+        source.setReason(null);
+        release(source, now);
+        dsl.insertInto(UNANNOUNCED).set(UNANNOUNCED.SOURCE_ID, sourceId).execute();
+    }
+
+    @Override
+    @Transactional
+    public void reject(UUID sourceId, String reason) {
+        SourcesRecord source = lock(sourceId);
+        if (source.getStatus().equals(SourceStatus.PENDING.name())) {
+            source.setStatus(SourceStatus.REJECTED.name());
+            source.setReason(reason);
+            release(source, Utc.now(clock));
+        }
+    }
+
+    @Override
+    @Transactional
+    public void retryLater(UUID sourceId, String reason) {
+        SourcesRecord source = lock(sourceId);
+        if (source.getStatus().equals(SourceStatus.PENDING.name())) {
+            OffsetDateTime now = Utc.now(clock);
+            source.setNextAttemptAt(now.plus(waitAfter(source.getAttempts())));
+            source.setReason(reason);
+            release(source, now);
+        }
+    }
+
+    @Override
+    public boolean othersAreWorking() {
+        return dsl.fetchExists(SOURCES, isLeased(Utc.now(clock)));
+    }
+
+    /**
+     * Not one transaction, on purpose: holding on to one row while waiting for the next could end in a deadlock with a
+     * transaction that builds many pages and holds the rows of their pictures.
+     */
+    @Override
+    public int resetRejected() {
+        OffsetDateTime now = Utc.now(clock);
+        return dsl.select(SOURCES.ID).from(SOURCES).where(hasStatus(SourceStatus.REJECTED)).fetch(SOURCES.ID).stream()
+                .mapToInt(id -> dsl.update(SOURCES)
+                        .set(SOURCES.STATUS, SourceStatus.PENDING.name())
+                        .set(SOURCES.ATTEMPTS, 0)
+                        .setNull(SOURCES.REASON)
+                        .set(SOURCES.NEXT_ATTEMPT_AT, now)
+                        .set(SOURCES.UPDATED_AT, now)
+                        .where(SOURCES.ID.eq(id))
+                        .and(hasStatus(SourceStatus.REJECTED))
+                        .execute())
+                .sum();
+    }
+
+    @Override
+    public List<SourceProblem> problems() {
+        // The attempt that is running has not failed.
+        Condition failedOften = SOURCES.ATTEMPTS
+                .gt(FAILURES_OF_A_PROBLEM)
+                .or(SOURCES.ATTEMPTS.eq(FAILURES_OF_A_PROBLEM).and(DSL.not(isLeased(Utc.now(clock)))));
+        return dsl.select(SOURCES.URL, SOURCES.STATUS, SOURCES.ATTEMPTS, DSL.coalesce(SOURCES.REASON, NO_REASON))
+                .from(SOURCES)
+                .where(hasStatus(SourceStatus.REJECTED))
+                .or(hasStatus(SourceStatus.PENDING).and(failedOften))
+                .orderBy(SOURCES.URL)
+                .fetch(row -> new SourceProblem(
+                        row.value1(), row.value2().equals(SourceStatus.REJECTED.name()), row.value3(), row.value4()));
+    }
+
+    private static SourcesRecord newSource(String url, OffsetDateTime now) {
+        SourcesRecord row = new SourcesRecord();
+        // UUIDv7: ordered by creation time, which keeps the primary key index compact.
+        row.setId(UuidCreator.getTimeOrderedEpoch());
+        row.setUrl(url);
+        row.setStatus(SourceStatus.PENDING.name());
+        row.setAttempts(0);
+        row.setNextAttemptAt(now);
+        row.setCreatedAt(now);
+        row.setUpdatedAt(now);
+        return row;
+    }
+
+    private static ClaimedSource lease(SourcesRecord row, OffsetDateTime now) {
+        row.setAttempts(row.getAttempts() + 1);
+        row.setLeasedUntil(now.plus(LEASE));
+        row.setUpdatedAt(now);
+        row.update();
+        return new ClaimedSource(row.getId(), row.getUrl(), row.getAttempts());
+    }
+
+    /** Waits for the pages that are being built with this picture. */
+    private SourcesRecord lock(UUID sourceId) {
+        return dsl.selectFrom(SOURCES)
+                .where(SOURCES.ID.eq(sourceId))
+                .forNoKeyUpdate()
+                .fetchSingle();
+    }
+
+    private static void release(SourcesRecord source, OffsetDateTime now) {
+        source.setLeasedUntil(null);
+        source.setUpdatedAt(now);
+        source.update();
+    }
+
+    /** 1, 2, 4 minutes and so on. */
+    private static Duration waitAfter(int attempts) {
+        // Bounded before it is computed: 2^9 minutes are more than the longest wait already.
+        int doublings = Math.clamp(attempts - 1, 0, 9);
+        Duration wait = Duration.ofMinutes(1L << doublings);
+        return wait.compareTo(LONGEST_WAIT) < 0 ? wait : LONGEST_WAIT;
+    }
+
+    private static Condition hasStatus(SourceStatus status) {
+        // In the text of the statement, so that PostgreSQL sees that the index of the pending ones fits.
+        return SOURCES.STATUS.eq(DSL.inline(status.name()));
+    }
+
+    /** Whether a worker has it: false also for one that nobody ever had. */
+    private static Condition isLeased(OffsetDateTime now) {
+        return hasStatus(SourceStatus.PENDING)
+                .and(SOURCES.LEASED_UNTIL.isNotNull())
+                .and(SOURCES.LEASED_UNTIL.gt(now));
+    }
+
+    private static Asset toDomain(AssetsRecord row) {
+        return new Asset(
+                new ContentHash(row.getHash()),
+                row.getWidth(),
+                row.getHeight(),
+                List.of(row.getWidths()),
+                row.getFallbackWidth());
+    }
+}

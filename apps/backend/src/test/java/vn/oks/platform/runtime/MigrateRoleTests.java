@@ -102,7 +102,7 @@ class MigrateRoleTests {
 
         try (Connection connection = DriverManager.getConnection(jdbcUrl(database), "oks_app", "oks_app");
                 Statement statement = connection.createStatement()) {
-            for (String schema : List.of("platform", "identity", "routing", "catalog", "jobrunr", "public")) {
+            for (String schema : List.of("platform", "identity", "routing", "catalog", "media", "jobrunr", "public")) {
                 assertThatThrownBy(() -> statement.execute("create table " + schema + ".should_fail(id int)"))
                         .hasMessageContaining("permission denied");
             }
@@ -148,6 +148,7 @@ class MigrateRoleTests {
         settings.put("JOBRUNR_DASHBOARD_PASSWORD", "test");
         settings.put("OKS_STOREFRONT_ORIGINS", "http://localhost:1");
         settings.put("OKS_REVALIDATE_KEY", "a-key-of-32-characters-for-tests");
+        settings.put("OKS_MEDIA_PUBLIC_BASE_URL", "https://pictures.example");
         settings.put("management.tracing.export.enabled", "false");
         settings.put("management.otlp.metrics.export.enabled", "false");
         settings.put("server.port", "0");

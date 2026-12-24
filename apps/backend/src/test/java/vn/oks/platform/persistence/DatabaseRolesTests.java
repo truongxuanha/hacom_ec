@@ -44,7 +44,7 @@ class DatabaseRolesTests {
     @Test
     void foundationSchemasExist() {
         assertThat(jdbc.queryForList("select schema_name from information_schema.schemata", String.class))
-                .contains("platform", "identity", "routing", "catalog", "jobrunr");
+                .contains("platform", "identity", "routing", "catalog", "media", "jobrunr");
     }
 
     @Test

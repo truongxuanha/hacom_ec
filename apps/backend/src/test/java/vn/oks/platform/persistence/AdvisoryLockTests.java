@@ -12,6 +12,8 @@ import java.util.function.Consumer;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
@@ -52,6 +54,15 @@ class AdvisoryLockTests {
                 AdvisoryLock.CATALOG_TAXONOMY::acquire,
                 () -> assertThat(othersGet("pg_try_advisory_xact_lock", TAXONOMY))
                         .isFalse());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"MEDIA_CLAIM, 7100003", "MEDIA_ANNOUNCE, 7100004"})
+    void theLocksOfMediaKeepTheirNumbers(AdvisoryLock lock, String number) {
+        holding(
+                lock::acquire,
+                () -> assertThat(othersGet("pg_try_advisory_xact_lock", number)).isFalse());
+        assertThat(othersGet("pg_try_advisory_xact_lock", number)).isTrue();
     }
 
     @Test

@@ -185,6 +185,7 @@ class ValkeyDownAtStartupTests {
         // The prod worker asks for a storefront; nothing is refreshed here.
         settings.put("OKS_STOREFRONT_ORIGINS", "http://localhost:1");
         settings.put("OKS_REVALIDATE_KEY", "a-key-of-32-characters-for-tests");
+        settings.put("OKS_MEDIA_PUBLIC_BASE_URL", "https://pictures.example");
         settings.put("server.port", "0");
         settings.put("management.server.port", "0");
         List<String> args = new ArrayList<>();

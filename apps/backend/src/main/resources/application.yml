@@ -54,7 +54,7 @@ spring:
     locations: classpath:db/migration
     # One schema per module. The history table lives in the default schema.
     default-schema: platform
-    schemas: platform,identity,routing,catalog,jobrunr
+    schemas: platform,identity,routing,catalog,media,jobrunr
     placeholders:
       # Role that receives DML grants in migrations (${app_role}).
       app_role: ${DB_APP_ROLE:oks_app}
@@ -124,6 +124,11 @@ oks:
       # Both or none. The token needs the permission Cache Purge for this one zone, and no other.
       zone-id: ${CLOUDFLARE_ZONE_ID:}
       api-token: ${CLOUDFLARE_API_TOKEN:}
+  # Pictures of our own storage. Read by the api as well: both roles build product pages.
+  media:
+    # The address the stored pictures are served at, without a slash at the end: https://pictures.example.com. Required in
+    # prod. Empty elsewhere means that pages keep the addresses the pictures came from.
+    public-base-url: ${OKS_MEDIA_PUBLIC_BASE_URL:}
   migration:
     # Catalogue file the worker imports each time it starts (README, "Nhập danh mục và sản phẩm từ file"). Empty means none.
     catalog-file: ${OKS_CATALOG_FILE:}

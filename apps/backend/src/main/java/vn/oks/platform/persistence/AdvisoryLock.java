@@ -17,7 +17,13 @@ public enum AdvisoryLock {
     BOOTSTRAP_ADMIN(7_100_001),
 
     /** Catalog: between changes to brands and categories and changes to products. */
-    CATALOG_TAXONOMY(7_100_002);
+    CATALOG_TAXONOMY(7_100_002),
+
+    /** Media: while a worker takes the next picture, so that no more are fetched at once than allowed. */
+    MEDIA_CLAIM(7_100_003),
+
+    /** Media: while finished pictures are announced. */
+    MEDIA_ANNOUNCE(7_100_004);
 
     private final long key;
 

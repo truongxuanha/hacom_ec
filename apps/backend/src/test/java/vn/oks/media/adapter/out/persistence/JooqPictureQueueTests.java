@@ -1,0 +1,358 @@
+package vn.oks.media.adapter.out.persistence;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
+import static vn.oks.jooq.media.Tables.SOURCES;
+import static vn.oks.jooq.media.Tables.UNANNOUNCED;
+import static vn.oks.media.MediaTestData.asset;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
+import org.jooq.DSLContext;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.IllegalTransactionStateException;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import vn.oks.jooq.media.tables.records.SourcesRecord;
+import vn.oks.media.MediaStorageTest;
+import vn.oks.media.MediaTestData;
+import vn.oks.media.SettableClock;
+import vn.oks.media.application.ClaimedSource;
+import vn.oks.media.application.SourceProblem;
+import vn.oks.media.application.port.out.PictureQueue;
+import vn.oks.media.domain.Asset;
+
+/** The queue with real transactions, because leases and row locks are what it is made of. */
+@MediaStorageTest
+class JooqPictureQueueTests {
+
+    private static final String A = "https://source.example/a.jpg";
+    private static final String B = "https://source.example/b.jpg";
+    private static final String C = "https://source.example/c.jpg";
+    private static final Duration LEASE = Duration.ofMinutes(5);
+
+    @Autowired
+    private PictureQueue queue;
+
+    @Autowired
+    private MediaTestData data;
+
+    @Autowired
+    private SettableClock clock;
+
+    @Autowired
+    private DSLContext dsl;
+
+    @Autowired
+    private PlatformTransactionManager transactions;
+
+    private TransactionTemplate tx;
+
+    @BeforeEach
+    void anEmptyQueue() {
+        tx = new TransactionTemplate(transactions);
+        data.clear();
+    }
+
+    @Test
+    void anAddressIsNewOnce() {
+        assertThat(register(B, A, B)).containsExactlyInAnyOrder(A, B);
+        assertThat(register(A, C)).containsExactly(C);
+        assertThat(register(A, B, C)).isEmpty();
+        assertThat(register()).isEmpty();
+
+        assertThat(data.count("sources")).isEqualTo(3);
+    }
+
+    @Test
+    void ofTwoWhoAddTheSameAddressAtOnceOneDoes() throws Exception {
+        whileUncommitted(
+                () -> assertThat(queue.register(List.of(A))).containsExactly(A),
+                () -> assertThat(queue.register(List.of(A))).isEmpty());
+
+        assertThat(data.count("sources")).isOne();
+    }
+
+    @Test
+    void twoPicturesAreWorkedOnAtOnceAndNoThird() {
+        register(A, B, C);
+
+        ClaimedSource first = claimed();
+        ClaimedSource second = claimed();
+
+        assertThat(first.url()).isNotEqualTo(second.url());
+        assertThat(first.attempts()).isOne();
+        assertThat(queue.claim()).isEmpty();
+
+        queue.finish(first.id(), asset('a'));
+        assertThat(claimed().url()).isNotIn(first.url(), second.url());
+    }
+
+    /** Each of them would see one lease only, its own not counted yet. */
+    @Test
+    void twoWorkersThatClaimAtOnceDoNotGoOverTheLimit() throws Exception {
+        register(A, B, C);
+        claimed();
+        AtomicReference<Optional<ClaimedSource>> other = new AtomicReference<>();
+
+        whileUncommitted(() -> claimed(), () -> other.set(queue.claim()));
+
+        assertThat(other.get()).isEmpty();
+    }
+
+    @Test
+    void aLeaseThatHasRunOutIsTakenOver() {
+        register(A);
+        ClaimedSource first = claimed();
+
+        clock.advance(LEASE.minusSeconds(1));
+        assertThat(queue.claim()).isEmpty();
+        assertThat(queue.othersAreWorking()).isTrue();
+
+        clock.advance(Duration.ofSeconds(1));
+        assertThat(queue.othersAreWorking()).isFalse();
+        assertThat(claimed()).isEqualTo(new ClaimedSource(first.id(), A, 2));
+    }
+
+    @Test
+    void whatHasWaitedLongestComesFirst() {
+        register(B);
+        clock.advance(Duration.ofSeconds(1));
+        register(A);
+
+        assertThat(claimed().url()).isEqualTo(B);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"1, 1", "2, 2", "3, 4", "9, 256", "10, 360", "1000, 360"})
+    void aFailedPictureWaitsLongerEachTime(int attempts, int minutes) {
+        register(A);
+        dsl.update(SOURCES).set(SOURCES.ATTEMPTS, attempts - 1).execute();
+
+        ClaimedSource claimed = claimed();
+        assertThat(claimed.attempts()).isEqualTo(attempts);
+        queue.retryLater(claimed.id(), "No answer");
+
+        assertThat(source(A).getStatus()).isEqualTo("PENDING");
+        assertThat(source(A).getReason()).isEqualTo("No answer");
+        assertThat(queue.othersAreWorking()).isFalse();
+        clock.advance(Duration.ofMinutes(minutes).minusSeconds(1));
+        assertThat(queue.claim()).isEmpty();
+        clock.advance(Duration.ofSeconds(1));
+        assertThat(claimed().attempts()).isEqualTo(attempts + 1);
+    }
+
+    @Test
+    void aFinishedPictureIsReadyAndWaitsToBeAnnounced() {
+        register(A, B);
+        ClaimedSource claimed = claimed();
+        Asset asset = asset('a');
+
+        queue.finish(claimed.id(), asset);
+
+        String other = claimed.url().equals(A) ? B : A;
+        assertThat(ready(A, B, C)).isEqualTo(Map.of(claimed.url(), asset));
+        assertThat(ready(other)).isEmpty();
+        assertThat(ready()).isEmpty();
+        assertThat(queue.asset(asset.hash())).contains(asset);
+        assertThat(queue.asset(asset('b').hash())).isEmpty();
+        assertThat(queue.othersAreWorking()).isFalse();
+        assertThat(dsl.fetchValues(UNANNOUNCED.SOURCE_ID)).containsExactly(claimed.id());
+    }
+
+    /** A worker that was slower than its lease comes back when somebody else has done the work. */
+    @Test
+    void aReadyPictureStaysAsItIs() {
+        register(A);
+        UUID id = claimed().id();
+        queue.finish(id, asset('a'));
+        dsl.deleteFrom(UNANNOUNCED).execute();
+        SourcesRecord before = source(A);
+        clock.advance(Duration.ofMinutes(1));
+
+        queue.finish(id, asset('b'));
+        queue.reject(id, "Too late");
+        queue.retryLater(id, "Too late");
+
+        assertThat(source(A)).isEqualTo(before);
+        assertThat(data.count("assets")).isOne();
+        assertThat(data.count("unannounced")).isZero();
+    }
+
+    @Test
+    void theSameContentFromTwoAddressesIsStoredOnce() {
+        register(A, B);
+
+        queue.finish(claimed().id(), asset('a'));
+        queue.finish(claimed().id(), asset('a'));
+
+        assertThat(data.count("assets")).isOne();
+        assertThat(data.count("unannounced")).isEqualTo(2);
+        assertThat(ready(A, B)).isEqualTo(Map.of(A, asset('a'), B, asset('a')));
+    }
+
+    @Test
+    void aRejectedPictureIsNotTriedAgainUntilItIsReset() {
+        register(A, B);
+        ClaimedSource rejected = claimed();
+        queue.reject(rejected.id(), "Not a picture");
+        ClaimedSource ready = claimed();
+        queue.finish(ready.id(), asset('a'));
+
+        clock.advance(Duration.ofDays(30));
+        assertThat(queue.claim()).isEmpty();
+        assertThat(queue.othersAreWorking()).isFalse();
+
+        assertThat(queue.resetRejected()).isOne();
+        assertThat(queue.resetRejected()).isZero();
+        assertThat(source(rejected.url()).getReason()).isNull();
+        assertThat(claimed()).isEqualTo(new ClaimedSource(rejected.id(), rejected.url(), 1));
+        assertThat(source(ready.url()).getStatus()).isEqualTo("READY");
+    }
+
+    @Test
+    void aPictureIsAProblemOnceItIsRejectedOrHasFailedThreeTimes() {
+        register(B);
+        failTimes(2);
+        assertThat(queue.problems()).isEmpty();
+
+        // The third attempt has not failed yet.
+        clock.advance(Duration.ofHours(6));
+        ClaimedSource third = claimed();
+        assertThat(queue.problems()).isEmpty();
+        queue.retryLater(third.id(), "Status 503");
+        SourceProblem failing = new SourceProblem(B, false, 3, "Status 503");
+        assertThat(queue.problems()).containsExactly(failing);
+
+        register(A);
+        queue.reject(claimed().id(), "Not a picture");
+        assertThat(queue.problems()).containsExactly(new SourceProblem(A, true, 1, "Not a picture"), failing);
+    }
+
+    /** A picture that stops the worker each time: nobody was left to say why. */
+    @Test
+    void aPictureNobodyComesBackFromIsAProblemToo() {
+        register(A);
+        for (int i = 0; i < 3; i++) {
+            claimed();
+            clock.advance(LEASE);
+        }
+
+        assertThat(queue.problems()).singleElement().satisfies(problem -> {
+            assertThat(problem.attempts()).isEqualTo(3);
+            assertThat(problem.reason()).isNotBlank();
+        });
+    }
+
+    /** The page is stored before the picture is ready, so the announcement that follows finds it. */
+    @Test
+    void aPictureBecomesReadyOnlyAfterThePageThatSawItPending() throws Exception {
+        register(A);
+        UUID id = claimed().id();
+
+        whileUncommitted(() -> assertThat(queue.ready(List.of(A))).isEmpty(), () -> queue.finish(id, asset('a')));
+
+        assertThat(ready(A)).containsKey(A);
+    }
+
+    /** The other way round: whoever had to wait for the row must see the asset that came with it. */
+    @Test
+    void aPageThatWaitsForAPictureGetsIt() throws Exception {
+        register(A);
+        UUID id = claimed().id();
+        AtomicReference<Map<String, Asset>> seen = new AtomicReference<>();
+
+        whileUncommitted(() -> queue.finish(id, asset('a')), () -> seen.set(queue.ready(List.of(A))));
+
+        assertThat(seen.get()).isEqualTo(Map.of(A, asset('a')));
+    }
+
+    @Test
+    void claimingTakesAnotherPictureInsteadOfWaitingForAPage() {
+        register(A);
+        clock.advance(Duration.ofSeconds(1));
+        register(B);
+
+        tx.executeWithoutResult(status -> {
+            queue.ready(List.of(A));
+            assertThat(elsewhere(queue::claim)).map(ClaimedSource::url).contains(B);
+            assertThat(elsewhere(queue::claim)).isEmpty();
+        });
+
+        assertThat(claimed().url()).isEqualTo(A);
+    }
+
+    @Test
+    void registeringAndReadingNeedTheTransactionOfTheCaller() {
+        assertThatThrownBy(() -> queue.register(List.of(A))).isInstanceOf(IllegalTransactionStateException.class);
+        assertThatThrownBy(() -> queue.ready(List.of(A))).isInstanceOf(IllegalTransactionStateException.class);
+    }
+
+    private void failTimes(int times) {
+        for (int i = 0; i < times; i++) {
+            clock.advance(Duration.ofHours(6));
+            queue.retryLater(claimed().id(), "Status 503");
+        }
+    }
+
+    private List<String> register(String... urls) {
+        List<String> added = tx.execute(status -> queue.register(List.of(urls)));
+        assertThat(added).isNotNull();
+        return added;
+    }
+
+    private Map<String, Asset> ready(String... urls) {
+        Map<String, Asset> ready = tx.execute(status -> queue.ready(List.of(urls)));
+        assertThat(ready).isNotNull();
+        return ready;
+    }
+
+    private ClaimedSource claimed() {
+        return queue.claim().orElseThrow();
+    }
+
+    private SourcesRecord source(String url) {
+        return dsl.fetchSingle(SOURCES, SOURCES.URL.eq(url));
+    }
+
+    /** On another connection, without waiting for the transaction of this one. */
+    private static <T> T elsewhere(Supplier<T> call) {
+        return CompletableFuture.supplyAsync(call)
+                .orTimeout(10, TimeUnit.SECONDS)
+                .join();
+    }
+
+    /** Runs {@code second} in a transaction of another thread, which has to wait for the one of {@code first} to commit. */
+    private void whileUncommitted(Runnable first, Runnable second) throws Exception {
+        CompletableFuture<Void> other = tx.execute(status -> {
+            first.run();
+            int session = dsl.fetchSingle("select pg_backend_pid()").get(0, Integer.class);
+            CompletableFuture<Void> running =
+                    CompletableFuture.runAsync(() -> tx.executeWithoutResult(inner -> second.run()));
+            await().atMost(Duration.ofSeconds(10)).until(() -> running.isDone() || isWaitedFor(session));
+            assertThat(running).isNotDone();
+            return running;
+        });
+        assertThat(other).isNotNull();
+        other.get(10, TimeUnit.SECONDS);
+    }
+
+    /** PostgreSQL itself says that another session is blocked by this one. */
+    private boolean isWaitedFor(int session) {
+        return dsl.fetchSingle(
+                        "select exists(select 1 from pg_stat_activity where ? = any(pg_blocking_pids(pid)))", session)
+                .get(0, Boolean.class);
+    }
+}
