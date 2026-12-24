@@ -16,7 +16,7 @@ import vn.oks.shared.error.PlatformErrorCode;
  * other write to brands, categories and products waiting until that transaction ends.
  * <p>
  * Every transaction of this module takes its locks in one order, or it can end in a deadlock with another one: brands and
- * categories first, by writing them or with {@link #lockAgainstChanges()}, then slugs, then products in the order of their
+ * categories first, by writing them or with one of the two methods for it, then slugs, then products in the order of their
  * ids. One that writes brands or categories does so before it calls {@link #lockAgainstChanges()} or stores a product.
  * <p>
  * An update does not touch the public pages: call {@link ProductPageProjector} afterwards.
@@ -29,6 +29,13 @@ public interface TaxonomyRepository {
      * each other here.
      */
     void lockAgainstChanges();
+
+    /**
+     * For a change to brands or categories that depends on what is stored: waits for every change to brands, categories and
+     * products that is under way, and holds off the next until the caller's transaction ends. Comes before {@link
+     * #lockAgainstChanges()}, never after it.
+     */
+    void lockForChanges();
 
     Optional<Brand> findBrand(BrandId id);
 

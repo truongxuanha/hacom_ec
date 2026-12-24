@@ -1,6 +1,7 @@
 package vn.oks.catalog.adapter.out.html;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertTimeout;
 
 import java.io.IOException;
@@ -14,6 +15,7 @@ import java.util.Random;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.UnaryOperator;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Attribute;
 import org.jsoup.nodes.Element;
@@ -25,6 +27,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.core.io.ClassPathResource;
+import vn.oks.catalog.application.port.out.HtmlSanitizer.Imported;
+import vn.oks.catalog.domain.CatalogErrorCode;
+import vn.oks.shared.error.DomainException;
 
 /** What the sanitiser lets through goes into the public page as it is. */
 class JsoupHtmlSanitizerTests {
@@ -244,6 +249,72 @@ class JsoupHtmlSanitizerTests {
     void anAddressOfAnotherKindMakesNoLinkAndNoPicture(String address) {
         assertThat(clean("<p>Xem <a href=\"" + address + "\">ở đây</a></p>")).isEqualTo("<p>Xem ở đây</p>");
         assertThat(clean("<p>Ảnh<img src=\"" + address + "\" alt=\"x\"></p>")).isEqualTo("<p>Ảnh</p>");
+    }
+
+    /** jsoup 1.24.1 fails inside its own parser here, with an index that is out of bounds. */
+    @Test
+    void anUnreadableDescriptionIsRefused() {
+        assertThatThrownBy(() -> clean("<b><div><p>".repeat(520) + "text"))
+                .isInstanceOfSatisfying(
+                        DomainException.class,
+                        e -> assertThat(e.errorCode()).isEqualTo(CatalogErrorCode.INVALID_PRODUCT))
+                .hasCauseInstanceOf(IndexOutOfBoundsException.class);
+    }
+
+    @Test
+    void importedPicturesGetTheAddressTheyAreToHave() {
+        Imported imported = sanitizer.sanitizeImported(
+                "<p>http://cdn.oks.vn/ <a href=\"http://cdn.oks.vn/\">x</a>"
+                        + "<img alt=\"a > b\" src=\"http://cdn.oks.vn/a.jpg?v=1&amp;w=2\"></p>",
+                address -> address.replace("http://cdn.oks.vn/", "https://cdn.oks.vn/"));
+
+        // The text and the link are no pictures.
+        assertThat(imported.html())
+                .isEqualTo("<p>http://cdn.oks.vn/ <a href=\"http://cdn.oks.vn/\" rel=\"noopener nofollow\">x</a>"
+                        + "<img alt=\"a &gt; b\" src=\"https://cdn.oks.vn/a.jpg?v=1&amp;w=2\"></p>");
+        assertThat(imported.droppedPictures()).isEmpty();
+    }
+
+    @Test
+    void everyImportedPictureThatIsDroppedIsReported() {
+        String kept = "<img src=\"https://cdn.oks.vn/kept.jpg\">";
+
+        Imported imported = sanitizer.sanitizeImported(
+                "<p>Ảnh" + kept + "</p><div><img src=\"http://other.example/a.jpg\"></div>"
+                        + "<img src=\"//other.example/b.jpg\"><img src=\"/c.jpg\"><img data-src=\"https://cdn.oks.vn/d.jpg\">"
+                        + "<img src=\"data:image/png;base64," + "A".repeat(5000) + "\">",
+                UnaryOperator.identity());
+
+        assertThat(imported.html()).isEqualTo("<p>Ảnh" + kept + "</p>");
+        assertThat(imported.droppedPictures())
+                .hasSize(5)
+                .startsWith("http://other.example/a.jpg", "//other.example/b.jpg", "/c.jpg", "")
+                .last()
+                .asString()
+                .startsWith("data:image/png")
+                .hasSizeLessThan(300);
+    }
+
+    /** The first is how pages load pictures late: the address is only in what is for browsers without scripts. */
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "<noscript>%s</noscript>",
+                "<object data=a.swf>%s</object>",
+                "<template><p>%s</p></template>",
+                "<object><noscript>%s</noscript></object>"
+            })
+    void aPictureInsideAnElementThatIsRemovedIsReported(String around) {
+        Imported imported = sanitizer.sanitizeImported(
+                "<p>Chữ</p>" + around.formatted("<img src=\"https://cdn.oks.vn/a.jpg\">"), UnaryOperator.identity());
+
+        assertThat(imported.html()).isEqualTo("<p>Chữ</p>");
+        assertThat(imported.droppedPictures()).containsExactly("https://cdn.oks.vn/a.jpg");
+    }
+
+    @Test
+    void nothingImportedIsNothing() {
+        assertThat(sanitizer.sanitizeImported(null, UnaryOperator.identity())).isEqualTo(new Imported(null, List.of()));
     }
 
     /** Browsers do not load them into an https page, and only links may lead to a telephone. */

@@ -13,7 +13,6 @@ import org.springframework.transaction.annotation.Transactional;
 import vn.oks.catalog.application.ProductForEdit;
 import vn.oks.catalog.application.command.ProductEdit.VariantEdit;
 import vn.oks.catalog.application.port.out.HtmlSanitizer;
-import vn.oks.catalog.application.port.out.ProductPageProjector;
 import vn.oks.catalog.application.port.out.ProductRepository;
 import vn.oks.catalog.application.port.out.TaxonomyRepository;
 import vn.oks.catalog.domain.BrandId;
@@ -27,12 +26,8 @@ import vn.oks.catalog.domain.Variant;
 import vn.oks.catalog.domain.VariantId;
 import vn.oks.catalog.events.ProductsChanged;
 import vn.oks.catalog.events.ProductsChanged.Change;
-import vn.oks.routing.EntityRef;
-import vn.oks.routing.EntityType;
 import vn.oks.routing.SlugRegistry;
 import vn.oks.routing.SlugRegistry.SlugChange;
-import vn.oks.shared.audit.AuditEntry;
-import vn.oks.shared.audit.AuditRecorder;
 import vn.oks.shared.error.DomainException;
 import vn.oks.shared.error.PlatformErrorCode;
 
@@ -43,26 +38,20 @@ public class UpdateProduct {
     private final ProductRepository products;
     private final TaxonomyRepository taxonomy;
     private final HtmlSanitizer sanitizer;
-    private final SlugRegistry slugs;
-    private final ProductPageProjector pages;
+    private final ProductStorage storage;
     private final ApplicationEventPublisher events;
-    private final AuditRecorder audit;
 
-    public UpdateProduct(
+    UpdateProduct(
             ProductRepository products,
             TaxonomyRepository taxonomy,
             HtmlSanitizer sanitizer,
-            SlugRegistry slugs,
-            ProductPageProjector pages,
-            ApplicationEventPublisher events,
-            AuditRecorder audit) {
+            ProductStorage storage,
+            ApplicationEventPublisher events) {
         this.products = products;
         this.taxonomy = taxonomy;
         this.sanitizer = sanitizer;
-        this.slugs = slugs;
-        this.pages = pages;
+        this.storage = storage;
         this.events = events;
-        this.audit = audit;
     }
 
     /**
@@ -94,16 +83,12 @@ public class UpdateProduct {
         taxonomy.lockAgainstChanges();
         checkReferences(wanted);
 
-        // Before the product as well, so that the second of two who want the same slug is told that it is taken.
-        EntityRef page = new EntityRef(EntityType.PRODUCT, id.value());
-        SlugChange slug = slugs.assign(page, wanted.slug(), product.published());
-        products.update(product);
-        List<Change> changes = pages.rebuild(List.of(id));
+        SlugChange slug = storage.assignSlug(product);
+        storage.store(product, before);
+        List<Change> changes = storage.rebuildPages(Map.of(id, slug));
         if (!changes.isEmpty()) {
-            events.publishEvent(new ProductsChanged(withAllAddresses(changes, page, slug)));
+            events.publishEvent(new ProductsChanged(changes));
         }
-        audit.record(new AuditEntry(
-                "catalog.product-updated", "product", id.value().toString(), ProductChanges.between(before, wanted)));
         return ProductForEdit.of(stored(id));
     }
 
@@ -169,17 +154,5 @@ public class UpdateProduct {
                                     .collect(Collectors.joining(", "))
                             + ".");
         }
-    }
-
-    /**
-     * The projector knows the pages before and after. A former slug can be cached too: as a redirect to what is gone now, or
-     * as not found from the time the product was hidden.
-     */
-    private List<Change> withAllAddresses(List<Change> changes, EntityRef page, SlugChange slug) {
-        if (slug.previous() == null && !slug.visibilityChanged()) {
-            return changes;
-        }
-        Set<String> all = slugs.slugsOf(page);
-        return changes.stream().map(change -> change.withSlugs(all)).toList();
     }
 }

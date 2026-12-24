@@ -14,6 +14,8 @@ on:
       - "apps/packages/api-client/openapi.json"
       # SlugTests checks every address of the current site.
       - "docs/baseline/url-inventory.csv"
+      # CatalogFileRunnerTests imports the development data set; the script that makes it has tests of its own.
+      - "tools/seed/**"
       # The tests read the role script from here (TestContainers).
       - "infra/**"
       - ".github/workflows/backend.yml"
@@ -23,6 +25,7 @@ on:
       - "apps/backend/**"
       - "apps/packages/api-client/openapi.json"
       - "docs/baseline/url-inventory.csv"
+      - "tools/seed/**"
       - "infra/**"
       - ".github/workflows/backend.yml"
 
@@ -48,6 +51,10 @@ jobs:
           distribution: temurin
           java-version: "25"
           cache: maven
+
+      # Standard library only, so the Python of the runner will do.
+      - name: Test the development data script
+        run: python3 -I -m unittest discover -s tools/seed -p 'test_*.py'
 
       # Format, NullAway, every test layer, architecture tests, coverage gate and the OpenAPI contract. The jOOQ code
       # generation and the tests need Docker, which the runner has.

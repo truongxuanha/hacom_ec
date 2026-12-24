@@ -96,6 +96,7 @@ psql "postgresql://oks_app@<host>:5432/oks" \
 | `JOBRUNR_WORKER_COUNT` | không dùng | tùy chọn | không dùng | `5` |
 | `OKS_BOOTSTRAP_ADMIN_EMAIL`, `OKS_BOOTSTRAP_ADMIN_PASSWORD`, `OKS_BOOTSTRAP_ADMIN_NAME` | chỉ lần khởi động đầu, mục 3 | không dùng | không dùng | rỗng; tên mặc định `Administrator` |
 | `OKS_INTERNAL_KEY` (key của storefront cho rate limit, mục 6) | cần khi có storefront | không dùng | không dùng | rỗng: không có key |
+| `OKS_CATALOG_FILE` ([file nhập danh mục và sản phẩm](../apps/backend/README.md#nhập-danh-mục-và-sản-phẩm-từ-file)) | không dùng | chỉ khi cần nhập, ở một instance; gỡ sau khi xong | không dùng | rỗng: không nhập |
 | `SERVER_PORT`, `MANAGEMENT_PORT` | tùy chọn | tùy chọn | không dùng | `8080`, `8081` |
 
 - `worker` không có thông tin đăng nhập dashboard thì **không khởi động** (`DashboardCredentialsCheck`): dashboard JobRunr không bao giờ chạy với mật khẩu mặc định ở `prod`.

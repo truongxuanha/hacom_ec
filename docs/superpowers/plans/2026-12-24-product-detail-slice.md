@@ -154,12 +154,12 @@ public interface CatalogImport {
 }
 ```
 
-- [ ] **Bước 1: Test import:** tạo mới; chạy lại cùng file thì tất cả là `unchanged`, `revision` không đổi, không có job mới; một bản ghi hỏng không chặn bản khác; giá 0 thành null; danh mục cha đứng sau con trong file vẫn nhập được.
-- [ ] **Bước 2: Viết runner** `@WorkerRole`, chỉ chạy khi có `oks.migration.catalog-file`. Mỗi lô 50 sản phẩm một transaction. In tổng kết; có bản ghi bị từ chối thì ghi `WARN` từng dòng.
-- [ ] **Bước 3: Dữ liệu dev.** `make_seed.py` (stdlib, chạy `python3 -I`) đọc các trang HTML đã lưu ở một thư mục, xuất JSON đúng định dạng nhập. Tải lại 63 trang mẫu bằng `Fetcher` của `tools/baseline/crawl.py` để giữ nhịp lịch sự. Sản phẩm gắn danh mục theo breadcrumb; cây danh mục theo spec 8.6.
+- [x] **Bước 1: Test import:** tạo mới; chạy lại cùng file thì tất cả là `unchanged`, `revision` không đổi, không có job mới; một bản ghi hỏng không chặn bản khác; giá 0 thành null; danh mục cha đứng sau con trong file vẫn nhập được.
+- [x] **Bước 2: Viết runner** `@WorkerRole`, chỉ chạy khi có `oks.migration.catalog-file`. Mỗi lô 50 sản phẩm một transaction. In tổng kết; có bản ghi bị từ chối thì ghi `WARN` từng dòng.
+- [x] **Bước 3: Dữ liệu dev.** `make_seed.py` (stdlib, chạy `python3 -I`) đọc các trang HTML đã lưu ở một thư mục, xuất JSON đúng định dạng nhập. Tải lại 63 trang mẫu bằng `Fetcher` của `tools/baseline/crawl.py` để giữ nhịp lịch sự. Sản phẩm gắn danh mục theo breadcrumb; cây danh mục theo spec 8.6.
   - Bổ sung bằng tay 3 sản phẩm **ghi rõ là dữ liệu mẫu**: đủ mọi trường kể cả giá và tài liệu, thiếu mọi trường tùy chọn, và mô tả rất dài có bảng rộng.
-- [ ] **Bước 4: Chạy thật** với `docker compose` dev. Database `oks-dev` là của chủ dự án: chỉ thêm dữ liệu, không xóa volume. Expected: 66 sản phẩm, 0 bị từ chối; chạy lần hai báo 66 `unchanged`.
-- [ ] **Bước 5: `verify`, commit** `feat(migration): import a catalogue file and a development data set`.
+- [x] **Bước 4: Chạy thật** với `docker compose` dev. Database `oks-dev` là của chủ dự án: chỉ thêm dữ liệu, không xóa volume. Expected: 66 sản phẩm, 0 bị từ chối; chạy lần hai báo 66 `unchanged`.
+- [x] **Bước 5: `verify`, commit** `feat(migration): import a catalogue file and a development data set`.
 
 ## Task 7: Module `delivery`
 

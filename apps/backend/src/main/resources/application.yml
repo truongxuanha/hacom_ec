@@ -108,6 +108,9 @@ oks:
       email: ${OKS_BOOTSTRAP_ADMIN_EMAIL:}
       password: ${OKS_BOOTSTRAP_ADMIN_PASSWORD:}
       name: ${OKS_BOOTSTRAP_ADMIN_NAME:Administrator}
+  migration:
+    # Catalogue file the worker imports each time it starts (README, "Nhập danh mục và sản phẩm từ file"). Empty means none.
+    catalog-file: ${OKS_CATALOG_FILE:}
   platform:
     flyway:
       # validate: api and worker refuse to start when the schema is behind the code.

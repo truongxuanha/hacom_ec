@@ -157,7 +157,8 @@ $MVN verify
 - `MigrateRoleTests`, `FlywayModeTests`, `DatabaseRolesTests`: vai trò `migrate` thoát mã `0`, `api` ở `prod` dừng khi schema cũ hơn code, `oks_app` chạy DDL bị từ chối.
 - `ObservabilityTests`, `OtelProfileConfigurationTests`, `TraceIdsTests`: `trace.id` trong log JSON, readiness và liveness, endpoint Prometheus ở cổng quản trị, cấu hình OTLP theo profile.
 - Package `vn.oks.identity`: test của domain, use case (không cần Spring), adapter jOOQ với PostgreSQL thật, và luồng web (`AuthFlowTests`, `PasswordFlowTests`, `SessionCookieTests` chạy server thật). `ValkeyLoginAttemptGuardTests` chứng minh bộ đếm đăng nhập sai không bị vượt khi nhiều request đến cùng lúc; `BootstrapAdminRunnerTests` chứng minh hai instance khởi động cùng lúc chỉ tạo một admin.
-- Package `vn.oks.catalog`: domain, repository và read model `product_page_view` trên PostgreSQL thật, API công khai (`ProductApiTests`), API admin (`AdminProductApiTests`), ghi cùng nhau hoặc không ghi gì và hai người sửa cùng lúc (`AdminProductTransactionTests`), làm sạch HTML (`JsoupHtmlSanitizerTests`). `ConcurrentPageRebuildTests` chứng minh sửa sản phẩm và đổi tên thương hiệu cùng lúc thì trang vẫn có cả hai thay đổi.
+- Package `vn.oks.catalog`: domain, repository và read model `product_page_view` trên PostgreSQL thật, API công khai (`ProductApiTests`), API admin (`AdminProductApiTests`), ghi cùng nhau hoặc không ghi gì và hai người sửa cùng lúc (`AdminProductTransactionTests`), làm sạch HTML (`JsoupHtmlSanitizerTests`). `ConcurrentPageRebuildTests` chứng minh sửa sản phẩm và đổi tên thương hiệu cùng lúc thì trang vẫn có cả hai thay đổi. `CatalogImportTests`: nhập lại không đổi gì, bản ghi hỏng không chặn bản khác, hai lần nhập cùng lúc.
+- Package `vn.oks.migration`: đọc file nhập (`CatalogFileTests`), và chạy runner với cả file dữ liệu dev `tools/seed/catalog-dev.json` (`CatalogFileRunnerTests`).
 - `OpenApiContractTest`: tài liệu OpenAPI sinh ra khớp file đã commit (mục [Hợp đồng OpenAPI và api-client](#hợp-đồng-openapi-và-api-client)).
 - `AotTrainingProfileTests`: lần chạy luyện AOT của image không cần database hay Valkey (mục [Image](#image)).
 - `ValkeyDownAtStartupTests`, `SessionExpiryListenerStarterTests`: `api` và `worker` ở profile `prod` khởi động được khi địa chỉ Valkey không ai nghe (liveness `UP`, đọc công khai `200`, đăng nhập `503`), tự đăng ký nghe việc hết hạn session khi Valkey lên, và kiểm tra `notify-keyspace-events`.
@@ -204,7 +205,7 @@ if (updated == 0) {
 
 **Read model của trang sản phẩm.** `catalog.product_page_view` do `ProductPageProjector` dựng, trong cùng transaction với thao tác ghi. Repository không tự gọi nó: use case ghi xong thì gọi `rebuild…`, rồi phát `ProductsChanged` với danh sách nhận về. Đổi `ProductPageView` hoặc `ProductCardView` là đổi định dạng JSON đang lưu, nên phải dựng lại mọi trang.
 
-**Ghi sản phẩm.** `UpdateProduct` là mẫu cho thứ tự trong một transaction: kiểm dữ liệu, `TaxonomyRepository.lockAgainstChanges`, kiểm tham chiếu, `SlugRegistry.assign`, repository, `rebuild`, phát event, audit. Mọi use case của `catalog` khóa theo cùng một thứ tự để không deadlock: khóa phân loại (chung khi ghi sản phẩm, độc quyền khi ghi thương hiệu hoặc danh mục), rồi slug, rồi dòng sản phẩm theo thứ tự id. Tham chiếu kiểm sau khóa phân loại, nên thương hiệu hoặc danh mục vừa bị xóa cho 422 thay vì lỗi khóa ngoại. Slug đi trước sản phẩm để người đến sau nhận `routing.slug-taken` thay vì lỗi trùng khóa. Slug hoặc trạng thái hiển thị đổi thì `Change.slugs` phải có mọi slug của sản phẩm (`SlugRegistry.slugsOf`), vì slug cũ cũng đang được cache. Mô tả HTML luôn đi qua `HtmlSanitizer` trước khi lưu, vì storefront chèn thẳng vào trang.
+**Ghi sản phẩm.** `UpdateProduct` là mẫu cho thứ tự trong một transaction: kiểm dữ liệu, `TaxonomyRepository.lockAgainstChanges`, kiểm tham chiếu, `SlugRegistry.assign`, repository, `rebuild`, phát event, audit. Mọi use case của `catalog` khóa theo cùng một thứ tự để không deadlock: khóa phân loại (chung khi ghi sản phẩm, độc quyền khi ghi thương hiệu hoặc danh mục), rồi slug, rồi dòng sản phẩm theo thứ tự id. Tham chiếu kiểm sau khóa phân loại, nên thương hiệu hoặc danh mục vừa bị xóa cho 422 thay vì lỗi khóa ngoại. Slug đi trước sản phẩm để người đến sau nhận `routing.slug-taken` thay vì lỗi trùng khóa. Slug hoặc trạng thái hiển thị đổi thì `Change.slugs` phải có mọi slug của sản phẩm (`SlugRegistry.slugsOf`), vì slug cũ cũng đang được cache. Mô tả HTML luôn đi qua `HtmlSanitizer` trước khi lưu, vì storefront chèn thẳng vào trang. Nhập từ file (`ImportCatalog`) theo cùng thứ tự đó và dùng chung `ProductStorage` với `UpdateProduct`; lô có thương hiệu hoặc danh mục thì lấy khóa độc quyền (`lockForChanges`) ngay từ đầu.
 
 **Danh sách con.** Aggregate sở hữu danh sách con (biến thể, ảnh…) thì ghi bằng `ChildRowsSynchronizer.sync(dsl, table, parentScope, keyFields, desired)` trong transaction của use case:
 - Thêm dòng mới, sửa dòng đổi, xóa dòng không còn trong `desired`.
@@ -452,6 +453,71 @@ Hạn dùng chỉnh riêng cho từng cache: `oks.platform.cache.<tên>.l1-ttl` 
 - **Không dùng với Valkey Cluster** (lệnh nhiều key bị `CROSSSLOT`). `maxmemory` và chính sách evict: runbook, mục 5.
 - Metric: `oks.cache.gets` (tag `cache`, `level`, `result`), `oks.cache.errors`.
 
+## Nhập danh mục và sản phẩm từ file
+
+Worker nhập một file JSON khi khởi động nếu có `oks.migration.catalog-file` (biến `OKS_CATALOG_FILE`); không có thì không làm gì. File xuất từ Sapo sau này được chuyển sang đúng định dạng này. Dữ liệu dev có sẵn ở `tools/seed/catalog-dev.json`:
+
+```bash
+# Trong apps/backend, sau khi bật postgres và valkey của docker compose
+$MVN spring-boot:run '-Dspring-boot.run.arguments=--spring.docker.compose.enabled=false --oks.migration.catalog-file=../../tools/seed/catalog-dev.json'
+```
+
+Log in hai dòng tổng kết (`brands and categories: …` và `products: …`: số tạo mới, cập nhật, không đổi, bị từ chối), thêm một dòng `WARN` cho mỗi bản ghi bị từ chối và mỗi cảnh báo.
+
+### Định dạng file
+
+```json
+{
+  "formatVersion": 1,
+  "brands": [{ "sourceId": "Threebond", "name": "Threebond" }],
+  "categories": [{ "sourceId": "keo", "name": "Keo", "slug": "keo", "parentSourceId": null, "position": 0 }],
+  "products": [
+    {
+      "sourceId": "123",
+      "name": "Keo A",
+      "slug": "keo-a",
+      "status": "PUBLISHED",
+      "brandSourceId": "Threebond",
+      "primaryCategorySourceId": "keo",
+      "categorySourceIds": ["keo"],
+      "summary": null,
+      "descriptionHtml": "<p>…</p>",
+      "specifications": [{ "label": "Dung tích", "value": "50 ml" }],
+      "variants": [{ "sourceId": "456", "name": "Mặc định", "sku": null, "price": { "amount": "125000", "currency": "VND" }, "priceVisible": true }],
+      "media": [{ "url": "https://…/a.jpg", "alt": null, "width": null, "height": null }],
+      "documents": [{ "name": "TDS", "url": "https://…/tds.pdf" }],
+      "seoTitle": null,
+      "seoDescription": null
+    }
+  ]
+}
+```
+
+- **Phải có đủ mọi trường**, kể cả khi trống: `null` cho giá trị, `[]` cho danh sách. Thiếu trường, thừa trường hay sai kiểu thì cả file bị từ chối, vì một tên trường viết sai sẽ âm thầm xóa trắng trường đó ở mọi sản phẩm.
+- `sourceId` là mã ở hệ thống cũ và là khóa để nhận ra bản ghi khi nhập lại; tối đa 200 ký tự. Sản phẩm có hai biến thể trở lên thì mỗi biến thể phải có `sourceId`.
+- `status` là `DRAFT` hoặc `PUBLISHED`. `price` là `null` hoặc có số tiền bằng 0 thì là "liên hệ". Danh mục cha đứng trước hay sau con đều được.
+- Mô tả đi qua cùng `HtmlSanitizer` như API admin. Ảnh `http://` trên CDN của Sapo (`bizweb.dktcdn.net`) được đổi sang `https://`; ảnh `http://` ở nơi khác, và ảnh nằm trong phần tử bị bỏ (như `noscript`, `object`), không được giữ và có cảnh báo nêu tên sản phẩm.
+
+### Quy tắc nhập
+
+- **File thắng.** Bản ghi có trong file thì ghi đè nội dung hiện có, kể cả phần admin đã sửa. Sản phẩm không có trong file thì để nguyên, không xóa.
+- Nhập lại file cũ không ghi gì: mọi bản ghi là `unchanged`, `revision` không đổi, không phát event. Sản phẩm và biến thể giữ nguyên id.
+- Nhiều bản ghi cùng loại có cùng `sourceId`: bản ghi đứng đầu được dùng, các bản ghi sau bị từ chối. Runner giữ chúng trong cùng một lô, nên lô có thể dài hơn 50 một chút.
+- Thương hiệu và danh mục nằm trong một transaction riêng, chạy trước. Sản phẩm chia lô 50, mỗi lô một transaction và tối đa một `ProductsChanged`.
+- Bản ghi hỏng (slug đã có chủ, tham chiếu không tồn tại, dữ liệu sai) bị từ chối; các bản ghi khác của lô vẫn được lưu, và worker chạy tiếp.
+- File không đọc được, sai định dạng, hoặc cả lô lỗi (ví dụ mất kết nối database) thì **worker dừng khởi động** kèm lý do. Các lô trước đó đã được lưu; khởi động lại với cùng file để làm tiếp.
+- Hai worker nhập cùng một file mới cùng lúc: người đến sau có thể thấy bản ghi bị từ chối (`routing.slug-taken` hoặc `platform.conflict`), không có dữ liệu ghi dở. Chỉ đặt biến cho một instance, và gỡ ra khi nhập xong, vì mỗi lần khởi động đều nhập lại và ghi đè.
+
+### Tạo lại dữ liệu dev
+
+`tools/seed/make_seed.py` (chỉ dùng thư viện chuẩn, không tải gì) đọc các trang sản phẩm đã lưu và trang `/collections/all`, rồi thêm 3 sản phẩm có tên ghi rõ "Dữ liệu mẫu". Trang không có giá, SKU hay thông số thì để trống. Địa chỉ email ngoài `oks.com.vn` được thay bằng `email@example.com`, để địa chỉ riêng của ai đó không nằm trong repo. Các trang này không cho biết mã danh mục và thương hiệu của Sapo, nên `sourceId` của danh mục là slug, của thương hiệu là tên. File xuất thật từ Sapo có mã khác sẽ **trùng slug với dữ liệu dev**: nhập nó vào một database mới.
+
+```bash
+# Ở thư mục gốc repo
+python3 -I tools/seed/make_seed.py --pages <thư-mục-*.html> --collections <collections-all.html> --out tools/seed/catalog-dev.json
+python3 -I -m unittest discover -s tools/seed -p 'test_*.py'
+```
+
 ## Quan sát hệ thống
 
 | Gì | Cách |
@@ -602,6 +668,7 @@ Biến môi trường dùng ở staging/production. Bảng theo từng vai trò,
 | `JOBRUNR_WORKER_COUNT` | Chỉ cho `worker`: số job chạy đồng thời (mặc định 5). Mỗi job đang chạy có thể giữ một kết nối, nên để thấp hơn `DB_POOL_SIZE` |
 | `OKS_BOOTSTRAP_ADMIN_EMAIL`, `OKS_BOOTSTRAP_ADMIN_PASSWORD`, `OKS_BOOTSTRAP_ADMIN_NAME` | Admin đầu tiên, chỉ đọc khi chưa có user nào (tên mặc định `Administrator`). **Gỡ mật khẩu khỏi cấu hình sau lần khởi động đầu** |
 | `OKS_INTERNAL_KEY` | Key storefront gửi để không bị tính vào rate limit `public-read` (mục [Rate limit](#rate-limit)); rỗng là không có |
+| `OKS_CATALOG_FILE` | Chỉ cho `worker`: file nhập khi khởi động (mục [Nhập danh mục và sản phẩm từ file](#nhập-danh-mục-và-sản-phẩm-từ-file)); rỗng là không nhập. **Gỡ sau khi nhập xong** |
 | `SERVER_PORT`, `MANAGEMENT_PORT` | Mặc định 8080 và 8081 |
 
 Profile `prod` tắt Swagger/OpenAPI, đặt cookie session `Secure` và ghi log dạng JSON. Mỗi module có `@ConfigurationProperties` dạng record với tiền tố `oks.<module>`, có kiểm tra giá trị khi khởi động; giá trị sai thì ứng dụng không khởi động. `spring.autoconfigure.exclude` đã có trong `application.yml` (tắt `UserDetailsServiceAutoConfiguration` và `EventPublicationAutoConfiguration`): đặt cùng khóa ở nơi khác sẽ **thay** cả danh sách, không nối thêm.
@@ -692,7 +759,7 @@ Hai workflow GitHub Actions ở `.github/workflows/` (chi tiết, tên check và
 
 | Workflow | Làm gì |
 |---|---|
-| `backend.yml` | Job `verify`: `./mvnw -B verify` (format, NullAway, mọi test, kiến trúc, độ phủ, hợp đồng OpenAPI). Job `image`: build image từ **đúng jar vừa qua `verify`**, quét Trivy (fail khi có lỗ hổng HIGH/CRITICAL đã có bản vá, trừ 5 lỗ hổng của `/usr/bin/pebble` trong `apps/backend/.trivyignore.yaml`, hết hạn 05/01/2027); trên `main` mới đẩy image lên GHCR, tag theo commit SHA |
+| `backend.yml` | Job `verify`: test của `tools/seed`, rồi `./mvnw -B verify` (format, NullAway, mọi test, kiến trúc, độ phủ, hợp đồng OpenAPI). Job `image`: build image từ **đúng jar vừa qua `verify`**, quét Trivy (fail khi có lỗ hổng HIGH/CRITICAL đã có bản vá, trừ 5 lỗ hổng của `/usr/bin/pebble` trong `apps/backend/.trivyignore.yaml`, hết hạn 05/01/2027); trên `main` mới đẩy image lên GHCR, tag theo commit SHA |
 | `api-client.yml` | Job `check`: `pnpm install --frozen-lockfile`, sinh client, kiểm file sinh ra không lệch bản đã commit, typecheck, chạy test của client |
 
 - Cả hai có bộ lọc `paths:`: PR không đụng tới đường dẫn nào thì workflow không chạy.

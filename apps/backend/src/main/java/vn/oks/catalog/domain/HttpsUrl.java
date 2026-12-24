@@ -15,7 +15,7 @@ public record HttpsUrl(String value) {
     private static final int MAX_LENGTH = 2000;
 
     public HttpsUrl {
-        if (value.length() > MAX_LENGTH || !isHttps(value)) {
+        if (value.length() > MAX_LENGTH || !Texts.isStorable(value) || !isHttps(value)) {
             throw new DomainException(CatalogErrorCode.INVALID_PRODUCT, "An address must be an absolute https URL.");
         }
     }

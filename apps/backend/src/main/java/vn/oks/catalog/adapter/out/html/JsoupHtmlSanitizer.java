@@ -12,20 +12,25 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
 import org.jsoup.Jsoup;
-import org.jsoup.helper.ValidationException;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
 import org.jsoup.nodes.Node;
 import org.jsoup.nodes.TextNode;
 import org.jsoup.safety.Cleaner;
 import org.jsoup.safety.Safelist;
+import org.jsoup.select.Evaluator;
 import org.jsoup.select.NodeVisitor;
+import org.jsoup.select.QueryParser;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 import vn.oks.catalog.application.port.out.HtmlSanitizer;
+import vn.oks.catalog.domain.CatalogErrorCode;
+import vn.oks.shared.error.DomainException;
 
 /** Lets through what is listed here and nothing else (spec section 6). */
 @Component
@@ -60,6 +65,8 @@ class JsoupHtmlSanitizer implements HtmlSanitizer {
     private static final String NOT_TEXT =
             "script, style, iframe, object, embed, template, noscript, svg, math, title, textarea, select, "
                     + RENAMED_TEMPLATE;
+
+    private static final Evaluator REMOVED = QueryParser.parse(NOT_TEXT);
 
     /** What says the same with an allowed element. A page has one h1, the name of the product. */
     private static final Map<String, String> REPLACED =
@@ -100,6 +107,9 @@ class JsoupHtmlSanitizer implements HtmlSanitizer {
      */
     private static final int MAX_PASSES = 10;
 
+    /** Characters of an address in a report; one that holds the picture itself has millions. */
+    private static final int MAX_REPORTED = 200;
+
     private static Safelist allowed() {
         return new Safelist()
                 .addTags("p", "h2", "h3", "h4", "ul", "ol", "li", "strong", "em", "sub", "sup", "br", "a", "img")
@@ -126,8 +136,42 @@ class JsoupHtmlSanitizer implements HtmlSanitizer {
         return before;
     }
 
+    @Override
+    public Imported sanitizeImported(@Nullable String html, UnaryOperator<String> pictureAddress) {
+        if (html == null) {
+            return new Imported(null, List.of());
+        }
+        List<String> dropped = new ArrayList<>();
+        String clean = clean(html, dirty -> {
+            for (Element picture : dirty.select("img")) {
+                picture.attr("src", pictureAddress.apply(picture.attr("src")));
+                if (picture.closest(REMOVED) != null || !isKept(picture)) {
+                    dropped.add(shortened(picture.attr("src")));
+                }
+            }
+        });
+        return new Imported(sanitize(clean), dropped);
+    }
+
+    /** By the rules of the cleaning itself, so that nothing it drops goes unreported. */
+    private static boolean isKept(Element picture) {
+        Document alone = Document.createShell("");
+        alone.body().appendChild(picture.clone());
+        return withoutUselessElements(KEEPING_GROUPS.clean(alone)).selectFirst("img") != null;
+    }
+
+    private static String shortened(String address) {
+        return address.length() <= MAX_REPORTED ? address : address.substring(0, MAX_REPORTED) + "…";
+    }
+
     private static @Nullable String clean(String html) {
+        return clean(html, dirty -> {});
+    }
+
+    /** @param prepare changes the document before anything is dropped */
+    private static @Nullable String clean(String html, Consumer<Document> prepare) {
         Document dirty = parse(html);
+        prepare.accept(dirty);
         dirty.select(NOT_TEXT).remove();
         REPLACED.forEach((from, to) -> dirty.select(from).forEach(element -> element.tagName(to)));
         showNewLinesOfPreformattedText(dirty);
@@ -153,10 +197,23 @@ class JsoupHtmlSanitizer implements HtmlSanitizer {
     private static Document parse(String html) {
         try {
             return Jsoup.parseBodyFragment(html);
-        } catch (ValidationException e) {
+        } catch (RuntimeException e) {
             // jsoup 1.24.1 fails on some templates at the greatest depth it allows.
             // Under another name they are elements like any other, and dropped all the same.
+            return parseWithoutTemplates(html);
+        }
+    }
+
+    private static Document parseWithoutTemplates(String html) {
+        try {
             return Jsoup.parseBodyFragment(TEMPLATE_TAG.matcher(html).replaceAll("<$1" + RENAMED_TEMPLATE));
+        } catch (RuntimeException e) {
+            // At that depth it also loses count of blocks inside inline elements. Whoever sent this has to be told, and
+            // it must not look like a fault of ours.
+            throw new DomainException(
+                    CatalogErrorCode.INVALID_PRODUCT,
+                    "The description cannot be read as HTML; its elements are nested too deep.",
+                    e);
         }
     }
 

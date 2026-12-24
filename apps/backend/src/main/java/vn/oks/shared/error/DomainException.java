@@ -18,6 +18,12 @@ public class DomainException extends RuntimeException {
         this.errorCode = code;
     }
 
+    /** @param cause for the log only; the client does not get it */
+    public DomainException(ErrorCode code, String detail, Throwable cause) {
+        super(detail, cause);
+        this.errorCode = code;
+    }
+
     public ErrorCode errorCode() {
         return errorCode;
     }

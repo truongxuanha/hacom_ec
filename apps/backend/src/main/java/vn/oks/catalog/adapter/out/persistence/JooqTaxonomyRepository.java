@@ -44,6 +44,12 @@ class JooqTaxonomyRepository implements TaxonomyRepository {
     }
 
     @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void lockForChanges() {
+        TaxonomyLock.forTaxonomyChange(dsl);
+    }
+
+    @Override
     public Optional<Brand> findBrand(BrandId id) {
         return dsl.selectFrom(BRANDS).where(BRANDS.ID.eq(id.value())).fetchOptional(JooqTaxonomyRepository::toDomain);
     }

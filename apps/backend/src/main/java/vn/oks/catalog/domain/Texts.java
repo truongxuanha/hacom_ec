@@ -1,11 +1,12 @@
 package vn.oks.catalog.domain;
 
+import java.nio.charset.StandardCharsets;
 import org.jspecify.annotations.Nullable;
 import vn.oks.shared.error.DomainException;
 import vn.oks.shared.error.ErrorCode;
 
 /** The form texts are stored in: without surrounding spaces, and null instead of nothing. */
-final class Texts {
+public final class Texts {
 
     private Texts() {}
 
@@ -36,10 +37,14 @@ final class Texts {
         if (text.length() > maxLength) {
             throw new DomainException(code, field + " must not be longer than " + maxLength + " characters.");
         }
-        if (text.indexOf('\0') >= 0) {
-            // PostgreSQL cannot store it.
-            throw new DomainException(code, field + " must not contain a NUL character.");
+        if (!isStorable(text)) {
+            throw new DomainException(code, field + " must not contain a NUL character or half of a surrogate pair.");
         }
         return text;
+    }
+
+    /** PostgreSQL refuses a NUL character. Half of a surrogate pair would arrive there as a question mark. */
+    public static boolean isStorable(String text) {
+        return text.indexOf('\0') < 0 && StandardCharsets.UTF_8.newEncoder().canEncode(text);
     }
 }
