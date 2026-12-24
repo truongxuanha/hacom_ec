@@ -13,17 +13,22 @@ if [ -z "${version}" ]; then
   exit 1
 fi
 
-browser="$(docker run --detach --rm --init --ipc=host --network host \
+# Not --rm: what the container printed must outlive it.
+browser="$(docker run --detach --init --ipc=host --network host \
   --user "$(id -u):$(id -g)" -e HOME=/tmp \
   -v "${repo_root}:/workspace:ro" \
   "mcr.microsoft.com/playwright:v${version}-noble" \
   node /workspace/apps/storefront/node_modules/@playwright/test/cli.js run-server --host 127.0.0.1 --port 0)"
-trap 'docker stop --time 2 "${browser}" >/dev/null' EXIT
+trap 'docker rm --force "${browser}" >/dev/null' EXIT
 
 endpoint=""
 for _ in $(seq 50); do
-  endpoint="$(docker logs "${browser}" 2>&1 | sed -n 's/.*\(ws:\/\/[^ ]*\).*/\1/p' | head -n 1)"
-  [ -n "${endpoint}" ] && break
+  running="$(docker inspect --format '{{.State.Running}}' "${browser}")"
+  if [[ "$(docker logs "${browser}" 2>&1)" =~ ws://[^[:space:]]+ ]]; then
+    endpoint="${BASH_REMATCH[0]}"
+    break
+  fi
+  [ "${running}" = true ] || break
   sleep 0.2
 done
 if [ -z "${endpoint}" ]; then

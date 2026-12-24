@@ -7,7 +7,7 @@ export function ImageZoom({ name, className, children }: { name: string; classNa
     <button
       className={`group cursor-zoom-in ${className}`}
       type="button"
-      aria-label={`Phóng to ảnh ${name}`}
+      aria-label={`Xem ảnh lớn: ${name}`}
       data-frame
     >
       {children}

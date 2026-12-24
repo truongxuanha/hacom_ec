@@ -134,7 +134,7 @@
     cursor: pointer;
   }
 
-  :is(a, button, input, select, textarea, summary):focus-visible {
+  :is(a, button, input, select, textarea, summary, [tabindex="0"]):focus-visible {
     outline: 3px solid var(--color-focus);
     outline-offset: 2px;
   }
@@ -184,6 +184,34 @@
 
 .category-menu-button {
   anchor-name: --category-menu-button;
+}
+
+/*
+ * Chrome before 114, Firefox before 125 and Safari before 17, where the menu is a box like any other. After the rules
+ * above, which it replaces in part.
+ */
+@supports not selector(:popover-open) {
+  .category-menu-button {
+    display: none;
+  }
+
+  .category-menu-link {
+    display: flex;
+    /* The page stays at its top when a link leads to the header. */
+    scroll-margin-top: 200px;
+  }
+
+  .category-menu {
+    display: none;
+    position: absolute;
+    top: calc(100% + 2px);
+    left: calc((100% - var(--container-page)) / 2);
+    scroll-margin-top: 200px;
+
+    &:target {
+      display: block;
+    }
+  }
 }
 
 @keyframes drop-in {
@@ -276,13 +304,19 @@
     border-radius: var(--radius-control);
   }
 
-  /* A block, so that a table that is too wide scrolls by itself. */
-  table {
-    display: block;
+  /* Put around each table by lib/description.ts, so that one that is too wide scrolls by itself. */
+  div {
     width: fit-content;
     max-width: 100%;
     margin: 12px 0;
     overflow-x: auto;
+  }
+
+  table table {
+    margin: 12px 0;
+  }
+
+  table {
     border-collapse: collapse;
     font-size: var(--text-13);
     line-height: 1.55;

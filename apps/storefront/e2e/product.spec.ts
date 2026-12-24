@@ -117,7 +117,7 @@ test.describe("what is missing leaves no trace", () => {
     await expect(jump.getByRole("link")).toHaveText(["Mô tả sản phẩm", "Thông số kỹ thuật"]);
     await expect(page.locator("#tai-lieu, #san-pham-lien-quan")).toHaveCount(0);
     // Nothing to enlarge.
-    await expect(main(page).getByRole("button", { name: /Phóng to ảnh/ })).toHaveCount(0);
+    await expect(main(page).getByRole("button", { name: "Xem ảnh lớn" })).toHaveCount(0);
     expect(await main(page).innerText()).not.toMatch(/null|undefined|NaN/);
   });
 
@@ -183,6 +183,64 @@ test("the category menu works with the keyboard", async ({ page, api }) => {
   await expect(button).toBeFocused();
 });
 
+test.describe("in a browser without popover, the category menu", () => {
+  /** Takes from the page what such a browser does not understand. Its styles then ask for a feature that is missing. */
+  test.beforeEach(async ({ page, api }) => {
+    await page.route(/^http:/, async (route) => {
+      const type = route.request().resourceType();
+      if (type !== "document" && type !== "stylesheet") return route.fallback();
+      const response = await route.fetch();
+      const text = await response.text();
+      const body = text.replaceAll(/ popover(target)?="/gi, ' data-unknown$1="').replaceAll(":popover-open", ":unknown");
+      expect(body).not.toBe(text);
+      await route.fulfill({ response, body });
+    });
+    api.add(slug, BARE);
+  });
+
+  const open = (page: Page) => page.getByRole("link", { name: "Danh mục sản phẩm" });
+  const close = (page: Page) => page.getByRole("link", { name: "Đóng danh mục" });
+  const group = (page: Page) => page.locator("summary").first();
+
+  for (const width of [390, 768, 1440]) {
+    test(`is closed, opens below the bar and closes again at ${width} px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto(`/${slug}`);
+      await expect(group(page)).toBeHidden();
+      await expect(page.getByRole("button", { name: "Danh mục sản phẩm" })).toBeHidden();
+
+      await open(page).click();
+      await expect(group(page)).toBeInViewport();
+      const button = (await open(page).boundingBox())!;
+      const menu = (await page.locator("#danh-muc-san-pham").boundingBox())!;
+      expect(menu.x).toBeCloseTo(button.x, 0);
+      expect(menu.y).toBeCloseTo(button.y + button.height + 2, 0);
+      await group(page).click();
+      await expect(page.getByRole("link", { name: "Xem tất cả Thiết bị Điện & Tự động hóa" })).toBeVisible();
+
+      await close(page).click();
+      await expect(group(page)).toBeHidden();
+      await expect(open(page)).toBeInViewport();
+    });
+  }
+
+  test("works with the keyboard", async ({ page }) => {
+    await page.goto(`/${slug}`);
+    await open(page).focus();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Tab");
+    await expect(close(page)).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(group(page)).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Enter");
+    await expect(group(page)).toBeHidden();
+    // Back where it was opened.
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("banner").getByRole("link", { name: "Trang chủ", exact: true })).toBeFocused();
+  });
+});
+
 test("pictures: the main one first, the rest when they are needed, all with a text", async ({ page, api }) => {
   api.add(slug, COMPLETE);
   api.add("san-pham-khac", {
@@ -195,6 +253,8 @@ test("pictures: the main one first, the rest when they are needed, all with a te
   const picture = main(page).getByRole("img", { name: "Động cơ nhìn từ bên trái" });
   await expect(picture).toHaveAttribute("src", "https://cdn.example/servo.jpg");
   await expect(picture).toHaveAttribute("fetchpriority", "high");
+  // The name has to contain what is written on the button, for those who speak to the browser.
+  await expect(page.getByRole("button", { name: "Xem ảnh lớn" })).toBeVisible();
   await expect(picture).not.toHaveAttribute("loading", "lazy");
   await expect(picture).toHaveAttribute("width", "800");
   await expect(main(page).getByRole("img", { name: "Sản phẩm khác" })).toHaveAttribute("loading", "lazy");
@@ -209,12 +269,17 @@ for (const width of [320, 390, 768, 1440]) {
     await page.goto(`/${slug}`);
     const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(await overflow()).toBe(0);
-    const table = await page.locator("#mo-ta table").evaluate((element) => ({
-      isScrollable: element.scrollWidth > element.clientWidth && getComputedStyle(element).overflowX === "auto",
-      inside: element.getBoundingClientRect().right <= element.parentElement!.getBoundingClientRect().right + 1,
-    }));
-    expect(table.inside).toBe(true);
-    if (width < 1000) expect(table.isScrollable).toBe(true);
+    const box = page.getByRole("group", { name: "Bảng 1" });
+    await expect(box.getByRole("table")).toHaveCSS("display", "table");
+    const isInside = await box.evaluate(
+      (element) => element.getBoundingClientRect().right <= element.parentElement!.getBoundingClientRect().right + 1,
+    );
+    expect(isInside).toBe(true);
+    if (width < 1000) {
+      await box.focus();
+      await page.keyboard.press("ArrowRight");
+      await expect.poll(() => box.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+    }
     await page.goto(`/${slug}-2`);
     expect(await overflow()).toBe(0);
   });
@@ -286,6 +351,7 @@ test("related products that fail take only their block with them", async ({ page
   api.add("san-pham-khac", { id: id(50), name: "Sản phẩm khác", categoryId: COMPLETE.categoryId });
   api.failingPaths.add(`/api/v1/products/${slug}/related`);
   expect((await page.goto(`/${slug}`))?.status()).toBe(200);
+  expect(api.takeRequests().map(({ path }) => path)).toContain(`/api/v1/products/${slug}/related`);
   await expect(page.locator("#mo-ta")).toBeVisible();
   await expect(page.locator("#san-pham-lien-quan")).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Sản phẩm liên quan" })).toHaveCount(0);

@@ -32,6 +32,8 @@ pnpm test:e2e
 
 Test hỏng để lại trace trong `.playwright/`.
 
+Trình duyệt chưa có Popover API (Chrome dưới 114, Firefox dưới 125, Safari dưới 17) mở và đóng menu danh mục bằng hai link và `:target`. Test giả lập các trình duyệt này bằng cách xóa phần chúng không hiểu khỏi trang.
+
 `build` không cần backend hay key. `test:production` và `test:e2e` build một bản sao trong `.production-test/`, nên không đụng tới `.next`; đừng chạy hai lệnh cùng lúc.
 
 ## Biến môi trường
@@ -58,7 +60,7 @@ Server kiểm các biến khi khởi động; thiếu hoặc sai thì dừng nga
 | `components/Icon.tsx`, `lib/icons.ts` | Icon SVG của prototype |
 | `lib/navigation.ts` | Cây danh mục và các link cố định. Đổi tên hay thứ tự danh mục thì sửa ở đây |
 | `lib/contact.ts` | Điện thoại, email, tên công ty |
-| `lib/description.ts`, `lib/price.ts` | Ảnh trong mô tả tải khi cần; cách viết giá |
+| `lib/description.ts`, `lib/price.ts` | Ảnh trong mô tả tải khi cần, mỗi bảng nằm trong khung cuộn riêng; cách viết giá |
 | `lib/api.ts` | Nơi duy nhất gọi backend. Mỗi câu trả lời được giữ tối đa 1 giờ, gắn tag |
 | `lib/backend-fetch.ts` | Giới hạn 5 giây cho mỗi request tới backend, kể cả phần thân. `instrumentation.ts` đặt nó bên dưới `fetch` của Next.js |
 | `lib/page-cache.ts` | Nơi Next.js giữ trang và câu trả lời của backend (`cacheHandler`) |

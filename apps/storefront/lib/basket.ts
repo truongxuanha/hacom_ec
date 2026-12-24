@@ -1,13 +1,12 @@
 import { createBrowserStore } from "./browser-store";
 import { parseProductReference, type ProductReference } from "./product-reference";
+import { MAX_QUANTITY } from "./quantity";
 
 /** The list of products the visitor wants a quotation for. One line for each variant. */
 export interface BasketLine extends ProductReference {
   /** 1 to 9,999. */
   quantity: number;
 }
-
-export const MAX_QUANTITY = 9_999;
 
 const store = createBrowserStore<BasketLine>({
   key: "oks.basket",

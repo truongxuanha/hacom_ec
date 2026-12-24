@@ -1,6 +1,7 @@
 import { outlineButton, primaryButton } from "@/components/button-styles";
 import { Icon } from "@/components/Icon";
 import type { ProductReference } from "@/lib/product-reference";
+import { MAX_QUANTITY } from "@/lib/quantity";
 import { SaveButton } from "./SaveButton";
 
 const step = "h-[38px] w-[34px] bg-[#f6f9fb] text-[19px] font-[650] text-[#486b80] hover:bg-[#e8f4fa] focus-visible:-outline-offset-3";
@@ -21,7 +22,7 @@ export function PurchasePanel({ product }: { product: ProductReference }) {
             className="w-[55px] [appearance:textfield] text-center text-[#28465c] -outline-offset-2! [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
             type="number"
             min={1}
-            max={9999}
+            max={MAX_QUANTITY}
             defaultValue={1}
           />
           <button className={step} type="button" aria-label="Tăng số lượng">

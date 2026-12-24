@@ -6,7 +6,7 @@ import { SupportButton } from "@/components/layout/SupportButton";
 import { MAIN_ID } from "@/components/main-id";
 import type { Product, ProductCard as Card } from "@/lib/api";
 import { PHONE } from "@/lib/contact";
-import { withLazyPictures } from "@/lib/description";
+import { prepareDescription } from "@/lib/description";
 import { PRODUCTS_LINK } from "@/lib/navigation";
 import { formatPrice } from "@/lib/price";
 import { CopySku } from "./CopySku";
@@ -205,7 +205,7 @@ function Description({ html }: { html: string | null }) {
       <h2 className={panelTitle}>Mô tả sản phẩm</h2>
       {html ? (
         // The backend has cleaned it (spec, section 6).
-        <div className="description" dangerouslySetInnerHTML={{ __html: withLazyPictures(html) }} />
+        <div className="description" dangerouslySetInnerHTML={{ __html: prepareDescription(html) }} />
       ) : (
         <p className="mt-3 text-muted">Thông tin chi tiết đang được cập nhật. Liên hệ OKS để được hỗ trợ.</p>
       )}
