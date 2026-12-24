@@ -29,6 +29,10 @@ interface Work {
    * refresh it then, and does not tell us.
    */
   isRunning: boolean;
+  /** Address of the answer; none for a page. */
+  url: string | undefined;
+  /** Requests for the answer that go by this record. */
+  readers: number;
   ended: Promise<void>;
   end(): void;
 }
@@ -107,6 +111,17 @@ export function onExpire(tags: readonly string[], callback: () => void): () => v
   return () => void state.listeners.delete(listener);
 }
 
+/**
+ * For a request whose answer Next.js does not store, which it does not tell us: without this, the record of each
+ * unknown slug would stay. Another page that reads the address at the same time keeps the start they share. The page
+ * of the slug has a record of its own, so one that was begun before the slug became a product stays unusable.
+ */
+export function endAnswer(url: string): void {
+  for (const [key, work] of state.work) {
+    if (work.url === url && --work.readers === 0) state.work.delete(key);
+  }
+}
+
 function isExpired(tags: readonly string[], began: number): boolean {
   return tags.some((tag) => (state.expired.get(tag) ?? -Infinity) >= began);
 }
@@ -116,7 +131,7 @@ function remove(key: string): void {
   state.entries.delete(key);
 }
 
-function begin(key: string, replaces: readonly string[]): void {
+function begin(key: string, replaces: readonly string[], url?: string): void {
   const time = now();
   if (state.work.size >= 1000) {
     // Work that failed is never stored and would stay here.
@@ -124,7 +139,7 @@ function begin(key: string, replaces: readonly string[]): void {
   }
   let end = () => {};
   const ended = new Promise<void>((resolve) => (end = resolve));
-  state.work.set(key, { began: time, replaces, isRunning: false, ended, end });
+  state.work.set(key, { began: time, replaces, isRunning: false, url, readers: 1, ended, end });
 }
 
 /** Finds the refresh that a request for data belongs to: every tag of the data is on the page it replaces. */
@@ -159,7 +174,10 @@ export default class PageCache implements CacheHandler {
       markRunning(context.tags ?? []);
       // Two pages may read one address at a time. The earlier start is the safe one for both.
       const present = state.work.get(key);
-      if ((!entry || isOld) && !(present && now() - present.began < LONGEST_WORK_MS)) begin(key, []);
+      if (!entry || isOld) {
+        if (present && now() - present.began < LONGEST_WORK_MS) present.readers++;
+        else begin(key, [], context.fetchUrl);
+      }
     } else if (!entry) {
       begin(key, []);
     } else if (isOld) {

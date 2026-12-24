@@ -1,4 +1,4 @@
-import { onExpire } from "./page-cache";
+import { endAnswer, onExpire } from "./page-cache";
 
 const TIMEOUT_MS = 5000;
 
@@ -30,6 +30,7 @@ export function limitBackendTime(send: typeof fetch, backend: string): typeof fe
         const response = await send(input, { ...init, signal: AbortSignal.any(signals) });
         const body = await response.arrayBuffer();
         if (outdated.signal.aborted) continue;
+        if (response.status === 404) endAnswer(url);
         return new Response(response.body === null ? null : body, response);
       } catch (error) {
         if (!outdated.signal.aborted) throw error;

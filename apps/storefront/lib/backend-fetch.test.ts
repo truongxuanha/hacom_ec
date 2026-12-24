@@ -2,7 +2,7 @@ import { createServer, type RequestListener, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { limitBackendTime, type BackendRequestInit } from "./backend-fetch";
-import { expireTags } from "./page-cache";
+import PageCache, { expireTags } from "./page-cache";
 
 let server: Server;
 let origin: string;
@@ -113,6 +113,26 @@ it("does not begin the 5 seconds anew when it asks again", async () => {
   await expireTags(["slug:a"]);
   await failure;
   expect(performance.now() - begin).toBeLessThan(240);
+});
+
+it.each([
+  [404, true],
+  [503, false],
+])("after an answer with status %i, the next one counts from its own start: %s", async (status, isUsable) => {
+  const url = `${origin}/path`;
+  const tags = ["slug:a"];
+  const cache = new PageCache({ maxMemoryCacheSize: 1e6, _requestHeaders: {}, revalidatedTags: [] });
+  // What Next.js does around the request: it looks for the answer first, and stores it only when it is a 200.
+  const lookUp = () => cache.get(url, { kind: "FETCH", tags, fetchUrl: url } as Parameters<PageCache["get"]>[1]);
+  await lookUp();
+  answer = saying("text", status);
+  await ask(tags);
+  await expireTags(tags);
+  await new Promise((resolve) => setTimeout(resolve, 2));
+  await lookUp();
+  const stored = { kind: "FETCH", data: { headers: {}, body: "", url }, tags, revalidate: 3600 };
+  await cache.set(url, stored as never, { fetchCache: true, tags });
+  expect((await lookUp()) !== null).toBe(isUsable);
 });
 
 it("leaves requests to other servers alone", async () => {

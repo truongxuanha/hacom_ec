@@ -180,6 +180,17 @@ describe("not found", () => {
     expect(await page.text()).toContain("Brand new");
   });
 
+  it("does not make the answer for the new product count as older than its tag", async () => {
+    await get(`/${slug}`);
+    api.add(slug, { id: id(count), name: "Brand new", categoryId: CATEGORY });
+    await revalidate([`slug:${slug}`]);
+    await get(`/${slug}`);
+    api.takeRequests();
+    await revalidate([`product:${id(count)}`]);
+    await get(`/${slug}`);
+    expect(paths()).toEqual([`/api/v1/products/${slug}`, `/api/v1/products/${slug}/related`]);
+  });
+
   it.each(["Upper-Case", "-hyphen", "a.b", "favicon.ico", "%C4%91", "a%2Fb", "products", "admin", "x".repeat(201)])(
     "is the answer for /%s without a request to the backend",
     async (path) => {

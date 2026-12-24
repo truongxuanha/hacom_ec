@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type PageCacheClass from "./page-cache";
 
 type Module = typeof import("./page-cache");
@@ -19,7 +19,8 @@ const open = (maxMemoryCacheSize = 1e6): PageCache =>
   new cacheModule.default({ maxMemoryCacheSize, _requestHeaders: {}, revalidatedTags: [] });
 
 const PAGE = { kind: "APP_PAGE", isFallback: false } as Parameters<PageCache["get"]>[1];
-const ANSWER = (tags: string[]) => ({ kind: "FETCH", tags }) as Parameters<PageCache["get"]>[1];
+const ANSWER = (tags: string[], fetchUrl = "") =>
+  ({ kind: "FETCH", tags, fetchUrl }) as Parameters<PageCache["get"]>[1];
 
 function store(cache: PageCache, key: string, html: string, tags = "slug:a", revalidate = 3600) {
   const page = { kind: "APP_PAGE", html, headers: { "x-next-cache-tags": tags }, status: 200 };
@@ -73,6 +74,57 @@ it("does not use what was begun before its tag expired and stored after", async 
   vi.advanceTimersByTime(10);
   await store(cache, "/a", "new");
   expect(htmlOf(await cache.get("/a", PAGE))).toBe("new");
+});
+
+describe("an answer that is never stored", () => {
+  const URL_A = "http://api/routes/a";
+  const askForAnswer = () => open().get("answer", ANSWER(["slug:a"], URL_A));
+
+  it("leaves no record of the work, so that the next one counts from its own start", async () => {
+    await askForAnswer();
+    cacheModule.endAnswer(URL_A);
+    vi.advanceTimersByTime(10);
+    await cacheModule.expireTags(["slug:a"]);
+    vi.advanceTimersByTime(10);
+    await askForAnswer();
+    await storeAnswer(open(), "answer", ["slug:a"]);
+    expect(await askForAnswer()).not.toBeNull();
+  });
+
+  it("does not make a page usable that was begun before the slug became a product", async () => {
+    await open().get("/a", PAGE);
+    await askForAnswer();
+    cacheModule.endAnswer(URL_A);
+    vi.advanceTimersByTime(10);
+    await cacheModule.expireTags(["slug:a"]);
+    vi.advanceTimersByTime(10);
+    await store(open(), "/a", "not found");
+    expect(await open().get("/a", PAGE)).toBeNull();
+  });
+
+  it("keeps the start for another page that still reads the same address", async () => {
+    await askForAnswer();
+    await askForAnswer();
+    cacheModule.endAnswer(URL_A);
+    vi.advanceTimersByTime(10);
+    await cacheModule.expireTags(["slug:a"]);
+    vi.advanceTimersByTime(10);
+    // A third one begins before the second stores what it read before the change.
+    await askForAnswer();
+    await storeAnswer(open(), "answer", ["slug:a"]);
+    expect(await askForAnswer()).toBeNull();
+  });
+
+  it("leaves the work on other addresses alone", async () => {
+    await askForAnswer();
+    cacheModule.endAnswer("http://api/routes/b");
+    vi.advanceTimersByTime(10);
+    await cacheModule.expireTags(["slug:a"]);
+    vi.advanceTimersByTime(10);
+    await askForAnswer();
+    await storeAnswer(open(), "answer", ["slug:a"]);
+    expect(await askForAnswer()).toBeNull();
+  });
 });
 
 /** A page past its lifetime that is asked for: Next.js refreshes it, unless it was a prefetch. */
