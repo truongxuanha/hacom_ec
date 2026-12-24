@@ -1,0 +1,68 @@
+import "server-only";
+import { cache } from "react";
+import type { components } from "@oks/api-client";
+import { env } from "./env";
+import { isSlug } from "./slug";
+import { categoryTag, productTag, slugTag, type CacheTag } from "./tags";
+
+type Schemas = components["schemas"];
+
+export type Product = Schemas["ProductResponse"];
+export type ProductCard = Schemas["ProductCardResponse"];
+/** What a slug leads to. Only types that have a page: the others are not found. */
+export type Route = Schemas["RouteResponse"] & { type: "PRODUCT" };
+
+const HOUR = 3600;
+const TIMEOUT_MS = 5000;
+
+/**
+ * Asks the backend. Each reader below is wrapped in `cache`, because React does not merge equal requests that have a
+ * signal: the metadata and the page would ask twice.
+ *
+ * @returns null when the backend answers 404
+ */
+async function read<T>(path: string, tags: CacheTag[]): Promise<T | null> {
+  const { apiBaseUrl, internalKey } = env();
+  const response = await fetch(`${apiBaseUrl}${path}`, {
+    headers: { "X-OKS-Internal-Key": internalKey },
+    next: { tags, revalidate: HOUR },
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  if (response.status === 404) return null;
+  // Thrown, not returned: Next.js then keeps the page it has instead of storing a failure.
+  if (!response.ok) throw new Error(`The API answered ${response.status} for ${path}`);
+  return (await response.json()) as T;
+}
+
+/**
+ * What the slug leads to, or null when there is no page. With `moved`, the slug is a former one and `route.slug` the
+ * current one.
+ */
+export const findRoute = cache(async (slug: string): Promise<Route | null> => {
+  if (!isSlug(slug)) return null;
+  const route = await read<Schemas["RouteResponse"]>(`/api/v1/routes/${slug}`, [slugTag(slug)]);
+  return route !== null && isProduct(route) ? route : null;
+});
+
+const isProduct = (route: Schemas["RouteResponse"]): route is Route => route.type === "PRODUCT";
+
+const readProduct = cache((slug: string, id: string) =>
+  read<Product>(`/api/v1/products/${slug}`, [productTag(id)]),
+);
+
+/** The product of a route that has not moved, or null when it is gone since. */
+export function getProduct(route: Pick<Route, "id" | "slug">): Promise<Product | null> {
+  return readProduct(route.slug, route.id);
+}
+
+const readRelated = cache((slug: string, id: string, categoryId: string) =>
+  read<ProductCard[]>(`/api/v1/products/${slug}/related`, [productTag(id), categoryTag(categoryId)]),
+);
+
+/** Up to 5 products of the same primary category. Throws like the others: the page decides to do without. */
+export async function getRelatedProducts(
+  product: Pick<Product, "id" | "slug" | "primaryCategoryId">,
+): Promise<ProductCard[]> {
+  if (product.primaryCategoryId === null) return [];
+  return (await readRelated(product.slug, product.id, product.primaryCategoryId)) ?? [];
+}

@@ -14,10 +14,11 @@ Nền tảng website mới cho OKS Việt Nam, thay thế Sapo: storefront Next.
 | Thư mục | Nội dung |
 |---|---|
 | `apps/backend` | Spring Boot 4 + Java 25, modular monolith (vai trò `api` / `worker` / `migrate`); nền móng đã dựng, module `identity` chạy thật |
-| `apps/storefront` | Next.js storefront (chưa khởi tạo) |
+| `apps/storefront` | Website công khai, Next.js 16 ([README](apps/storefront/README.md)); đã có khung, chưa có trang sản phẩm |
 | `apps/admin` | React SPA quản trị (chưa khởi tạo) |
 | `apps/packages` | Package dùng chung: `api-client` (`@oks/api-client`, client TypeScript sinh từ OpenAPI) |
 | `docker-compose.yml` | Dịch vụ cho môi trường dev, chỉ bind `127.0.0.1` (PostgreSQL 18 cổng 5434, Valkey 9.2 cổng 6380, Grafana cổng 3000, OTLP 4317/4318) |
+| `scripts/pnpm-docker.sh` | Chạy pnpm bằng Node 26 trong container, cho máy có Node khác |
 | `infra/postgres/init` | Script tạo user `oks_migrator` và `oks_app` cho database dev và test |
 | `.github` | Workflow CI (`backend`, `api-client`) và Dependabot |
 | `docs` | Thiết kế, runbook, spec và plan |
@@ -26,7 +27,7 @@ Nền tảng website mới cho OKS Việt Nam, thay thế Sapo: storefront Next.
 
 Backend: xem [apps/backend/README.md](apps/backend/README.md) (cài JDK 25 hoặc dùng `scripts/mvnw-docker.sh`, `docker compose up -d --wait`, chạy ứng dụng, kịch bản smoke cho identity).
 
-Client TypeScript (cần Node 26, xem `.nvmrc`, và pnpm 12.30.1; image `node:26` không có corepack nên cài bằng `npm install -g pnpm@12.30.1`):
+Client TypeScript (cần Node 26, xem `.nvmrc`, và pnpm 12.30.1; image `node:26` không có corepack nên cài bằng `npm install -g pnpm@12.30.1`). Máy có Node khác thì thay `pnpm` bằng `./scripts/pnpm-docker.sh`; image đó không có git nên bước so sánh trong `check` phải chạy riêng (`generate`, rồi `git diff` ở ngoài):
 
 ```bash
 pnpm install

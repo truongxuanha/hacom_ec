@@ -1,0 +1,4 @@
+next-env.d.ts
+*.tsbuildinfo
+# A copy of the application with a page of the tests in it (tests/production)
+/.production-test/

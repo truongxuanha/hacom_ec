@@ -198,9 +198,9 @@ oks:
 
 Phiên bản ghim chính xác: `next` 16.5.3, `react` và `react-dom` 19.3.1, `vitest` 5.1.2, `@playwright/test` 1.66.1, `typescript` 5.9.3, `tailwindcss` và `@tailwindcss/postcss` 4.3.5.
 
-- [ ] **Bước 1: `next.config.ts`:** `transpilePackages: ["@oks/api-client"]`, không bật `cacheComponents`, không ghi ISR ra đĩa, giới hạn bộ nhớ cache, tắt `x-powered-by`, `X-Robots-Tag: noindex` khi `SITE_ENV` khác `production`. Tra tên tùy chọn trong `node_modules/next/dist/docs` của đúng bản đã cài, không dựa vào trí nhớ.
-- [ ] **Bước 2: Token Tailwind.** `globals.css` chỉ có `@import "tailwindcss"`, `@font-face`, `@theme` và style nền. Lấy giá trị token từ `:root` và các giá trị lặp lại trong CSS của prototype. Preflight của Tailwind khác style nền của prototype: đối chiếu cỡ chữ, `line-height`, viền và `button`.
-- [ ] **Bước 3: `lib/api.ts`** là nơi duy nhất gọi backend. Dùng thẳng `fetch` với kiểu lấy từ `@oks/api-client`, vì cần truyền `next: { tags, revalidate }`:
+- [x] **Bước 1: `next.config.ts`:** `transpilePackages: ["@oks/api-client"]`, không bật `cacheComponents`, không ghi ISR ra đĩa, giới hạn bộ nhớ cache, tắt `x-powered-by`, `X-Robots-Tag: noindex` khi `SITE_ENV` khác `production`. Tra tên tùy chọn trong `node_modules/next/dist/docs` của đúng bản đã cài, không dựa vào trí nhớ.
+- [x] **Bước 2: Token Tailwind.** `globals.css` chỉ có `@import "tailwindcss"`, `@font-face`, `@theme` và style nền. Lấy giá trị token từ `:root` và các giá trị lặp lại trong CSS của prototype. Preflight của Tailwind khác style nền của prototype: đối chiếu cỡ chữ, `line-height`, viền và `button`.
+- [x] **Bước 3: `lib/api.ts`** là nơi duy nhất gọi backend. Dùng thẳng `fetch` với kiểu lấy từ `@oks/api-client`, vì cần truyền `next: { tags, revalidate }`:
 
 ```ts
 import "server-only";
@@ -221,10 +221,10 @@ async function read<T>(path: string, tags: string[]): Promise<T | null> {
 ```
 
   Test: tag đúng cho từng hàm, slug sai định dạng không gọi backend, 404 thành `null`, 500 ném lỗi.
-- [ ] **Bước 4: `lib/basket.ts`.** Test: cộng dồn chặn ở 9.999; JSON hỏng, sai phiên bản, dòng thiếu trường bị bỏ mà không ném lỗi; sự kiện `storage` cập nhật tab khác; `localStorage` bị chặn thì vẫn dùng được trong phiên; ảnh chụp phía server luôn rỗng để không lệch hydration.
-- [ ] **Bước 5: `/internal/revalidate`.** Test: thiếu hoặc sai key 401; tag lạ hoặc quá 100 tag 400; đúng thì gọi `revalidateTag(tag, { expire: 0 })` cho từng tag. So key theo thời gian cố định.
-- [ ] **Bước 6: Chạy** `pnpm -F @oks/storefront typecheck`, `lint`, `test`, `build`. Expected: đều qua, và build **không cần** backend đang chạy.
-- [ ] **Bước 7: Commit** `feat(storefront): Next.js skeleton, API access and browser stores`.
+- [x] **Bước 4: `lib/basket.ts`.** Test: cộng dồn chặn ở 9.999; JSON hỏng, sai phiên bản, dòng thiếu trường bị bỏ mà không ném lỗi; sự kiện `storage` cập nhật tab khác; `localStorage` bị chặn thì vẫn dùng được trong phiên; ảnh chụp phía server luôn rỗng để không lệch hydration.
+- [x] **Bước 5: `/internal/revalidate`.** Test: thiếu hoặc sai key 401; tag lạ hoặc quá 100 tag 400; đúng thì gọi `revalidateTag(tag, { expire: 0 })` cho từng tag. So key theo thời gian cố định.
+- [x] **Bước 6: Chạy** `pnpm -F @oks/storefront typecheck`, `lint`, `test`, `build`. Expected: đều qua, và build **không cần** backend đang chạy.
+- [x] **Bước 7: Commit** `feat(storefront): Next.js skeleton, API access and browser stores`.
 
 ## Task 9: Trang sản phẩm, phần server
 

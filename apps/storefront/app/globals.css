@@ -1,0 +1,147 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: "OKS Inter";
+  src: url("../public/assets/inter-regular.woff") format("woff");
+  font-weight: 400 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "OKS Inter";
+  src: url("../public/assets/inter-bold.woff") format("woff");
+  font-weight: 600 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* The names are explained in README.md. Values: computed styles of the prototype's product page. */
+@theme {
+  /* Tailwind's own scales have near misses for all of these (text-sm, rounded-md, text-blue-600): without them, a class
+     that is not ours does nothing. */
+  --color-*: initial;
+  --text-*: initial;
+  --radius-*: initial;
+  --shadow-*: initial;
+  --breakpoint-*: initial;
+
+  --font-sans: "OKS Inter", Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+
+  --color-white: #fff;
+  --color-page: #f7f9fb;
+  --color-soft: #f3f7f9;
+  --color-line: #dfe6ec;
+  --color-line-strong: #bdcbd7;
+  --color-ink: #172c3d;
+  --color-heading: #173955;
+  --color-muted: #627887;
+  --color-brand: #0c70a8;
+  --color-brand-dark: #075589;
+  --color-action: #0c73af;
+  --color-action-dark: #075b91;
+  --color-outline: #13395a;
+  --color-outline-soft: #f2f7fb;
+  --color-outline-line: #6b93b6;
+  --color-accent: #ed671f;
+  --color-topbar: #edf3f7;
+  --color-topbar-ink: #516a7d;
+  --color-footer: #081e31;
+  --color-footer-ink: #adbed0;
+  --color-focus: #66b8ff;
+
+  --text-11: 0.6875rem;
+  --text-12: 0.75rem;
+  --text-13: 0.8125rem;
+  --text-14: 0.875rem;
+  --text-15: 0.9375rem;
+  --text-16: 1rem;
+  --text-18: 1.125rem;
+  --text-21: 1.3125rem;
+  --text-25: 1.5625rem;
+
+  --tracking-control: -0.015em;
+
+  --radius-chip: 5px;
+  --radius-control: 7px;
+  --radius-field: 9px;
+  --radius-panel: 11px;
+  --radius-card: 12px;
+
+  --shadow-button: 0 3px 7px #0c73af15;
+  --shadow-button-hover: 0 5px 12px #096ba52b;
+  --shadow-card: 0 1px 3px #12385408;
+  --shadow-menu: 0 15px 35px #07264027;
+
+  /* The prototype has max-width: 640, 900, 1000, 1150 and 1250 px; its narrow layout ends one pixel before these. */
+  --breakpoint-sm: 641px;
+  --breakpoint-md: 901px;
+  --breakpoint-lg: 1001px;
+  --breakpoint-xl: 1151px;
+  --breakpoint-2xl: 1251px;
+
+  --container-page: min(1360px, calc(100% - var(--page-gutter)));
+}
+
+@layer base {
+  :root {
+    --page-gutter: 28px;
+
+    @variant sm {
+      --page-gutter: 48px;
+    }
+
+    @variant 2xl {
+      --page-gutter: 64px;
+    }
+  }
+
+  /* Tailwind's reset gives borders the colour of the text. */
+  *,
+  ::before,
+  ::after {
+    border-color: var(--color-line);
+  }
+
+  body {
+    background: var(--color-page);
+    color: var(--color-ink);
+    line-height: 1.6;
+  }
+
+  /* Tailwind's reset takes these from the headings, the prototype has them everywhere. */
+  h1,
+  h2,
+  h3 {
+    font-weight: 700;
+    line-height: 1.22;
+    letter-spacing: -0.045em;
+  }
+
+  h2 {
+    line-height: 1.16;
+  }
+
+  h3 {
+    letter-spacing: -0.025em;
+  }
+
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+
+  :is(a, button, input, select, textarea):focus-visible {
+    outline: 3px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation: none !important;
+      transition: none !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}

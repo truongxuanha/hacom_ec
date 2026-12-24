@@ -1,0 +1,70 @@
+# Storefront
+
+Website công khai của OKS: Next.js 16 (App Router, ISR), React 19, Tailwind 4. Thiết kế: [spec lát cắt trang sản phẩm](../../docs/superpowers/specs/2026-12-24-product-detail-slice-design.md).
+
+## Chạy
+
+Cần Node 26 và pnpm (xem `.nvmrc`, `package.json` ở gốc repo). Máy có Node khác thì thay `pnpm` bằng `../../scripts/pnpm-docker.sh`. Chọn một cách và dùng cho mọi lệnh: container dùng Alpine (musl) nên `node_modules` cài ở đó không chạy được ngoài container.
+
+```bash
+pnpm install
+cp .env.example .env.local   # rồi điền hai key
+pnpm dev                     # http://127.0.0.1:3000
+pnpm typecheck && pnpm lint && pnpm test && pnpm build
+pnpm test:production         # build, chạy bản production với API giả (khoảng 15 giây)
+```
+
+`build` không cần backend hay key. `test:production` build một bản sao trong `.production-test/`, nên không đụng tới `.next`.
+
+## Biến môi trường
+
+Server kiểm các biến khi khởi động; thiếu hoặc sai thì dừng ngay và nêu tên biến, không in giá trị.
+
+| Biến | Quy tắc |
+|---|---|
+| `OKS_API_BASE_URL` | Địa chỉ backend nhìn từ server này: `http(s)://host[:port]`, không có `/` ở cuối |
+| `OKS_INTERNAL_KEY` | Giống `OKS_INTERNAL_KEY` của `api`. Từ 32 ký tự ASCII nhìn thấy được |
+| `OKS_REVALIDATE_KEY` | Giống `OKS_REVALIDATE_KEY` của `worker`. Cùng quy tắc, nhưng là giá trị khác |
+| `SITE_URL` | Địa chỉ khách nhìn thấy, không có `/` ở cuối; `https` ở production |
+| `SITE_ENV` | `development`, `staging` hoặc `production` |
+
+**`SITE_ENV` phải có cả lúc `next build`.** Next.js ghi header `X-Robots-Tag: noindex` vào bản build. Build không có `SITE_ENV=production` thì có `noindex`, và server từ chối chạy bản đó ở production (cũng như ngược lại). Vì vậy staging và production cần hai bản build.
+
+## Cấu trúc
+
+| File | Việc |
+|---|---|
+| `lib/api.ts` | Nơi duy nhất gọi backend. Mỗi câu trả lời được giữ tối đa 1 giờ, gắn tag |
+| `lib/tags.ts`, `lib/slug.ts` | Dạng của tag và slug, giống luật ở backend |
+| `lib/env.ts` | Biến môi trường, chỉ dùng ở server |
+| `app/internal/revalidate` | Backend gọi sau khi dữ liệu đổi, để bỏ cache theo tag |
+| `lib/basket.ts`, `lib/saved.ts` | Danh sách báo giá và sản phẩm đã lưu, giữ trong `localStorage`, đồng bộ giữa các tab |
+
+Đổi trường của một dòng trong `localStorage` thì tăng `version` trong file tương ứng; dữ liệu cũ của khách sẽ bị bỏ.
+
+Cache nằm trong bộ nhớ (tối đa 256 MB mỗi instance), không ghi ra đĩa. Khởi động lại là cache trống.
+
+## Token Tailwind
+
+Khai trong `@theme` của `app/globals.css`, giá trị lấy từ computed style của prototype. Thang màu, cỡ chữ, bo góc, bóng và điểm gãy mặc định của Tailwind đã tắt: `text-sm`, `rounded-md` hay `text-blue-600` gần giống nhưng không đúng thiết kế, nay không có tác dụng. Khoảng cách, độ đậm và `leading-*` vẫn là của Tailwind.
+
+| Nhóm | Token | Dùng cho |
+|---|---|---|
+| Nền | `page`, `white`, `soft` | Nền trang; khung nội dung; ô nền nhạt như cột nhãn của bảng thông số |
+| Chữ | `ink`, `heading`, `muted` | Chữ thường; tiêu đề ở trang sản phẩm; chữ phụ (prototype dùng cho mọi `<p>`) |
+| Viền | `line`, `line-strong` | Viền mặc định của `border`; viền nút phụ |
+| Thương hiệu | `brand`, `brand-dark`, `accent` | Menu, link, trạng thái đang chọn; khi rê chuột; số đếm màu cam |
+| Nút chính | `action`, `action-dark` | Nền; khi rê chuột. Khác `brand` một chút, đúng như prototype |
+| Nút phụ | `outline`, `outline-soft`, `outline-line` | Chữ; nền và viền khi rê chuột |
+| Thanh trên, chân trang | `topbar`, `topbar-ink`, `footer`, `footer-ink` | Nền và chữ |
+| Focus | `focus` | Viền focus, đã đặt sẵn cho link, nút và ô nhập |
+| Cỡ chữ | `text-11` … `text-25` | Tên là số px ở cỡ chữ gốc 16px. Không kèm `line-height`: mặc định kế thừa 1.6 |
+| Khoảng chữ | `tracking-control` | Chữ trong nút |
+| Bo góc | `rounded-chip` 5, `-control` 7, `-field` 9, `-panel` 11, `-card` 12 px | Nhãn nhỏ; nút; ô tìm kiếm; khung nội dung; thẻ sản phẩm |
+| Bóng | `shadow-button`, `-button-hover`, `-card`, `-menu` | Nút chính; thẻ sản phẩm; menu xổ xuống |
+| Điểm gãy | `sm` 641, `md` 901, `lg` 1001, `xl` 1151, `2xl` 1251 px | `max-sm:` đúng bằng `max-width: 640px` của prototype, tương tự với các mốc khác |
+| Bề rộng | `w-page` | Khung nội dung 1360 px, lề tự đổi theo màn hình. Đi cùng `mx-auto` |
+
+Giá trị chỉ xuất hiện một lần thì viết thẳng, ví dụ `text-[34px]`. Dùng lại từ ba nơi thì thêm token.
+
+Font Inter theo giấy phép OFL (`public/assets/inter-OFL.txt`).
