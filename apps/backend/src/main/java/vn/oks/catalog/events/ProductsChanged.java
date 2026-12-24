@@ -18,7 +18,8 @@ public record ProductsChanged(List<Change> changes) {
     /**
      * @param slugs the addresses that answer differently now: the current slug, and every former one as well when the slug
      *     or the visibility of the product has changed
-     * @param categoryIds primary categories before and after
+     * @param categoryIds the categories whose lists of products are different now: the primary category before and after when
+     *     the product came, went or moved, or has another card or brand; empty when only its own page has changed
      */
     public record Change(UUID productId, Set<String> slugs, Set<UUID> categoryIds) {
 

@@ -21,6 +21,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
@@ -618,6 +620,41 @@ class CatalogImportTests {
                         .extracting(Change::productId)
                         .containsExactlyInAnyOrder(
                                 stored(id).id().value(), stored(other).id().value()));
+    }
+
+    /** The same rule for an import as for an edit: the lists of a category are refreshed when they are different. */
+    @Test
+    void categoriesAreReportedOnlyWhenTheListsInThemChange() {
+        String group = unique("group");
+        String below = unique("below");
+        String maker = unique("maker");
+        Consumer<ObjectNode> placed =
+                with("primaryCategorySourceId", "'" + below + "'").andThen(with("brandSourceId", "'" + maker + "'"));
+        catalog.apply(new CatalogBatch(
+                List.of(brand(maker, "Old")),
+                List.of(category(group, record -> {}), category(below, with("parentSourceId", "'" + group + "'"))),
+                List.of(product(id, placed), product(other, placed))));
+        UUID category = storedCategory(below).id().value();
+
+        assertThat(categoriesReportedBy(products(
+                        product(id, placed.andThen(with("descriptionHtml", "'<p>New</p>'"))), product(other, placed))))
+                .containsExactly(Set.of());
+        assertThat(categoriesReportedBy(categories(
+                        category(group, with("name", "'New'").andThen(with("slug", "'" + group + "-new'"))))))
+                .containsExactly(Set.of(), Set.of());
+        assertThat(categoriesReportedBy(new CatalogBatch(List.of(brand(maker, "New")), List.of(), List.of())))
+                .containsExactly(Set.of(category), Set.of(category));
+        assertThat(categoriesReportedBy(products(product(id, placed.andThen(with("name", "'New'"))))))
+                .containsExactly(Set.of(category));
+    }
+
+    private List<Set<UUID>> categoriesReportedBy(CatalogBatch batch) {
+        events.heard.clear();
+        catalog.apply(batch);
+        return events.heard.stream()
+                .flatMap(event -> event.changes().stream())
+                .map(Change::categoryIds)
+                .toList();
     }
 
     @Test

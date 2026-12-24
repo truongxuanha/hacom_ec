@@ -468,6 +468,16 @@ class AdminProductApiTests {
     }
 
     @Test
+    void anEditOfTheDescriptionAloneLeavesTheListsOfTheCategoryAlone() throws Exception {
+        Category plc = stored(() -> data.category("PLC", null));
+        Product product = complete(content().primary(plc));
+
+        admin.edit(product, form -> form.put("descriptionHtml", "<p>New</p>")).andExpect(status().isOk());
+
+        assertThat(changes(product)).containsExactly(new Change(product.id().value(), Set.of(slug(product)), Set.of()));
+    }
+
+    @Test
     void anEditIsAuditedWithWhatChanged() throws Exception {
         Product product = complete(content().description("<p>Cũ</p>"));
 

@@ -2,6 +2,7 @@ package vn.oks.catalog.adapter.out.persistence;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.DynamicTest.dynamicTest;
 import static vn.oks.catalog.CatalogTestData.unique;
 import static vn.oks.catalog.ContentBuilder.content;
 import static vn.oks.catalog.ContentBuilder.full;
@@ -10,20 +11,26 @@ import static vn.oks.catalog.ContentBuilder.vnd;
 import static vn.oks.jooq.catalog.Tables.CATEGORIES;
 import static vn.oks.jooq.catalog.Tables.PRODUCT_PAGE_VIEW;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.transaction.TestTransaction;
 import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.annotation.Transactional;
 import vn.oks.catalog.CatalogStorageTest;
 import vn.oks.catalog.CatalogTestData;
+import vn.oks.catalog.ContentBuilder;
 import vn.oks.catalog.StatementCounter;
 import vn.oks.catalog.application.ProductPage;
 import vn.oks.catalog.application.ProductPageView;
@@ -34,6 +41,8 @@ import vn.oks.catalog.application.port.out.ProductPages;
 import vn.oks.catalog.domain.Brand;
 import vn.oks.catalog.domain.Category;
 import vn.oks.catalog.domain.Category.Content;
+import vn.oks.catalog.domain.HttpsUrl;
+import vn.oks.catalog.domain.MediaItem;
 import vn.oks.catalog.domain.Product;
 import vn.oks.catalog.domain.ProductId;
 import vn.oks.catalog.domain.ProductStatus;
@@ -179,6 +188,72 @@ class JooqProductPageProjectorTests {
                 .isEqualTo(elsewhere.id().value());
     }
 
+    /** An edit of a product that has a brand, a category, one picture and this variant. */
+    @FunctionalInterface
+    private interface Edit {
+        ContentBuilder of(ContentBuilder content, Variant variant);
+    }
+
+    /** What a list of related products shows of another product, and what it is ordered by. */
+    @TestFactory
+    Stream<DynamicTest> whatOtherPagesShowOfAProductNamesItsCategory() {
+        Map<String, Edit> edits = new LinkedHashMap<>();
+        edits.put("name", (content, variant) -> content.name("Other"));
+        edits.put("slug", (content, variant) -> content.slug(unique("other")));
+        edits.put("brand", (content, variant) -> content.brand(data.brand("Omron")));
+        // The card is the same, but not the place in the list.
+        edits.put("brand of the same name", (content, variant) -> content.brand(data.brand("Siemens")));
+        edits.put("no brand", (content, variant) -> content.brand(null));
+        edits.put("price", (content, variant) -> content.variants(variant(variant.id(), "Small", "S-1", "2", true)));
+        edits.put(
+                "hidden price",
+                (content, variant) -> content.variants(variant(variant.id(), "Small", "S-1", "1", false)));
+        edits.put("sku", (content, variant) -> content.variants(variant(variant.id(), "Small", "S-2", "1", true)));
+        edits.put(
+                "another first variant",
+                (content, variant) -> content.variants(variant(VariantId.newId(), "Small", "S-1", "1", true), variant));
+        edits.put("first picture", (content, variant) -> content.media(picture("two"), picture("one")));
+        edits.put("draft", (content, variant) -> content.status(ProductStatus.DRAFT));
+        return categoriesNamedBy(edits, Set.of(bottom.id().value()));
+    }
+
+    /** Otherwise every edit would empty the cache of a whole category. */
+    @TestFactory
+    Stream<DynamicTest> whatOnlyItsOwnPageShowsNamesNoCategory() {
+        Map<String, Edit> edits = new LinkedHashMap<>();
+        edits.put("summary", (content, variant) -> content.summary("New"));
+        edits.put("description", (content, variant) -> content.description("<p>New</p>"));
+        edits.put(
+                "further variant",
+                (content, variant) -> content.variants(variant, variant(VariantId.newId(), "Large", "L-1", "9", true)));
+        edits.put(
+                "name of the variant",
+                (content, variant) -> content.variants(variant(variant.id(), "Tiny", "S-1", "1", true)));
+        edits.put("further picture", (content, variant) -> content.media(picture("one"), picture("two")));
+        return categoriesNamedBy(edits, Set.of());
+    }
+
+    private Stream<DynamicTest> categoriesNamedBy(Map<String, Edit> edits, Set<UUID> expected) {
+        return edits.entrySet().stream()
+                .map(edit -> dynamicTest(edit.getKey(), () -> {
+                    Variant variant = variant(VariantId.newId(), "Small", "S-1", "1", true);
+                    Product product = data.shown(content()
+                            .primary(bottom)
+                            .brand(brand)
+                            .variants(variant)
+                            .media(picture("one")));
+
+                    assertThat(data.edit(product, edit.getValue().of(like(product.content()), variant)))
+                            .singleElement()
+                            .extracting(Change::categoryIds)
+                            .isEqualTo(expected);
+                }));
+    }
+
+    private static Variant variant(VariantId id, String name, String sku, String price, boolean priceVisible) {
+        return new Variant(id, name, sku, vnd(price), priceVisible, null);
+    }
+
     @Test
     void renamingABrandRebuildsItsProductsAndNoOthers() {
         Product one = data.shown(content().brand(brand));
@@ -221,8 +296,8 @@ class JooqProductPageProjectorTests {
 
         assertThat(changes)
                 .containsExactlyInAnyOrder(
-                        change(inMiddle, Set.of(slugOf(inMiddle)), Set.of(middle)),
-                        change(inBottom, Set.of(slugOf(inBottom)), Set.of(bottom)));
+                        change(inMiddle, Set.of(slugOf(inMiddle)), Set.of()),
+                        change(inBottom, Set.of(slugOf(inBottom)), Set.of()));
         assertThat(pageOf(inBottom).content().breadcrumb())
                 .containsExactly(
                         crumb(top, "Top", top.content().slug()),
@@ -338,6 +413,10 @@ class JooqProductPageProjectorTests {
                 .isInstanceOf(IllegalTransactionStateException.class);
         assertThatThrownBy(() -> projector.rebuildOfCategories(List.of()))
                 .isInstanceOf(IllegalTransactionStateException.class);
+    }
+
+    private static MediaItem picture(String name) {
+        return new MediaItem(new HttpsUrl("https://cdn.oks.vn/" + name + ".jpg"), null, null, null);
     }
 
     private List<ProductId> products(int count) {

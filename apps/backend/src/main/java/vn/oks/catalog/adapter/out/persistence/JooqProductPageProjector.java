@@ -13,9 +13,11 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
 import org.jooq.JSONB;
@@ -112,8 +114,8 @@ class JooqProductPageProjector implements ProductPageProjector {
         List<Change> changes = new ArrayList<>();
         for (Product product : products) {
             ProductPageViewRecord before = stored.get(product.id().value());
-            if (product.published()) {
-                ProductPageViewRecord wanted = pageRow(product, brands, categories);
+            ProductPageViewRecord wanted = product.published() ? pageRow(product, brands, categories) : null;
+            if (wanted != null) {
                 if (before != null && sameContent(before, wanted)) {
                     continue;
                 }
@@ -123,7 +125,7 @@ class JooqProductPageProjector implements ProductPageProjector {
             } else {
                 continue;
             }
-            changes.add(change(product, before));
+            changes.add(change(product, before, wanted));
         }
         store(toStore);
         delete(toDelete);
@@ -176,9 +178,18 @@ class JooqProductPageProjector implements ProductPageProjector {
         return row;
     }
 
-    /** The slug, the brand and the category are in the page as well. */
+    /** The slug is in the page as well. */
     private boolean sameContent(ProductPageViewRecord one, ProductPageViewRecord other) {
-        return tree(one.getPage()).equals(tree(other.getPage()))
+        return tree(one.getPage()).equals(tree(other.getPage())) && sameInLists(one, other);
+    }
+
+    /**
+     * Whether the related products of other pages stay as they are: what they show of this one is its card, and they are
+     * chosen and ordered by category, brand and id (see {@code JooqProductPages.findRelated}).
+     */
+    private boolean sameInLists(ProductPageViewRecord one, ProductPageViewRecord other) {
+        return Objects.equals(one.getPrimaryCategoryId(), other.getPrimaryCategoryId())
+                && Objects.equals(one.getBrandId(), other.getBrandId())
                 && tree(one.getCard()).equals(tree(other.getCard()));
     }
 
@@ -187,19 +198,23 @@ class JooqProductPageProjector implements ProductPageProjector {
         return json.readTree(stored.data());
     }
 
-    private static Change change(Product product, @Nullable ProductPageViewRecord before) {
-        CategoryId primary = product.content().primaryCategoryId();
+    /**
+     * @param before the stored page, or null when there was none
+     * @param after the page there is now, or null when there is none
+     */
+    private Change change(
+            Product product, @Nullable ProductPageViewRecord before, @Nullable ProductPageViewRecord after) {
         Set<String> slugs = new HashSet<>(Set.of(product.content().slug()));
-        Set<UUID> categoryIds = new HashSet<>();
-        if (primary != null) {
-            categoryIds.add(primary.value());
-        }
         if (before != null) {
             slugs.add(before.getSlug());
-            if (before.getPrimaryCategoryId() != null) {
-                categoryIds.add(before.getPrimaryCategoryId());
-            }
         }
+        Set<UUID> categoryIds = before != null && after != null && sameInLists(before, after)
+                ? Set.of()
+                : Stream.of(Optional.ofNullable(before), Optional.ofNullable(after))
+                        .flatMap(Optional::stream)
+                        .map(ProductPageViewRecord::getPrimaryCategoryId)
+                        .filter(Objects::nonNull)
+                        .collect(Collectors.toSet());
         return new Change(product.id().value(), slugs, categoryIds);
     }
 
