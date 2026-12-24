@@ -29,6 +29,15 @@ class JobRunrProfileConfigurationTests {
         assertThat(worker.getProperty("jobrunr.dashboard.password")).isEqualTo("${JOBRUNR_DASHBOARD_PASSWORD}");
     }
 
+    /** Pages are to be fresh about 5 seconds after an edit (spec of the product page), and JobRunr looks every 15 by itself. */
+    @Test
+    void workerLooksForJobsAsOftenAsJobRunrAllows() {
+        runner.withPropertyValues("spring.profiles.active=prod,worker")
+                .run(context -> assertThat(context.getEnvironment()
+                                .getProperty("jobrunr.background-job-server.poll-interval-in-seconds"))
+                        .isEqualTo("5"));
+    }
+
     /** Each running job may hold a DB connection, and the pool has 10 (DB_POOL_SIZE). */
     @Test
     void workerCountComesFromTheEnvironmentAndDefaultsToFive() {

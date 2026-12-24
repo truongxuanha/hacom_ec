@@ -1,0 +1,20 @@
+package vn.oks.delivery.application.port.out;
+
+import java.util.List;
+
+/** The running instances of the storefront. Each keeps the pages it has rendered in a cache of its own. */
+public interface Storefronts {
+
+    /** Whether the worker was told of any instance. */
+    boolean configured();
+
+    /**
+     * Makes every instance forget what is cached under these tags.
+     *
+     * @throws IllegalStateException when an instance has not confirmed it; the others were asked all the same
+     */
+    void revalidate(List<String> tags);
+
+    /** Requests the page of each slug from every instance. Pages that fail are logged: the next visitor renders them. */
+    void warmUp(List<String> slugs);
+}

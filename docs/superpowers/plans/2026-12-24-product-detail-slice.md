@@ -178,16 +178,16 @@ oks:
       api-token: ${CLOUDFLARE_API_TOKEN:}
 ```
 
-- [ ] **Bước 1: Test listener:** tag và đường dẫn đúng bảng spec mục 7; đổi slug có cả slug cũ và mới; đổi danh mục có cả hai danh mục; 250 thay đổi được chia thành các job không quá 100 tag; rollback thì không có job.
-- [ ] **Bước 2: Test handler** với hai HTTP server giả làm storefront và một làm Cloudflare:
+- [x] **Bước 1: Test listener:** tag và đường dẫn đúng bảng spec mục 7; đổi slug có cả slug cũ và mới; đổi danh mục có cả hai danh mục; 250 thay đổi được chia thành các job không quá 100 tag; rollback thì không có job.
+- [x] **Bước 2: Test handler** với hai HTTP server giả làm storefront và một làm Cloudflare:
   - Thứ tự ghi nhận được là làm mới mọi instance → warm-up → purge.
   - Một instance trả 500 hoặc không trả lời: job lỗi, **không** purge.
   - Warm-up trả 404 hoặc timeout: job vẫn thành công.
   - Purge chia tối đa 100 URL mỗi request; 429 từ Cloudflare làm job thử lại.
   - Chưa cấu hình Cloudflare: bỏ qua bước 3. Chưa cấu hình storefront ở `local`: bỏ qua cả job kèm một dòng log. Ở `prod` thiếu storefront hoặc key: `worker` không khởi động.
-- [ ] **Bước 3: Viết code** bằng `RestClient`, timeout kết nối 2 giây, đọc 10 giây, không tự theo redirect. Key và token không xuất hiện trong log hay thông báo lỗi.
-- [ ] **Bước 4: Đối chiếu API purge** với tài liệu Cloudflare hiện hành trước khi viết `CloudflareEdgeCache`. Adapter này chưa được thử với Cloudflare thật trong lát cắt này: ghi rõ ở runbook.
-- [ ] **Bước 5: `verify`, commit** `feat(delivery): refresh cached pages after a product change`.
+- [x] **Bước 3: Viết code** bằng `RestClient`, timeout kết nối 2 giây, đọc 10 giây, không tự theo redirect. Key và token không xuất hiện trong log hay thông báo lỗi.
+- [x] **Bước 4: Đối chiếu API purge** với tài liệu Cloudflare hiện hành trước khi viết `CloudflareEdgeCache`. Adapter này chưa được thử với Cloudflare thật trong lát cắt này: ghi rõ ở runbook.
+- [x] **Bước 5: `verify`, commit** `feat(delivery): refresh cached pages after a product change`.
 
 ## Task 8: Khung `apps/storefront`
 

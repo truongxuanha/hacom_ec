@@ -97,10 +97,18 @@ psql "postgresql://oks_app@<host>:5432/oks" \
 | `OKS_BOOTSTRAP_ADMIN_EMAIL`, `OKS_BOOTSTRAP_ADMIN_PASSWORD`, `OKS_BOOTSTRAP_ADMIN_NAME` | chỉ lần khởi động đầu, mục 3 | không dùng | không dùng | rỗng; tên mặc định `Administrator` |
 | `OKS_INTERNAL_KEY` (key của storefront cho rate limit, mục 6) | cần khi có storefront | không dùng | không dùng | rỗng: không có key |
 | `OKS_CATALOG_FILE` ([file nhập danh mục và sản phẩm](../apps/backend/README.md#nhập-danh-mục-và-sản-phẩm-từ-file)) | không dùng | chỉ khi cần nhập, ở một instance; gỡ sau khi xong | không dùng | rỗng: không nhập |
+| `OKS_STOREFRONT_ORIGINS` (địa chỉ từng instance storefront, cách nhau bằng dấu phẩy; mục 8) | không dùng | **bắt buộc** | không dùng | không |
+| `OKS_REVALIDATE_KEY` (key để yêu cầu storefront làm mới cache; mục 8) | không dùng | **bắt buộc** | không dùng | không |
+| `CLOUDFLARE_ZONE_ID`, `CLOUDFLARE_API_TOKEN` | không dùng | khi có Cloudflare; đặt cả hai hoặc không đặt | không dùng | rỗng: không purge |
+| `OKS_PUBLIC_BASE_URL` (địa chỉ khách dùng, ví dụ `https://example.com`) | không dùng | bắt buộc khi có Cloudflare | không dùng | rỗng |
 | `SERVER_PORT`, `MANAGEMENT_PORT` | tùy chọn | tùy chọn | không dùng | `8080`, `8081` |
 
 - `worker` không có thông tin đăng nhập dashboard thì **không khởi động** (`DashboardCredentialsCheck`): dashboard JobRunr không bao giờ chạy với mật khẩu mặc định ở `prod`.
 - `OKS_INTERNAL_KEY`: tạo bằng `openssl rand -hex 32`, đặt cùng một giá trị cho `api` và server Next.js. Phải có ít nhất 32 ký tự ASCII nhìn thấy được, không có dấu cách hay xuống dòng; sai thì ứng dụng **không khởi động**, và thông báo lỗi chỉ nêu tên biến, không in giá trị. Đây là secret: không đưa vào biến `NEXT_PUBLIC_*` hay bất cứ thứ gì trình duyệt tải về.
+- `OKS_REVALIDATE_KEY`: cùng quy tắc và cách tạo như `OKS_INTERNAL_KEY`, nhưng là **một giá trị khác**; đặt cho `worker` và mọi instance Next.js. Ai có key này và tới được `/internal/revalidate` thì xóa được cache của storefront.
+- `OKS_STOREFRONT_ORIGINS`: mỗi địa chỉ chỉ gồm `http(s)://host[:port]`, không có dấu `/` ở cuối, ví dụ `http://storefront-1:3000,http://storefront-2:3000`. Phải là địa chỉ của **từng instance** trong mạng nội bộ, không phải địa chỉ qua Nginx hay cân bằng tải: mỗi instance có cache riêng. Thêm, bớt instance thì sửa biến này và khởi động lại `worker`.
+- Giá trị sai ở các biến storefront và Cloudflare làm `worker` **không khởi động**; thông báo nêu tên biến, không in giá trị.
+- `CLOUDFLARE_API_TOKEN`: tạo API token chỉ có quyền *Cache Purge* cho đúng một zone, không dùng Global API Key.
 - `JOBRUNR_WORKER_COUNT` phải thấp hơn `DB_POOL_SIZE`: mỗi job đang chạy có thể giữ một kết nối.
 - `migrate` chỉ cần `DB_URL`, `DB_MIGRATOR_USERNAME` và `DB_MIGRATOR_PASSWORD`; nó không đọc `DB_USERNAME`, `DB_PASSWORD`, `VALKEY_URL` hay `OTEL_*`.
 
@@ -193,6 +201,7 @@ Valkey giữ session admin (`oks:session:*`), bucket rate limit (`oks:rl:*`), b�
 | `X-Forwarded-For` | Địa chỉ cuối cùng không thuộc `internal-proxies` được coi là địa chỉ khách. Đứng sau Cloudflare mà Nginx không khôi phục địa chỉ thật của khách (module `real_ip` với dải IP Cloudflare) thì ứng dụng thấy địa chỉ của Cloudflare, và rate limit tính theo địa chỉ đó cho mọi khách. Cách cấu hình Nginx thuộc task triển khai; đây là điều backend cần ở đó |
 | `X-Forwarded-Proto: https` | Nginx phải gửi. Thiếu thì cookie `XSRF-TOKEN` không có `Secure` (đã kiểm: có header từ proxy tin cậy thì cookie có `Secure`, không có thì không). Cookie `OKS_SESSION` luôn `Secure` ở `prod` |
 | `X-OKS-Internal-Key` | **Nginx phải xóa header này khỏi mọi request từ bên ngoài:** `proxy_set_header X-OKS-Internal-Key "";` ở mọi `location` chuyển tới `api` hoặc Next.js (`location` có `proxy_set_header` riêng thì không kế thừa dòng ở cấp trên). Chỉ Next.js, gọi thẳng `api` trong mạng nội bộ, được gửi header này. Không ghi header vào access log |
+| `/internal/*` của Next.js | **Không mở ra ngoài:** Nginx trả `404` cho mọi đường dẫn bắt đầu bằng `/internal/`, không chuyển tới Next.js. Chỉ `worker`, gọi thẳng từng instance trong mạng nội bộ, dùng `/internal/revalidate`. Key là lớp bảo vệ thứ hai, không thay cho việc chặn này |
 | Nén response (Nginx `gzip`, Cloudflare) | **Tắt cho `/api/v1/admin/**`.** Nén biến ETag mạnh thành `W/"…"`, khiến `If-Match` bị từ chối với `412` |
 | Kích thước body | `client_max_body_size 2m;` cho `/api/`. Ứng dụng nhận tới 2 MB, còn mặc định của Nginx là 1 MB: sản phẩm có mô tả dài sẽ bị Nginx từ chối bằng `413` dạng HTML |
 | Cache của Cloudflare | Bypass cho `/api/*` và `/admin/*` (technical-design mục 7.6, 8) |
@@ -223,7 +232,42 @@ Valkey giữ session admin (`oks:session:*`), bucket rate limit (`oks:rl:*`), b�
 - Job định kỳ đăng ký ở `worker` (hiện có job dọn `idempotency_keys` hết hạn). Chạy theo giờ Việt Nam (`Asia/Ho_Chi_Minh`) dù container chạy giờ UTC.
 - **Xóa hoặc đổi tên một job định kỳ trong code không xóa lịch cũ** trong bảng JobRunr: lịch cũ vẫn kích hoạt rồi lỗi vì thiếu handler. Xóa lịch đó ở dashboard (mục Recurring Jobs) hoặc bằng `BackgroundJob.deleteRecurringJob(id)` trong một bản vá.
 - Handler phải idempotent: JobRunr thử lại tối đa 10 lần với backoff tăng dần rồi chuyển job vào trạng thái lỗi để xử lý tay.
+- `worker` hỏi database 5 giây một lần xem có job mới không (`poll-interval-in-seconds`, mức thấp nhất JobRunr cho phép), nên job bắt đầu chậm nhất khoảng 5 giây sau khi được tạo nếu còn chỗ chạy.
 - Nâng JobRunr: sinh lại script DDL và đặt phần mới vào một migration **mới** (xem [README backend, mục Việc nền](../apps/backend/README.md#việc-nền-jobrunr)).
+
+### Làm mới trang sau khi sửa sản phẩm
+
+Mỗi lần sửa hoặc nhập sản phẩm tạo job `RefreshPagesJob` trong cùng transaction. Nhập hàng loạt gom tối đa 100 tag mỗi job. `worker` chạy từng job theo đúng thứ tự:
+
+1. `POST /internal/revalidate` tới **mọi** instance storefront. Một instance không trả `204` thì job lỗi và chạy lại sau; các instance khác vẫn được làm mới, và Cloudflare chưa bị đụng tới.
+2. Gọi lại từng trang trên từng instance. Lỗi ở bước này chỉ ghi một dòng `WARN` cho mỗi instance (`... pages were not warmed up on ...`): khách kế tiếp chờ trang dựng lại, không ai thấy bản cũ. Sau ba trang liên tiếp không có trả lời thì bỏ qua phần còn lại của instance đó.
+3. Purge các URL đó ở Cloudflare, nếu đã cấu hình. Cloudflare từ chối hoặc giới hạn (`429`) thì job lỗi và chạy lại cả ba bước; chạy lại không gây hại.
+
+Ở máy dev, chưa đặt `OKS_STOREFRONT_ORIGINS` thì `worker` bỏ qua job và ghi một dòng `No storefront to refresh ...`.
+
+**Dấu hiệu job lỗi:** khách vẫn thấy nội dung cũ sau khi sửa (tối đa 1 giờ, là hạn dự phòng của trang).
+
+**Xem và chạy lại job lỗi:**
+
+1. Mở dashboard JobRunr của `worker` (cổng 8000, mục 6), vào *Jobs*. Job đang chờ thử lại nằm ở *Scheduled*; đã hết 10 lần thử thì nằm ở *Failed*.
+2. Mở job `RefreshPagesJob`. Tham số cho biết tag và slug; lỗi cho biết instance nào hoặc Cloudflare, kèm mã trạng thái. Key, token và nội dung trả lời không bao giờ có ở đây.
+3. Sửa nguyên nhân theo bảng, rồi bấm *Requeue*.
+
+| Lỗi | Nguyên nhân thường gặp |
+|---|---|
+| `<địa chỉ>: no answer (...)` | Instance ngừng, hoặc `OKS_STOREFRONT_ORIGINS` còn địa chỉ của instance đã bỏ |
+| `<địa chỉ>: status 401` | `OKS_REVALIDATE_KEY` của `worker` và Next.js khác nhau |
+| `<địa chỉ>: status 200`, `307`, `404` | Địa chỉ không trỏ thẳng vào Next.js |
+| `Cloudflare ... status 429` | Vượt hạn mức; job tự thử lại. Hạn mức chung của API Cloudflare là 1.200 request mỗi 5 phút, vượt thì bị chặn 5 phút |
+| `Cloudflare ... status 401`, `403` | Token sai, hết hạn hoặc thiếu quyền *Cache Purge* |
+
+Đổi key: đặt giá trị mới cho cả hai phía rồi khởi động lại. Trong lúc hai phía lệch nhau, job lỗi `401` rồi tự chạy lại.
+
+**Cloudflare: chưa thử với dịch vụ thật.** Phần purge được viết theo tài liệu ([API](https://developers.cloudflare.com/api/resources/cache/methods/purge/), [hạn mức](https://developers.cloudflare.com/cache/how-to/purge-cache/), [purge theo URL](https://developers.cloudflare.com/cache/how-to/purge-cache/purge-by-single-file/), đọc ngày 24/12/2026) và chỉ được test với server giả. Khi bật lần đầu, phải kiểm:
+
+- Mở một trang hai lần để có `CF-Cache-Status: HIT`, sửa sản phẩm, đợi job xong: lần mở kế tiếp phải là `MISS` với nội dung mới. Cloudflare báo thành công cả khi không xóa được gì, nên job thành công chưa đủ để kết luận.
+- Cache Rule cho HTML không được chỉ khớp method `GET`: theo tài liệu, rule như vậy không khớp với purge. Dùng `(http.request.method eq "GET" or http.request.method eq "PURGE")` hoặc không xét method.
+- Chỉ đúng URL `https://<site>/<slug>` bị purge. Bản có query string (`?utm_source=...`, `?_rsc=...` của Next.js) là mục cache khác: Cache Rule phải bỏ qua cache cho chúng, nếu không chúng cũ tới khi hết hạn.
 
 ## 9. Image và JVM
 

@@ -1,0 +1,150 @@
+package vn.oks.delivery.application.command;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.Test;
+import vn.oks.catalog.events.ProductsChanged.Change;
+import vn.oks.delivery.application.RefreshPagesJob;
+import vn.oks.shared.jobs.BackgroundJob;
+import vn.oks.shared.jobs.BackgroundJobs;
+
+/** Which tags and pages a change leads to, and how they are divided into jobs. */
+class EnqueueRefreshTests {
+
+    private static final UUID PRODUCT = UUID.fromString("00000000-0000-0000-0000-000000000001");
+    private static final UUID PUMPS = UUID.fromString("00000000-0000-0000-0000-0000000000c1");
+    private static final UUID VALVES = UUID.fromString("00000000-0000-0000-0000-0000000000c2");
+
+    private final List<RefreshPagesJob> stored = new ArrayList<>();
+    private final EnqueueRefresh enqueueRefresh = new EnqueueRefresh(new BackgroundJobs() {
+        @Override
+        public void enqueue(BackgroundJob job) {
+            stored.add((RefreshPagesJob) job);
+        }
+
+        @Override
+        public void scheduleRecurring(String id, String cron, BackgroundJob job) {
+            throw new UnsupportedOperationException();
+        }
+    });
+
+    @Test
+    void anEditRefreshesTheProductItsAddressAndTheListsOfItsCategory() {
+        enqueueRefresh.execute(List.of(new Change(PRODUCT, Set.of("pump-1"), Set.of(PUMPS))));
+
+        assertThat(stored)
+                .containsExactly(new RefreshPagesJob(
+                        List.of("product:" + PRODUCT, "category:" + PUMPS, "slug:pump-1"), List.of("pump-1")));
+    }
+
+    @Test
+    void aNewSlugRefreshesTheFormerOneToo() {
+        enqueueRefresh.execute(List.of(new Change(PRODUCT, Set.of("new", "old"), Set.of())));
+
+        assertThat(stored)
+                .containsExactly(new RefreshPagesJob(
+                        List.of("product:" + PRODUCT, "slug:new", "slug:old"), List.of("new", "old")));
+    }
+
+    @Test
+    void aMoveRefreshesTheListsOfBothCategories() {
+        enqueueRefresh.execute(List.of(new Change(PRODUCT, Set.of("pump-1"), Set.of(VALVES, PUMPS))));
+
+        assertThat(stored)
+                .singleElement()
+                .extracting(RefreshPagesJob::tags)
+                .isEqualTo(List.of("product:" + PRODUCT, "category:" + PUMPS, "category:" + VALVES, "slug:pump-1"));
+    }
+
+    @Test
+    void noChangeIsNoJob() {
+        enqueueRefresh.execute(List.of());
+
+        assertThat(stored).isEmpty();
+    }
+
+    @Test
+    void anImportIsDividedIntoJobsThatEachKeepTheirProductsWhole() {
+        List<Change> changes = IntStream.range(0, 250)
+                .mapToObj(i -> new Change(UUID.randomUUID(), Set.of("slug-" + i), Set.of(i % 2 == 0 ? PUMPS : VALVES)))
+                .toList();
+
+        enqueueRefresh.execute(changes);
+
+        // Two categories and 49 products of two tags fill a job.
+        assertThat(stored).hasSize(6).allSatisfy(EnqueueRefreshTests::canRunOnItsOwn);
+        assertThat(stored.getFirst().tags()).hasSize(100);
+        assertThat(stored.stream().flatMap(job -> job.slugs().stream()))
+                .containsExactlyElementsOf(changes.stream()
+                        .flatMap(change -> change.slugs().stream())
+                        .toList());
+        for (Change change : changes) {
+            String slug = change.slugs().iterator().next();
+            assertThat(jobOf(slug).tags())
+                    .contains("product:" + change.productId())
+                    .containsAll(change.categoryIds().stream()
+                            .map(id -> "category:" + id)
+                            .toList());
+        }
+    }
+
+    @Test
+    void exactly100TagsAreOneJobAndOneMoreIsAnother() {
+        enqueueRefresh.execute(List.of(new Change(PRODUCT, slugs(99), Set.of())));
+        assertThat(stored)
+                .singleElement()
+                .satisfies(job -> assertThat(job.tags()).hasSize(100));
+
+        stored.clear();
+        enqueueRefresh.execute(List.of(new Change(PRODUCT, slugs(99), Set.of(PUMPS))));
+        assertThat(stored).hasSize(2);
+    }
+
+    /** Jobs run in any order. The page of any slug may be the current one, which shows the product and its category. */
+    @Test
+    void aProductWithMoreSlugsThanFitIntoAJobRepeatsItsOtherTagsInEach() {
+        Set<String> slugs = slugs(250);
+
+        enqueueRefresh.execute(List.of(
+                new Change(UUID.randomUUID(), Set.of("before"), Set.of()),
+                new Change(PRODUCT, slugs, Set.of(PUMPS, VALVES)),
+                new Change(UUID.randomUUID(), Set.of("after"), Set.of())));
+
+        assertThat(stored).allSatisfy(EnqueueRefreshTests::canRunOnItsOwn);
+        assertThat(stored.stream()
+                        .filter(job -> job.slugs().stream().anyMatch(slugs::contains))
+                        .toList())
+                .hasSizeGreaterThanOrEqualTo(3)
+                .allSatisfy(job -> assertThat(job.tags())
+                        .contains("product:" + PRODUCT, "category:" + PUMPS, "category:" + VALVES));
+        assertThat(stored.stream().flatMap(job -> job.slugs().stream()))
+                .containsExactlyInAnyOrderElementsOf(Stream.concat(slugs.stream(), Stream.of("before", "after"))
+                        .toList());
+    }
+
+    private RefreshPagesJob jobOf(String slug) {
+        return stored.stream()
+                .filter(job -> job.slugs().contains(slug))
+                .findFirst()
+                .orElseThrow();
+    }
+
+    private static void canRunOnItsOwn(RefreshPagesJob job) {
+        assertThat(job.tags()).hasSizeLessThanOrEqualTo(100).doesNotHaveDuplicates();
+        assertThat(job.tags())
+                .containsAll(job.slugs().stream().map(slug -> "slug:" + slug).toList());
+    }
+
+    private static Set<String> slugs(int count) {
+        Set<String> slugs = new HashSet<>();
+        IntStream.range(0, count).forEach(i -> slugs.add("former-" + i));
+        return slugs;
+    }
+}

@@ -108,6 +108,19 @@ oks:
       email: ${OKS_BOOTSTRAP_ADMIN_EMAIL:}
       password: ${OKS_BOOTSTRAP_ADMIN_PASSWORD:}
       name: ${OKS_BOOTSTRAP_ADMIN_NAME:Administrator}
+  # Refreshing cached pages after a change (runbook, section 8). Read by the worker only; the api just stores the jobs.
+  # Outside prod everything may be left empty: without a storefront the worker skips the jobs, without Cloudflare the purge.
+  delivery:
+    # One address per storefront instance, comma separated, as the worker reaches it: http://storefront-1:3000
+    storefront-origins: ${OKS_STOREFRONT_ORIGINS:}
+    # Sent to the storefront in X-OKS-Revalidate-Key; it has the same key. 32 characters or more.
+    revalidate-key: ${OKS_REVALIDATE_KEY:}
+    # The address of the site for its visitors, https://example.com. Needed with Cloudflare, which purges by full URL.
+    public-base-url: ${OKS_PUBLIC_BASE_URL:}
+    cloudflare:
+      # Both or none. The token needs the permission Cache Purge for this one zone, and no other.
+      zone-id: ${CLOUDFLARE_ZONE_ID:}
+      api-token: ${CLOUDFLARE_API_TOKEN:}
   migration:
     # Catalogue file the worker imports each time it starts (README, "Nhập danh mục và sản phẩm từ file"). Empty means none.
     catalog-file: ${OKS_CATALOG_FILE:}
