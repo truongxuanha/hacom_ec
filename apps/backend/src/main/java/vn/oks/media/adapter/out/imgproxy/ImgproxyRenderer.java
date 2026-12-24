@@ -36,6 +36,12 @@ public final class ImgproxyRenderer implements PictureRenderer {
     /** The file cannot be read, or has more pixels than imgproxy is set to accept. */
     private static final int UNPROCESSABLE = 422;
 
+    /**
+     * imgproxy failed while it loaded the file: PNG and WebP files that are damaged near the beginning get this instead of 422.
+     * When the storage is down, or a key is wrong, the status is another one (measured with v4.0.28: 504, 404, 403).
+     */
+    private static final int FAILED_ON_THE_FILE = 500;
+
     private final String url;
     private final String secret;
     private final String originalsBucket;
@@ -54,7 +60,7 @@ public final class ImgproxyRenderer implements PictureRenderer {
     }
 
     @Override
-    public Rendered render(ContentHash original, int maxWidth, Format format) {
+    public Rendered render(ContentHash original, int maxWidth, Format format) throws IOException {
         String options = OPTIONS.formatted(maxWidth) + (format == Format.JPEG ? WHITE_BACKGROUND : "");
         String extension = switch (format) {
             case AVIF -> "avif";
@@ -68,6 +74,9 @@ public final class ImgproxyRenderer implements PictureRenderer {
                     .headers(headers -> headers.setBearerAuth(secret))
                     .exchange((request, response) -> read(response)));
         } catch (RestClientException e) {
+            if (e.getCause() instanceof FailedOnTheFile failure) {
+                throw failure;
+            }
             throw new UnavailableService("imgproxy: " + OutgoingHttp.reason(e));
         }
     }
@@ -76,6 +85,9 @@ public final class ImgproxyRenderer implements PictureRenderer {
         int status = response.getStatusCode().value();
         if (status == UNPROCESSABLE) {
             throw new RejectedPicture("The file is damaged, or has too many pixels");
+        }
+        if (status == FAILED_ON_THE_FILE) {
+            throw new FailedOnTheFile();
         }
         if (status != OK) {
             throw new UnavailableService("imgproxy: status " + status);
@@ -97,5 +109,14 @@ public final class ImgproxyRenderer implements PictureRenderer {
         }
         throw new UnavailableService(
                 "imgproxy: does not say how large the result is; IMGPROXY_ENABLE_DEBUG_HEADERS must be true");
+    }
+
+    private static final class FailedOnTheFile extends IOException {
+
+        private static final long serialVersionUID = 1L;
+
+        FailedOnTheFile() {
+            super("imgproxy: status " + FAILED_ON_THE_FILE);
+        }
     }
 }

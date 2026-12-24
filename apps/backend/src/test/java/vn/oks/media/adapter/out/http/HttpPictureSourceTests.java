@@ -230,6 +230,41 @@ class HttpPictureSourceTests {
         assertThat(journal).hasSizeLessThanOrEqualTo(2);
     }
 
+    /** The limit is for the whole call: what a redirect has used up is not there for the next answer. */
+    @Test
+    void slowRedirectsAndTheirTargetShareTheLimit() {
+        allowed.behave(request -> {
+            if (request.path().equals("/1")) {
+                Thread.sleep(800);
+                return redirect(302, "/2");
+            }
+            return allowed.never();
+        });
+        long start = System.nanoTime();
+
+        assertThatThrownBy(() -> source(Duration.ofSeconds(1)).fetch(allowed.origin() + "/1"))
+                .isInstanceOf(IOException.class);
+
+        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofMillis(1500));
+        assertThat(journal).extracting(Request::path).containsExactly("/1", "/2");
+    }
+
+    @Test
+    void aSlowRedirectAndASlowFileShareTheLimit() throws IOException {
+        try (RawServer server = new RawServer(HttpPictureSourceTests::dribble)) {
+            allowed.behave(request -> {
+                Thread.sleep(800);
+                return redirect(302, server.origin());
+            });
+            HttpPictureSource source = sourceFrom(Set.of(allowed.origin(), server.origin()), Duration.ofSeconds(1));
+            long start = System.nanoTime();
+
+            assertThatThrownBy(() -> source.fetch(allowed.origin())).isInstanceOf(IOException.class);
+
+            assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofMillis(1500));
+        }
+    }
+
     @Test
     void aFileOfTheLimitIsAcceptedByteForByte() throws IOException {
         byte[] file = new byte[LIMIT];
@@ -291,14 +326,7 @@ class HttpPictureSourceTests {
 
     @Test
     void aFileThatComesTooSlowlyMayPass() throws IOException {
-        try (RawServer server = new RawServer(out -> {
-            out.write(head("Connection: close"));
-            while (true) {
-                out.write(1);
-                out.flush();
-                Thread.sleep(20);
-            }
-        })) {
+        try (RawServer server = new RawServer(HttpPictureSourceTests::dribble)) {
             assertThatThrownBy(() -> server.source(SHORT).fetch(server.origin()))
                     .isInstanceOf(IOException.class);
             assertThat(server.elapsed()).isLessThan(Duration.ofSeconds(10));
@@ -306,15 +334,25 @@ class HttpPictureSourceTests {
     }
 
     private HttpPictureSource source(Duration timeout) {
-        return sourceFrom(allowed.origin(), timeout);
+        return sourceFrom(Set.of(allowed.origin()), timeout);
     }
 
-    private static HttpPictureSource sourceFrom(String origin, Duration timeout) {
-        return new HttpPictureSource(OutgoingHttp.client(LONG, timeout), Set.of(origin), timeout);
+    private static HttpPictureSource sourceFrom(Set<String> origins, Duration timeout) {
+        return new HttpPictureSource(OutgoingHttp.connections(LONG), origins, timeout);
     }
 
     private static Answer redirect(int status, String target) {
         return new Answer(status, "", Map.of("Location", target));
+    }
+
+    /** One byte after the other, without an end. */
+    private static void dribble(OutputStream out) throws IOException, InterruptedException {
+        out.write(head("Connection: close"));
+        while (true) {
+            out.write(1);
+            out.flush();
+            Thread.sleep(20);
+        }
     }
 
     private static byte[] head(String header) {
@@ -353,7 +391,7 @@ class HttpPictureSourceTests {
         }
 
         HttpPictureSource source(Duration timeout) {
-            return sourceFrom(origin(), timeout);
+            return sourceFrom(Set.of(origin()), timeout);
         }
 
         Duration elapsed() {

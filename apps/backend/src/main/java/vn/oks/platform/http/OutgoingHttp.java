@@ -16,15 +16,29 @@ public final class OutgoingHttp {
 
     /** A client that follows no redirect: one would carry a key to another address, or pass for the answer asked for. */
     public static RestClient client(Duration connectTimeout, Duration readTimeout) {
-        JdkClientHttpRequestFactory requests = new JdkClientHttpRequestFactory(HttpClient.newBuilder()
+        return client(connections(connectTimeout), readTimeout);
+    }
+
+    /**
+     * The same, for a caller whose time limit changes from one request to the next: this costs next to nothing.
+     *
+     * @param connections from {@link #connections}
+     */
+    public static RestClient client(HttpClient connections, Duration readTimeout) {
+        JdkClientHttpRequestFactory requests = new JdkClientHttpRequestFactory(connections);
+        requests.setReadTimeout(readTimeout);
+        return RestClient.builder().requestFactory(requests).build();
+    }
+
+    /** What clients with different time limits can share. It follows no redirect either. */
+    public static HttpClient connections(Duration connectTimeout) {
+        return HttpClient.newBuilder()
                 // Without this it offers an upgrade to HTTP/2 over plain HTTP, which a Node server can take for a
                 // WebSocket.
                 .version(HttpClient.Version.HTTP_1_1)
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .connectTimeout(connectTimeout)
-                .build());
-        requests.setReadTimeout(readTimeout);
-        return RestClient.builder().requestFactory(requests).build();
+                .build();
     }
 
     /** The status, once the whole answer has arrived. Its body may repeat what was sent, so nobody gets to see it. */

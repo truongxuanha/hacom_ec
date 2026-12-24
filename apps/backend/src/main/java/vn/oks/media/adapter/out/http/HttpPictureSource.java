@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.Collection;
 import java.util.Locale;
@@ -14,7 +15,6 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.ClientHttpResponse;
-import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import vn.oks.media.application.RejectedPicture;
 import vn.oks.media.application.port.out.PictureSource;
@@ -39,14 +39,17 @@ public final class HttpPictureSource implements PictureSource {
         MediaType.IMAGE_JPEG, MediaType.IMAGE_PNG, MediaType.parseMediaType("image/webp"), MediaType.IMAGE_GIF
     };
 
-    private final RestClient http;
+    private final HttpClient connections;
     private final Set<String> origins;
     private final Duration timeout;
 
-    /** @param hosts names in lower case, without a port */
+    /**
+     * @param hosts names in lower case, without a port
+     * @param timeout for one call of {@link #fetch}, with every redirect and the file itself
+     */
     public HttpPictureSource(Collection<String> hosts, Duration connectTimeout, Duration timeout) {
         this(
-                OutgoingHttp.client(connectTimeout, timeout),
+                OutgoingHttp.connections(connectTimeout),
                 hosts.stream().map(host -> "https://" + host).collect(Collectors.toUnmodifiableSet()),
                 timeout);
     }
@@ -54,11 +57,10 @@ public final class HttpPictureSource implements PictureSource {
     /**
      * For tests, whose servers have another port and no certificate.
      *
-     * @param http gives up on one answer after the timeout
      * @param origins scheme and host in lower case, and the port unless it is the one of https
      */
-    HttpPictureSource(RestClient http, Set<String> origins, Duration timeout) {
-        this.http = http;
+    HttpPictureSource(HttpClient connections, Set<String> origins, Duration timeout) {
+        this.connections = connections;
         this.origins = Set.copyOf(origins);
         this.timeout = timeout;
     }
@@ -73,10 +75,11 @@ public final class HttpPictureSource implements PictureSource {
         long start = System.nanoTime();
         URI next = allowed(null, address);
         for (int redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
-            if (redirects > 0 && System.nanoTime() - start >= timeout.toNanos()) {
-                throw new IOException("no file within " + timeout.toSeconds() + " seconds, only redirects");
+            Duration left = timeout.minusNanos(System.nanoTime() - start);
+            if (!left.isPositive()) {
+                throw new IOException("no file in time, only redirects");
             }
-            Answer answer = ask(next);
+            Answer answer = ask(next, left);
             if (answer.location().isEmpty()) {
                 return answer.file();
             }
@@ -112,10 +115,13 @@ public final class HttpPictureSource implements PictureSource {
         return usualPort ? origin : origin + ":" + uri.getPort();
     }
 
-    private Answer ask(URI uri) throws IOException {
+    private Answer ask(URI uri, Duration limit) throws IOException {
         try {
-            return Objects.requireNonNull(
-                    http.get().uri(uri).accept(ACCEPTED).exchange((request, response) -> read(response)));
+            return Objects.requireNonNull(OutgoingHttp.client(connections, limit)
+                    .get()
+                    .uri(uri)
+                    .accept(ACCEPTED)
+                    .exchange((request, response) -> read(response)));
         } catch (RestClientException e) {
             if (e.getCause() instanceof UnexpectedStatus unexpected) {
                 throw unexpected;

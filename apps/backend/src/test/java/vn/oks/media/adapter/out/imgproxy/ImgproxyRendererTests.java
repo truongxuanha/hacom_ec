@@ -103,7 +103,7 @@ class ImgproxyRendererTests {
     }
 
     @Test
-    void transparencyIsKeptInAnAvif() {
+    void transparencyIsKeptInAnAvif() throws IOException {
         String alpha = "urn:mpeg:mpegB:cicp:systems:auxiliary:alpha";
 
         assertThat(text(render("transparent.png", 160, Format.AVIF).content())).contains(alpha);
@@ -129,6 +129,22 @@ class ImgproxyRendererTests {
         byte[] half = Arrays.copyOf(file, file.length / 2);
 
         assertThatThrownBy(() -> render(half, 160, Format.AVIF)).isInstanceOf(RejectedPicture.class);
+    }
+
+    /** What imgproxy answers 500 to. No outage does that, so the next picture has to get its turn. */
+    @Test
+    void aFileImgproxyFailsOnIsAFailureOfThisPictureOnly() {
+        byte[] png = PictureFiles.read("plain.png");
+        Arrays.fill(png, 40, png.length, (byte) 0);
+        byte[] webp = PictureFiles.read("lossy.webp");
+        byte[] half = Arrays.copyOf(webp, webp.length / 2);
+
+        for (byte[] file : List.of(png, half)) {
+            assertThatThrownBy(() -> render(file, 160, Format.AVIF))
+                    .isInstanceOf(IOException.class)
+                    .hasNoCause()
+                    .hasMessage("imgproxy: status 500");
+        }
     }
 
     /** 54 million pixels, and 50 million are allowed. */
@@ -193,7 +209,7 @@ class ImgproxyRendererTests {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = {400, 401, 404, 429, 500, 503})
+    @ValueSource(ints = {400, 401, 404, 429, 501, 502, 503, 504})
     void anyOtherAnswerThanARejectionMeansItIsUnavailable(int status, CapturedOutput output) throws IOException {
         assertUnavailable(Answer.of(status, SECRET), "imgproxy: status " + status);
         assertThat(output).doesNotContain(SECRET);
@@ -233,11 +249,11 @@ class ImgproxyRendererTests {
                 .hasMessageNotContaining(SECRET);
     }
 
-    private static Rendered render(String file, int maxWidth, Format format) {
+    private static Rendered render(String file, int maxWidth, Format format) throws IOException {
         return render(PictureFiles.read(file), maxWidth, format);
     }
 
-    private static Rendered render(byte[] file, int maxWidth, Format format) {
+    private static Rendered render(byte[] file, int maxWidth, Format format) throws IOException {
         ContentHash hash = new ContentHash(Sha256.hex(file));
         try (S3PictureStore store = new S3PictureStore(MediaContainers.storage(), LONG, LONG)) {
             store.storeOriginal(hash, file, "application/octet-stream");
@@ -268,7 +284,7 @@ class ImgproxyRendererTests {
      * The word Exif proves nothing: a result may have such a block of its own, with its size and resolution.
      */
     private static boolean hasPosition(String file) {
-        return file.contains("\u0088\u0025\0\u0004\0\0\0\u0001") || file.contains("\u0025\u0088\u0004\0\u0001\0\0\0");
+        return file.contains("\u0088%\0\u0004\0\0\0\u0001") || file.contains("%\u0088\u0004\0\u0001\0\0\0");
     }
 
     private static BufferedImage jpeg(Rendered picture) throws IOException {

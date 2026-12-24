@@ -12,8 +12,10 @@ public interface PictureSource {
     /**
      * The file at an address, of 20 MB at most, whatever it is.
      *
-     * @throws RejectedPicture when the address, or one it redirects to, is not allowed, there is nothing, or too much
-     * @throws IOException when it failed this time; the message can be stored and shown
+     * @throws RejectedPicture when it will never work: the address, or one it redirects to, is not allowed, there is nothing, or
+     *     too much
+     * @throws IOException when it failed this time, or took too long with every redirect: try it again later. The message can
+     *     be stored and shown
      */
     byte[] fetch(String address) throws IOException;
 }

@@ -11,13 +11,14 @@ import vn.oks.platform.security.Secrets;
  * constraints here: Spring Boot prints a property that breaks one, with its value. Only the worker uses anything but the
  * public address.
  * <p>
- * The time limits belong together. A worker has a picture for five minutes, and one picture takes up to 1 fetch, 7 renderings
- * and 8 writes: with every one of them at its limit that is 30 + 7 x 20 + 8 x 10 = 250 seconds.
+ * The time limits belong together. A worker has a picture for five minutes (300 seconds), and one picture takes up to 2 fetches,
+ * because it can have two addresses to try, 7 renderings and 8 writes: with every one of them at its limit that is
+ * 2 x 30 + 7 x 20 + 8 x 10 = 280 seconds.
  *
  * @param publicBaseUrl the address the stored pictures are served at; empty when there is none
  * @param allowedHosts the only ones pictures are fetched from, always over https
  * @param connectTimeout for all of them, and part of the limits below
- * @param fetchTimeout for the whole answer of a server a picture is taken from
+ * @param fetchTimeout for one address a picture is taken from, with every redirect and the file itself
  * @param renderTimeout for one size of a picture
  * @param storageTimeout for storing one file, with every attempt it takes
  */

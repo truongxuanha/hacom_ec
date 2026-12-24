@@ -164,12 +164,13 @@ class MediaAdaptersConfigurationTests {
                         assertThat(startupFailure(context)).contains("oks.media." + limit + " must be positive"));
     }
 
-    /** One picture has to be done before its lease of five minutes ends: 1 fetch, 7 renderings, 8 writes. */
+    /** One picture has to be done before its lease of five minutes ends: 2 fetches, 7 renderings, 8 writes. */
     @Test
     void theTimeLimitsFitIntoTheLeaseOfAPicture() {
         local.run(context -> {
             MediaProperties settings = context.getBean(MediaProperties.class);
             assertThat(settings.fetchTimeout()
+                            .multipliedBy(2)
                             .plus(settings.renderTimeout().multipliedBy(7))
                             .plus(settings.storageTimeout().multipliedBy(8)))
                     .isLessThan(Duration.ofMinutes(5));
