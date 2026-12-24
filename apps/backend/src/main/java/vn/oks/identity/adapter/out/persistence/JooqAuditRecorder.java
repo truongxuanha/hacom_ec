@@ -19,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 import tools.jackson.databind.json.JsonMapper;
+import vn.oks.platform.persistence.CurrentActor;
 import vn.oks.shared.audit.AuditEntry;
 import vn.oks.shared.audit.AuditRecorder;
 import vn.oks.shared.observability.TraceContext;

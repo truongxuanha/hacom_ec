@@ -1,4 +1,4 @@
-package vn.oks.identity.adapter.out.persistence;
+package vn.oks.platform.persistence;
 
 import java.util.UUID;
 import org.jspecify.annotations.Nullable;
@@ -7,7 +7,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 /** Who is acting, for the columns and records that say so. */
-final class CurrentActor {
+public final class CurrentActor {
 
     private CurrentActor() {}
 
@@ -17,7 +17,7 @@ final class CurrentActor {
      * @throws IllegalArgumentException when someone is signed in under a name that is not a user id: recording that as
      *     the system would lose who did it
      */
-    static @Nullable UUID id() {
+    public static @Nullable UUID id() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         if (authentication == null
                 || !authentication.isAuthenticated()

@@ -94,15 +94,15 @@ public record ProductsChanged(List<Change> changes) {
 }
 ```
 
-- [ ] **Bước 1: Test repository.** Ghi rồi đọc ra đúng object; bảng con thêm, sửa, xóa đúng; version sai ném `PRECONDITION_FAILED`.
-- [ ] **Bước 2: Test projector:**
+- [x] **Bước 1: Test repository.** Ghi rồi đọc ra đúng object; bảng con thêm, sửa, xóa đúng; version sai ném `PRECONDITION_FAILED`.
+- [x] **Bước 2: Test projector:**
   - `PUBLISHED` có dòng; về `DRAFT` thì dòng biến mất.
   - Dựng lại với nội dung giống hệt thì `revision` không tăng.
   - Đổi tên thương hiệu làm mọi sản phẩm của nó tăng `revision`; sản phẩm khác không đổi.
   - `price_visible = false` thì `page` không chứa giá ở bất kỳ trường nào.
-- [ ] **Bước 3: Test truy vấn liên quan:** tối đa 5, không gồm chính nó, cùng thương hiệu đứng trước, thứ tự ổn định giữa các lần gọi, không có danh mục thì rỗng.
-- [ ] **Bước 4: Chạy `EXPLAIN (ANALYZE)`** cho hai truy vấn đọc trên 5.000 sản phẩm giả. Expected: cả hai dùng index. Ghi kết quả vào thông điệp commit.
-- [ ] **Bước 5: `verify`, commit** `feat(catalog): persistence and product page read model`.
+- [x] **Bước 3: Test truy vấn liên quan:** tối đa 5, không gồm chính nó, cùng thương hiệu đứng trước, thứ tự ổn định giữa các lần gọi, không có danh mục thì rỗng.
+- [x] **Bước 4: Chạy `EXPLAIN (ANALYZE)`** cho hai truy vấn đọc trên 5.000 sản phẩm giả. Expected: cả hai dùng index. Ghi kết quả vào thông điệp commit.
+- [x] **Bước 5: `verify`, commit** `feat(catalog): persistence and product page read model`.
 
 ## Task 4: API công khai và key nội bộ
 

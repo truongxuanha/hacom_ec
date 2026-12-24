@@ -27,6 +27,7 @@ import vn.oks.identity.domain.User;
 import vn.oks.identity.domain.UserId;
 import vn.oks.jooq.identity.tables.records.UserRolesRecord;
 import vn.oks.platform.persistence.ChildRowsSynchronizer;
+import vn.oks.platform.persistence.CurrentActor;
 import vn.oks.shared.error.DomainException;
 import vn.oks.shared.error.PlatformErrorCode;
 
