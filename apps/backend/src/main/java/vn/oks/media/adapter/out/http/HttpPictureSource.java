@@ -40,9 +40,12 @@ public final class HttpPictureSource implements PictureSource {
     private static final int GONE = 410;
     private static final Set<Integer> REDIRECTS = Set.of(301, 302, 303, 307, 308);
 
-    /** What we accept, or a CDN may answer with another type it thinks is better. */
+    /**
+     * WebP is accepted and not named here: the CDN of Sapo takes the name as leave to answer, at times, with a WebP file it has
+     * made itself, smaller and of less quality, in place of the original that is to be kept.
+     */
     private static final MediaType[] ACCEPTED = {
-        MediaType.IMAGE_JPEG, MediaType.IMAGE_PNG, MediaType.parseMediaType("image/webp"), MediaType.IMAGE_GIF
+        MediaType.IMAGE_JPEG, MediaType.IMAGE_PNG, MediaType.IMAGE_GIF, MediaType.parseMediaType("*/*;q=0.1")
     };
 
     private static final Pattern ESCAPE = Pattern.compile("%[0-9A-Fa-f]{2}");

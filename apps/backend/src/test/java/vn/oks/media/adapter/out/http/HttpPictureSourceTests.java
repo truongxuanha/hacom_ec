@@ -54,15 +54,16 @@ class HttpPictureSourceTests {
         other.close();
     }
 
+    /** Not for WebP: the CDN of Sapo would answer with a picture it has compressed once more, in place of the original. */
     @Test
-    void theFileIsFetchedAskingForTheTypesThatAreAccepted() throws IOException {
+    void theFileIsFetchedAskingForTheOriginal() throws IOException {
         assertThat(source(LONG).fetch(allowed.origin() + "/a.jpg?v=1"))
                 .asString()
                 .isEqualTo("the picture");
 
         assertThat(journal).singleElement().satisfies(request -> {
             assertThat(request.line()).isEqualTo("allowed GET /a.jpg?v=1");
-            assertThat(request.headers()).containsEntry("accept", "image/jpeg, image/png, image/webp, image/gif");
+            assertThat(request.headers()).containsEntry("accept", "image/jpeg, image/png, image/gif, */*;q=0.1");
         });
     }
 
