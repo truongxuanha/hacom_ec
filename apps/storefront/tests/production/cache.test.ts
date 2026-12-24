@@ -297,6 +297,8 @@ describe("a failing backend", () => {
     const failed = await get(`/${slug}`);
     expect(failed.status).toBe(500);
     expect(failed.headers.get("Cache-Control")).toMatch(/no-store/);
+    // Next.js asks for the metadata a second time then: a hanging backend would take the visitor's time twice.
+    expect(paths()).toEqual([`/api/v1/routes/${slug}`]);
     api.mode = "answering";
     expect((await get(`/${slug}`)).status).toBe(200);
   });

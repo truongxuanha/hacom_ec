@@ -1,5 +1,12 @@
+import { workAsyncStorage, type WorkStore } from "next/dist/server/app-render/work-async-storage.external";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { findRoute, getProduct, getRelatedProducts } from "./api";
+
+// Next.js takes it from here, where its server puts it.
+await vi.hoisted(async () => {
+  const { AsyncLocalStorage } = await import("node:async_hooks");
+  Object.assign(globalThis, { AsyncLocalStorage });
+});
 
 const PRODUCT_ID = "0197f3a0-1111-7abc-8def-0123456789ab";
 const CATEGORY_ID = "0197f3a0-2222-7abc-8def-0123456789ab";
@@ -104,4 +111,17 @@ it("has no page for a category yet", async () => {
 it("knows without asking that a product without a category has no related ones", async () => {
   expect(await getRelatedProducts({ ...PRODUCT, primaryCategoryId: null })).toEqual([]);
   expect(backend).not.toHaveBeenCalled();
+});
+
+it("asks a failing backend once for each request of a visitor", async () => {
+  backend.mockImplementation(async () => new Response(null, { status: 503 }));
+  const visit = () =>
+    workAsyncStorage.run({} as WorkStore, async () => {
+      await expect(findRoute("passbox")).rejects.toThrow("503");
+      await expect(findRoute("passbox")).rejects.toThrow("503");
+    });
+  await visit();
+  expect(backend).toHaveBeenCalledTimes(1);
+  await visit();
+  expect(backend).toHaveBeenCalledTimes(2);
 });

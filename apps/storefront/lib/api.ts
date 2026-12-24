@@ -1,5 +1,6 @@
 import "server-only";
 import { unstable_cache } from "next/cache";
+import { workAsyncStorage } from "next/dist/server/app-render/work-async-storage.external";
 import { cache } from "react";
 import type { components } from "@oks/api-client";
 import type { BackendRequestInit } from "./backend-fetch";
@@ -17,13 +18,35 @@ export type Route = Schemas["RouteResponse"] & { type: "PRODUCT" };
 const HOUR = 3600;
 const MINUTE = 60;
 
+/** For each request that Next.js works on: the paths that failed, and how. */
+const failures = new WeakMap<object, Map<string, unknown>>();
+
+/**
+ * Fails at once when the path has failed for the same request before. After an error Next.js renders its error page,
+ * and for that it asks for the metadata again, outside the `cache` of the first render. With a backend that hangs, the
+ * visitor would wait twice, and so would a tag that expires.
+ */
+async function read<T>(path: string, tags: CacheTag[]): Promise<T | null> {
+  const request = workAsyncStorage.getStore();
+  if (request === undefined) return ask<T>(path, tags);
+  let failed = failures.get(request);
+  if (failed === undefined) failures.set(request, (failed = new Map()));
+  if (failed.has(path)) throw failed.get(path);
+  try {
+    return await ask<T>(path, tags);
+  } catch (error) {
+    failed.set(path, error);
+    throw error;
+  }
+}
+
 /**
  * Asks the backend. The time limit is in lib/backend-fetch.ts, below the cache of Next.js. Each reader below is wrapped
  * in `cache`: the metadata and the page of one render share the answer.
  *
  * @returns null when the backend answers 404
  */
-async function read<T>(path: string, tags: CacheTag[]): Promise<T | null> {
+async function ask<T>(path: string, tags: CacheTag[]): Promise<T | null> {
   const { apiBaseUrl, internalKey } = env();
   const init: BackendRequestInit = {
     headers: { "X-OKS-Internal-Key": internalKey },
