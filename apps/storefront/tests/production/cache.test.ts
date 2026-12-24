@@ -246,7 +246,7 @@ describe("what search engines read", () => {
       name: 'Van </script> 1/2"',
       categoryId: null,
       summary: "Tóm tắt",
-      media: [{ url: "https://cdn.example/van.jpg?v=1&w=2", alt: null, width: null, height: null }],
+      media: [{ url: "https://cdn.example/van.jpg?v=1&w=2", alt: null, width: null, height: null, variants: [], fallbackUrl: null }],
       variants: [{ id: id(800), name: null, price: { amount: "1250000", currency: "VND" }, sku: "VAN-1" }],
     });
     const address = `http://localhost:3000/${slug}`;

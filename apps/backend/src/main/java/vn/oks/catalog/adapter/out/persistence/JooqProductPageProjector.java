@@ -1,13 +1,16 @@
 package vn.oks.catalog.adapter.out.persistence;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static vn.oks.jooq.catalog.Sequences.PRODUCT_PAGE_REVISION;
 import static vn.oks.jooq.catalog.Tables.BRANDS;
 import static vn.oks.jooq.catalog.Tables.PRODUCTS;
+import static vn.oks.jooq.catalog.Tables.PRODUCT_MEDIA;
 import static vn.oks.jooq.catalog.Tables.PRODUCT_PAGE_VIEW;
 
 import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
@@ -17,9 +20,11 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
+import org.jooq.Field;
 import org.jooq.JSONB;
 import org.jooq.impl.DSL;
 import org.jspecify.annotations.Nullable;
@@ -30,6 +35,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import vn.oks.catalog.application.ProductCardView;
 import vn.oks.catalog.application.ProductPageView;
+import vn.oks.catalog.application.port.out.DescriptionPictures;
 import vn.oks.catalog.application.port.out.ProductPageProjector;
 import vn.oks.catalog.domain.Brand;
 import vn.oks.catalog.domain.BrandId;
@@ -39,6 +45,8 @@ import vn.oks.catalog.domain.ProductId;
 import vn.oks.catalog.domain.ProductStatus;
 import vn.oks.catalog.events.ProductsChanged.Change;
 import vn.oks.jooq.catalog.tables.records.ProductPageViewRecord;
+import vn.oks.media.Picture;
+import vn.oks.media.PictureLibrary;
 import vn.oks.platform.persistence.Utc;
 
 @Repository
@@ -47,14 +55,26 @@ class JooqProductPageProjector implements ProductPageProjector {
     /** How many products are in memory at a time; a description alone can have 200,000 characters. */
     private static final int CHUNK = 100;
 
+    /** The media module records no longer ones; the index takes about 2,700. */
+    private static final int MAX_URL_BYTES = 2000;
+
+    private static final Field<List<String>> GALLERY = DSL.multiset(
+                    DSL.select(PRODUCT_MEDIA.URL).from(PRODUCT_MEDIA).where(PRODUCT_MEDIA.PRODUCT_ID.eq(PRODUCTS.ID)))
+            .convertFrom(rows -> rows.map(row -> row.value1()));
+
     private final DSLContext dsl;
     private final Clock clock;
     private final JsonMapper json;
+    private final PictureLibrary pictures;
+    private final DescriptionPictures descriptions;
 
-    JooqProductPageProjector(DSLContext dsl, Clock clock, JsonMapper json) {
+    JooqProductPageProjector(
+            DSLContext dsl, Clock clock, JsonMapper json, PictureLibrary pictures, DescriptionPictures descriptions) {
         this.dsl = dsl;
         this.clock = clock;
         this.json = json;
+        this.pictures = pictures;
+        this.descriptions = descriptions;
     }
 
     @Override
@@ -77,6 +97,15 @@ class JooqProductPageProjector implements ProductPageProjector {
         return rebuildPublished(PRODUCTS.PRIMARY_CATEGORY_ID.in(CategoryTree.below(dsl, changed)));
     }
 
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<Change> rebuildUsing(Collection<String> pictureUrls) {
+        return rebuildInChunks(dsl.select(PRODUCT_PAGE_VIEW.PRODUCT_ID)
+                .from(PRODUCT_PAGE_VIEW)
+                .where(DSL.arrayOverlap(PRODUCT_PAGE_VIEW.PICTURE_URLS, pictureUrls.toArray(String[]::new)))
+                .fetchSet(PRODUCT_PAGE_VIEW.PRODUCT_ID));
+    }
+
     private List<Change> rebuildPublished(Condition condition) {
         return rebuildInChunks(dsl.select(PRODUCTS.ID)
                 .from(PRODUCTS)
@@ -90,18 +119,43 @@ class JooqProductPageProjector implements ProductPageProjector {
             return List.of();
         }
         TaxonomyLock.forProductChange(dsl);
-        // The same order in every rebuild, so that two of them wait for each other instead of ending in a deadlock.
-        // The order of the writes before it is up to the caller: see ProductRepository.
         List<UUID> ordered = ids.stream().sorted().toList();
+        lock(ordered);
+        Map<String, Picture> ready = pictures.pictures(pictureUrlsOf(ordered));
         List<Change> changes = new ArrayList<>();
-        for (int start = 0; start < ordered.size(); start += CHUNK) {
-            changes.addAll(rebuildChunk(ordered.subList(start, Math.min(start + CHUNK, ordered.size()))));
-        }
+        chunksOf(ordered).forEach(chunk -> changes.addAll(rebuildChunk(chunk, ready)));
         return changes;
     }
 
-    private List<Change> rebuildChunk(List<UUID> ids) {
-        lock(ids);
+    private static Stream<List<UUID>> chunksOf(List<UUID> ids) {
+        return IntStream.iterate(0, start -> start < ids.size(), start -> start + CHUNK)
+                .mapToObj(start -> ids.subList(start, Math.min(start + CHUNK, ids.size())));
+    }
+
+    /**
+     * Those of all pages that are rebuilt, for one question to the media module: it adds the new addresses in order, so two
+     * rebuilds that have some in common wait for each other. Asked once for each chunk, each could wait for an address of the
+     * other.
+     */
+    private Set<String> pictureUrlsOf(List<UUID> ids) {
+        Set<String> urls = new HashSet<>();
+        chunksOf(ids)
+                .forEach(chunk -> dsl.select(PRODUCTS.DESCRIPTION_HTML, GALLERY)
+                        .from(PRODUCTS)
+                        .where(PRODUCTS.ID.in(chunk))
+                        .and(PRODUCTS.STATUS.eq(ProductStatus.PUBLISHED.name()))
+                        .forEach(row -> urls.addAll(pictureUrls(row.value2(), row.value1()))));
+        return urls;
+    }
+
+    /** Without those that are too long: they never have a picture, and the index on them would refuse the page. */
+    private Set<String> pictureUrls(Collection<String> gallery, @Nullable String descriptionHtml) {
+        return Stream.concat(gallery.stream(), descriptions.addressesIn(descriptionHtml).stream())
+                .filter(url -> url.getBytes(UTF_8).length <= MAX_URL_BYTES)
+                .collect(Collectors.toSet());
+    }
+
+    private List<Change> rebuildChunk(List<UUID> ids, Map<String, Picture> ready) {
         List<Product> products = ProductRows.fetch(dsl, json, PRODUCTS.ID.in(ids));
         Map<UUID, ProductPageViewRecord> stored = dsl.selectFrom(PRODUCT_PAGE_VIEW)
                 .where(PRODUCT_PAGE_VIEW.PRODUCT_ID.in(ids))
@@ -114,7 +168,7 @@ class JooqProductPageProjector implements ProductPageProjector {
         List<Change> changes = new ArrayList<>();
         for (Product product : products) {
             ProductPageViewRecord before = stored.get(product.id().value());
-            ProductPageViewRecord wanted = product.published() ? pageRow(product, brands, categories) : null;
+            ProductPageViewRecord wanted = product.published() ? pageRow(product, brands, categories, ready) : null;
             if (wanted != null) {
                 if (before != null && sameContent(before, wanted)) {
                     continue;
@@ -135,6 +189,11 @@ class JooqProductPageProjector implements ProductPageProjector {
     /**
      * On its own, before anything is read: a statement that had to wait for a row lock still sees the other tables as they
      * were when it started.
+     * <p>
+     * All of them in the same order in every rebuild, so that two wait for each other instead of ending in a deadlock, and
+     * before the first picture: whoever holds a picture does not wait for a product. The order of the writes before the
+     * rebuild is up to the caller: see ProductRepository. One transaction can rebuild more than once only if it holds the lock
+     * for changes to brands and categories, which keeps every other rebuild away.
      */
     private void lock(List<UUID> ids) {
         dsl.select(PRODUCTS.ID)
@@ -163,11 +222,19 @@ class JooqProductPageProjector implements ProductPageProjector {
         return CategoryTree.above(dsl, ids);
     }
 
-    private ProductPageViewRecord pageRow(Product product, Map<UUID, Brand> brands, CategoryTree categories) {
+    private ProductPageViewRecord pageRow(
+            Product product, Map<UUID, Brand> brands, CategoryTree categories, Map<String, Picture> ready) {
         BrandId brand = product.content().brandId();
         CategoryId primary = product.content().primaryCategoryId();
         ProductPageView page = ProductPageView.of(
-                product, brand == null ? null : brands.get(brand.value()), categories.pathTo(primary));
+                product,
+                brand == null ? null : brands.get(brand.value()),
+                categories.pathTo(primary),
+                descriptions.withPictures(product.content().descriptionHtml(), ready),
+                ready);
+        List<String> gallery = product.content().media().stream()
+                .map(item -> item.url().value())
+                .toList();
         ProductPageViewRecord row = new ProductPageViewRecord();
         row.setProductId(product.id().value());
         row.setSlug(product.content().slug());
@@ -175,12 +242,17 @@ class JooqProductPageProjector implements ProductPageProjector {
         row.setBrandId(brand == null ? null : brand.value());
         row.setCard(JSONB.valueOf(json.writeValueAsString(ProductCardView.of(page))));
         row.setPage(JSONB.valueOf(json.writeValueAsString(page)));
+        row.setPictureUrls(pictureUrls(gallery, product.content().descriptionHtml()).stream()
+                .sorted()
+                .toArray(String[]::new));
         return row;
     }
 
     /** The slug is in the page as well. */
     private boolean sameContent(ProductPageViewRecord one, ProductPageViewRecord other) {
-        return tree(one.getPage()).equals(tree(other.getPage())) && sameInLists(one, other);
+        return tree(one.getPage()).equals(tree(other.getPage()))
+                && Arrays.equals(one.getPictureUrls(), other.getPictureUrls())
+                && sameInLists(one, other);
     }
 
     /**
@@ -231,6 +303,7 @@ class JooqProductPageProjector implements ProductPageProjector {
                 PRODUCT_PAGE_VIEW.BRAND_ID,
                 PRODUCT_PAGE_VIEW.CARD,
                 PRODUCT_PAGE_VIEW.PAGE,
+                PRODUCT_PAGE_VIEW.PICTURE_URLS,
                 PRODUCT_PAGE_VIEW.REVISION,
                 PRODUCT_PAGE_VIEW.UPDATED_AT);
         for (ProductPageViewRecord row : rows) {
@@ -241,6 +314,7 @@ class JooqProductPageProjector implements ProductPageProjector {
                     DSL.val(row.getBrandId(), PRODUCT_PAGE_VIEW.BRAND_ID),
                     DSL.val(row.getCard()),
                     DSL.val(row.getPage()),
+                    DSL.val(row.getPictureUrls(), PRODUCT_PAGE_VIEW.PICTURE_URLS),
                     PRODUCT_PAGE_REVISION.nextval(),
                     DSL.val(now));
         }

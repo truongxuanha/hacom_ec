@@ -106,8 +106,8 @@ describe("Open Graph", () => {
       seoTitle: "Tiêu đề",
       summary: "Tóm tắt",
       media: [
-        { url: "https://cdn.example/a.jpg", alt: "Mặt trước", width: 800, height: 600 },
-        { url: "https://cdn.example/b.jpg", alt: null, width: null, height: null },
+        { url: "https://cdn.example/a.jpg", alt: "Mặt trước", width: 800, height: 600, variants: [], fallbackUrl: null },
+        { url: "https://cdn.example/b.jpg", alt: null, width: null, height: null, variants: [], fallbackUrl: null },
       ],
     };
     expect(metadata(part).openGraph).toEqual({
@@ -122,7 +122,7 @@ describe("Open Graph", () => {
   });
 
   it("does without the size of the picture, and names it after the product when it has no text", () => {
-    const media = [{ url: "https://cdn.example/b.jpg", alt: null, width: null, height: null }];
+    const media = [{ url: "https://cdn.example/b.jpg", alt: null, width: null, height: null, variants: [], fallbackUrl: null }];
     expect(metadata({ media }).openGraph?.images).toEqual([
       { url: "https://cdn.example/b.jpg", alt: "Passbox phòng sạch" },
     ]);
@@ -139,8 +139,8 @@ describe("the structured data", () => {
       brand: { id: "b", name: "Airtech" },
       summary: "Tóm tắt",
       media: [
-        { url: "https://cdn.example/a.jpg", alt: null, width: null, height: null },
-        { url: "https://cdn.example/b.jpg", alt: null, width: null, height: null },
+        { url: "https://cdn.example/a.jpg", alt: null, width: null, height: null, variants: [], fallbackUrl: null },
+        { url: "https://cdn.example/b.jpg", alt: null, width: null, height: null, variants: [], fallbackUrl: null },
       ],
       breadcrumb: [{ id: "c", name: "Phòng sạch", slug: "phong-sach" }],
       variants: [variant({ sku: "PB-01", price: { amount: "1250000.50", currency: "VND" } })],

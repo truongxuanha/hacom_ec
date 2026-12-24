@@ -28,8 +28,8 @@ export const COMPLETE: FakeProduct = {
   ],
   documents: [{ name: "Hướng dẫn lắp đặt", url: "https://example.com/huong-dan.pdf" }],
   media: [
-    { url: "https://cdn.example/servo.jpg", alt: "Động cơ nhìn từ bên trái", width: 800, height: 600 },
-    { url: "https://cdn.example/servo-2.jpg", alt: null, width: null, height: null },
+    { url: "https://cdn.example/servo.jpg", alt: "Động cơ nhìn từ bên trái", width: 800, height: 600, variants: [], fallbackUrl: null },
+    { url: "https://cdn.example/servo-2.jpg", alt: null, width: null, height: null, variants: [], fallbackUrl: null },
   ],
   variants: [{ id: id(701), name: null, price: { amount: "1250000", currency: "VND" }, sku: "MSK060C-0300" }],
 };

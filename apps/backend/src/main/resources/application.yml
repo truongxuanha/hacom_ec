@@ -124,6 +124,10 @@ oks:
       # Both or none. The token needs the permission Cache Purge for this one zone, and no other.
       zone-id: ${CLOUDFLARE_ZONE_ID:}
       api-token: ${CLOUDFLARE_API_TOKEN:}
+  catalog:
+    # true: a worker that starts has all product pages built again, once. Needed after a deployment that changes what is stored
+    # of a page, and after a change of oks.media.public-base-url. Pages that come out the same are left alone.
+    rebuild-pages: ${OKS_REBUILD_PAGES:false}
   # Pictures of our own storage. The api needs the public address only, as both roles build product pages. The rest is for the
   # worker, which fetches the pictures: it must have all of it in prod, and skips that work elsewhere when something is missing.
   media:

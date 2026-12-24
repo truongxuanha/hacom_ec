@@ -77,6 +77,12 @@ public final class ProductDtos {
             @Schema(requiredMode = RequiredMode.REQUIRED) @Nullable
             Money price) {}
 
+    /**
+     * @param url where the picture was taken from; to be used as long as there are no variants
+     * @param width in pixels, like the height that of the widest variant when there is one
+     * @param variants AVIF, narrowest first; empty as long as they are not ready
+     * @param fallbackUrl a JPEG for whoever cannot read AVIF, and for sharing; null as long as there are no variants
+     */
     public record ImageResponse(
             @Schema(requiredMode = RequiredMode.REQUIRED) String url,
 
@@ -87,7 +93,16 @@ public final class ProductDtos {
             Integer width,
 
             @Schema(requiredMode = RequiredMode.REQUIRED) @Nullable
-            Integer height) {}
+            Integer height,
+
+            @Schema(requiredMode = RequiredMode.REQUIRED) List<ImageVariantResponse> variants,
+
+            @Schema(requiredMode = RequiredMode.REQUIRED) @Nullable
+            String fallbackUrl) {}
+
+    public record ImageVariantResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED) int width,
+            @Schema(requiredMode = RequiredMode.REQUIRED) String url) {}
 
     public record DocumentResponse(
             @Schema(requiredMode = RequiredMode.REQUIRED) String name,

@@ -1,8 +1,11 @@
 package vn.oks.catalog.adapter.out.query;
 
+import static vn.oks.jooq.catalog.Tables.PRODUCTS;
 import static vn.oks.jooq.catalog.Tables.PRODUCT_PAGE_VIEW;
 
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.jooq.Condition;
@@ -11,10 +14,12 @@ import org.jooq.Field;
 import org.jooq.JSONB;
 import org.jooq.Record4;
 import org.jooq.Select;
+import org.jooq.Table;
 import org.jooq.TableField;
 import org.jooq.impl.DSL;
 import org.springframework.stereotype.Repository;
 import tools.jackson.databind.json.JsonMapper;
+import vn.oks.catalog.application.PictureProblem.ProductWithPicture;
 import vn.oks.catalog.application.ProductCardView;
 import vn.oks.catalog.application.ProductPage;
 import vn.oks.catalog.application.ProductPageView;
@@ -76,6 +81,24 @@ class JooqProductPages implements ProductPages {
                 .stream()
                 .map(card -> json.readValue(card.data(), ProductCardView.class))
                 .toList();
+    }
+
+    @Override
+    public Map<String, List<ProductWithPicture>> findByPictures(Collection<String> pictureUrls) {
+        String[] wanted = pictureUrls.toArray(String[]::new);
+        Table<?> shown = DSL.unnest(PRODUCT_PAGE_VIEW.PICTURE_URLS).as("shown", "url");
+        Field<String> url = DSL.field(DSL.name("shown", "url"), String.class);
+        return dsl.select(url, PRODUCTS.ID, PRODUCTS.NAME, PRODUCTS.SLUG)
+                .from(PRODUCT_PAGE_VIEW)
+                .join(PRODUCTS)
+                .on(PRODUCTS.ID.eq(PRODUCT_PAGE_VIEW.PRODUCT_ID))
+                .crossJoin(shown)
+                // The first one is answered by the index, and the second one leaves out the other pictures of the page.
+                .where(DSL.arrayOverlap(PRODUCT_PAGE_VIEW.PICTURE_URLS, wanted))
+                .and(url.eq(DSL.any(wanted)))
+                .orderBy(PRODUCTS.NAME, PRODUCTS.ID)
+                .fetchGroups(
+                        row -> row.value1(), row -> new ProductWithPicture(row.value2(), row.value3(), row.value4()));
     }
 
     private static Select<Record4<Integer, UUID, UUID, JSONB>> inSameCategory(String slug, int rank, Condition brand) {

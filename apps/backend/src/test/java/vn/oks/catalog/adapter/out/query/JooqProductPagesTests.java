@@ -71,7 +71,8 @@ class JooqProductPagesTests {
         Product other = data.shown(full(siemens, plc, pumps));
 
         assertThat(pages.findRelated(slug(product)))
-                .containsExactly(ProductCardView.of(ProductPageView.of(other, siemens, List.of(plc))));
+                .containsExactly(ProductCardView.of(ProductPageView.of(
+                        other, siemens, List.of(plc), other.content().descriptionHtml(), Map.of())));
     }
 
     @Test

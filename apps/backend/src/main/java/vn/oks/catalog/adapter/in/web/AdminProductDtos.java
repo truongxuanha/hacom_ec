@@ -12,7 +12,6 @@ import java.util.List;
 import java.util.UUID;
 import org.jspecify.annotations.Nullable;
 import vn.oks.catalog.adapter.in.web.ProductDtos.DocumentResponse;
-import vn.oks.catalog.adapter.in.web.ProductDtos.ImageResponse;
 import vn.oks.catalog.adapter.in.web.ProductDtos.SpecificationResponse;
 import vn.oks.catalog.domain.ProductStatus;
 import vn.oks.shared.money.Money;
@@ -45,7 +44,7 @@ public final class AdminProductDtos {
 
             @Schema(requiredMode = RequiredMode.REQUIRED) List<SpecificationResponse> specifications,
             @Schema(requiredMode = RequiredMode.REQUIRED) List<AdminVariantResponse> variants,
-            @Schema(requiredMode = RequiredMode.REQUIRED) List<ImageResponse> media,
+            @Schema(requiredMode = RequiredMode.REQUIRED) List<AdminImageResponse> media,
             @Schema(requiredMode = RequiredMode.REQUIRED) List<DocumentResponse> documents,
 
             @Schema(requiredMode = RequiredMode.REQUIRED) @Nullable
@@ -68,6 +67,19 @@ public final class AdminProductDtos {
             Money price,
 
             @Schema(requiredMode = RequiredMode.REQUIRED) boolean priceVisible) {}
+
+    /** @param url where the picture is taken from; the sizes made of it are for the public pages only */
+    public record AdminImageResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED) String url,
+
+            @Schema(requiredMode = RequiredMode.REQUIRED) @Nullable
+            String alt,
+
+            @Schema(requiredMode = RequiredMode.REQUIRED) @Nullable
+            Integer width,
+
+            @Schema(requiredMode = RequiredMode.REQUIRED) @Nullable
+            Integer height) {}
 
     /**
      * The whole product. A member that is left out is refused, also where null is allowed ({@code JsonProperty}): the client

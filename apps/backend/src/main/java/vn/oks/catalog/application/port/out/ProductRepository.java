@@ -3,6 +3,7 @@ package vn.oks.catalog.application.port.out;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import org.jspecify.annotations.Nullable;
 import vn.oks.catalog.domain.Product;
 import vn.oks.catalog.domain.ProductId;
 import vn.oks.shared.error.DomainException;
@@ -21,6 +22,13 @@ public interface ProductRepository {
 
     /** Those that exist, in no particular order. */
     List<Product> findBySourceIds(Collection<String> sourceIds);
+
+    /**
+     * The next published products in the order of their ids.
+     *
+     * @param after the last one of the call before, or null to start with the first
+     */
+    List<ProductId> findPublished(@Nullable ProductId after, int limit);
 
     void insert(Product product);
 

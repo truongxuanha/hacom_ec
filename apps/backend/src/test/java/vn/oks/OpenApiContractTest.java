@@ -239,7 +239,8 @@ class OpenApiContractTest {
                 .containsExactlyInAnyOrder(
                         "brand", "primaryCategoryId", "summary", "descriptionHtml", "seoTitle", "seoDescription");
         assertThat(nullableMembers(schemas.path("VariantResponse"))).containsExactlyInAnyOrder("name", "sku", "price");
-        assertThat(nullableMembers(schemas.path("ImageResponse"))).containsExactlyInAnyOrder("alt", "width", "height");
+        assertThat(nullableMembers(schemas.path("ImageResponse")))
+                .containsExactlyInAnyOrder("alt", "width", "height", "fallbackUrl");
         assertThat(nullableMembers(schemas.path("ProductCardResponse")))
                 .containsExactlyInAnyOrder("brandName", "sku", "price", "image");
     }

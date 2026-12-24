@@ -16,9 +16,9 @@ const SERVO = COMPLETE.name;
 const RELAY = "Rơ le nhiệt";
 const SENSOR = "Cảm biến tiệm cận";
 const PICTURES = [
-  { url: "https://cdn.example/servo.jpg", alt: "Động cơ nhìn từ bên trái", width: 800, height: 600 },
-  { url: "https://cdn.example/servo-2.jpg", alt: "Trục động cơ", width: 600, height: 900 },
-  { url: "https://cdn.example/servo-3.jpg", alt: null, width: null, height: null },
+  { url: "https://cdn.example/servo.jpg", alt: "Động cơ nhìn từ bên trái", width: 800, height: 600, variants: [], fallbackUrl: null },
+  { url: "https://cdn.example/servo-2.jpg", alt: "Trục động cơ", width: 600, height: 900, variants: [], fallbackUrl: null },
+  { url: "https://cdn.example/servo-3.jpg", alt: null, width: null, height: null, variants: [], fallbackUrl: null },
 ];
 
 /** The product at `slug`, and two more on cards below it. */

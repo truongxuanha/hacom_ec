@@ -370,7 +370,7 @@ test("pictures: the main one first, the rest when they are needed, all with a te
     id: id(50),
     name: "Sản phẩm khác",
     categoryId: COMPLETE.categoryId,
-    media: [{ url: "https://cdn.example/khac.jpg", alt: null, width: null, height: null }],
+    media: [{ url: "https://cdn.example/khac.jpg", alt: null, width: null, height: null, variants: [], fallbackUrl: null }],
   });
   await page.goto(`/${slug}`);
   const picture = main(page).getByRole("img", { name: "Động cơ nhìn từ bên trái" });

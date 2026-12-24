@@ -2,6 +2,7 @@ package vn.oks.catalog.adapter.out.persistence;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.junit.jupiter.api.DynamicTest.dynamicTest;
 import static vn.oks.catalog.CatalogTestData.unique;
 import static vn.oks.catalog.ContentBuilder.content;
@@ -31,13 +32,16 @@ import org.springframework.transaction.annotation.Transactional;
 import vn.oks.catalog.CatalogStorageTest;
 import vn.oks.catalog.CatalogTestData;
 import vn.oks.catalog.ContentBuilder;
+import vn.oks.catalog.PageTestPictures;
 import vn.oks.catalog.StatementCounter;
 import vn.oks.catalog.application.ProductPage;
 import vn.oks.catalog.application.ProductPageView;
 import vn.oks.catalog.application.ProductPageView.BrandView;
 import vn.oks.catalog.application.ProductPageView.CategoryView;
+import vn.oks.catalog.application.ProductPageView.ImageView;
 import vn.oks.catalog.application.port.out.ProductPageProjector;
 import vn.oks.catalog.application.port.out.ProductPages;
+import vn.oks.catalog.application.port.out.ProductRepository;
 import vn.oks.catalog.domain.Brand;
 import vn.oks.catalog.domain.Category;
 import vn.oks.catalog.domain.Category.Content;
@@ -62,7 +66,13 @@ class JooqProductPageProjectorTests {
     private ProductPages pages;
 
     @Autowired
+    private ProductRepository products;
+
+    @Autowired
     private CatalogTestData data;
+
+    @Autowired
+    private PageTestPictures pictures;
 
     @Autowired
     private StatementCounter statements;
@@ -93,7 +103,12 @@ class JooqProductPageProjectorTests {
 
         assertThat(changes).containsExactly(change(product, Set.of(slugOf(product)), Set.of(bottom)));
         assertThat(pageOf(product).content())
-                .isEqualTo(ProductPageView.of(product, brand, List.of(top, middle, bottom)));
+                .isEqualTo(ProductPageView.of(
+                        product,
+                        brand,
+                        List.of(top, middle, bottom),
+                        product.content().descriptionHtml(),
+                        Map.of()));
         ProductPageViewRecord row = rowOf(product);
         assertThat(row.getPrimaryCategoryId()).isEqualTo(bottom.id().value());
         assertThat(row.getBrandId()).isEqualTo(brand.id().value());
@@ -105,7 +120,7 @@ class JooqProductPageProjectorTests {
 
         assertThat(data.rebuild(product)).containsExactly(change(product, Set.of(slugOf(product)), Set.of()));
 
-        assertThat(pageOf(product).content()).isEqualTo(ProductPageView.of(product, null, List.of()));
+        assertThat(pageOf(product).content()).isEqualTo(ProductPageView.of(product, null, List.of(), null, Map.of()));
     }
 
     @Test
@@ -212,7 +227,10 @@ class JooqProductPageProjectorTests {
         edits.put(
                 "another first variant",
                 (content, variant) -> content.variants(variant(VariantId.newId(), "Small", "S-1", "1", true), variant));
-        edits.put("first picture", (content, variant) -> content.media(picture("two"), picture("one")));
+        edits.put(
+                "first picture",
+                (content, variant) ->
+                        content.media(picture("https://cdn.oks.vn/two.jpg"), picture("https://cdn.oks.vn/one.jpg")));
         edits.put("draft", (content, variant) -> content.status(ProductStatus.DRAFT));
         return categoriesNamedBy(edits, Set.of(bottom.id().value()));
     }
@@ -229,7 +247,10 @@ class JooqProductPageProjectorTests {
         edits.put(
                 "name of the variant",
                 (content, variant) -> content.variants(variant(variant.id(), "Tiny", "S-1", "1", true)));
-        edits.put("further picture", (content, variant) -> content.media(picture("one"), picture("two")));
+        edits.put(
+                "further picture",
+                (content, variant) ->
+                        content.media(picture("https://cdn.oks.vn/one.jpg"), picture("https://cdn.oks.vn/two.jpg")));
         return categoriesNamedBy(edits, Set.of());
     }
 
@@ -241,7 +262,7 @@ class JooqProductPageProjectorTests {
                             .primary(bottom)
                             .brand(brand)
                             .variants(variant)
-                            .media(picture("one")));
+                            .media(picture("https://cdn.oks.vn/one.jpg")));
 
                     assertThat(data.edit(product, edit.getValue().of(like(product.content()), variant)))
                             .singleElement()
@@ -383,7 +404,7 @@ class JooqProductPageProjectorTests {
         int forFifty =
                 statements.during(() -> assertThat(projector.rebuild(fifty)).hasSize(50));
 
-        assertThat(forFifty).isEqualTo(forTwo).isBetween(1, 10);
+        assertThat(forFifty).isEqualTo(forTwo).isBetween(1, 12);
     }
 
     /** More than are worked on at a time. */
@@ -395,6 +416,113 @@ class JooqProductPageProjectorTests {
                 .extracting(Change::productId)
                 .containsExactlyInAnyOrderElementsOf(
                         all.stream().map(ProductId::value).toList());
+    }
+
+    @Test
+    void theAddressesOfThePageAreRecordedAndKeptWithIt() {
+        String inGallery = address("gallery");
+        String inBoth = address("both");
+        String inDescription = address("description") + "?a=1&b=2";
+        int jobs = pictures.jobs();
+
+        Product product = data.shown(content()
+                .media(picture(inGallery), picture(inBoth))
+                .description(image(inBoth) + image(inDescription.replace("&", "&amp;"))));
+
+        assertThat(pictures.recorded(inGallery, inBoth, inDescription)).isEqualTo(3);
+        assertThat(pictures.jobs()).isEqualTo(jobs + 1);
+        assertThat(rowOf(product).getPictureUrls()).containsExactlyInAnyOrder(inGallery, inBoth, inDescription);
+        assertThat(pageOf(product).content().media())
+                .containsExactly(
+                        new ImageView(inGallery, null, null, null, List.of(), null),
+                        new ImageView(inBoth, null, null, null, List.of(), null));
+        assertThat(pageOf(product).content().descriptionHtml())
+                .isEqualTo(product.content().descriptionHtml());
+    }
+
+    /** Nobody sees it, and it may never be published. */
+    @Test
+    void thePicturesOfADraftAreNotRecorded() {
+        String url = address("draft");
+        int jobs = pictures.jobs();
+
+        data.shown(content().status(ProductStatus.DRAFT).media(picture(url)).description(image(url)));
+
+        assertThat(pictures.recorded(url)).isZero();
+        assertThat(pictures.jobs()).isEqualTo(jobs);
+    }
+
+    @Test
+    void picturesThatAreReadyAreOnThePageAndTheProductStaysAsItIs() {
+        String url = address("ready");
+        String waiting = address("waiting");
+        Product product = data.shown(content().media(picture(url)).description(image(url) + image(waiting)));
+        pictures.finish(url, '1');
+
+        assertThat(data.rebuild(product)).hasSize(1);
+
+        assertThat(pageOf(product).content().media())
+                .extracting(ImageView::url, ImageView::fallbackUrl)
+                .containsExactly(tuple(url, PageTestPictures.fallbackUrl('1')));
+        assertThat(pageOf(product).content().descriptionHtml())
+                .contains(PageTestPictures.fallbackUrl('1'))
+                .doesNotContain(url)
+                .endsWith(image(waiting));
+        assertThat(products.findById(product.id()).orElseThrow().content().descriptionHtml())
+                .isEqualTo(product.content().descriptionHtml());
+        assertThat(rowOf(product).getPictureUrls()).containsExactlyInAnyOrder(url, waiting);
+    }
+
+    @Test
+    void onlyPagesWithThePictureAreRebuilt() {
+        String url = address("wanted");
+        Product inGallery = data.shown(content().media(picture(url)));
+        Product inDescription = data.shown(content().description(image(url)));
+        Product without = data.shown(content().media(picture(address("other"))));
+        Product former = data.shown(content().media(picture(url)));
+        data.edit(former, like(former.content()).media());
+        pictures.finish(url, '2');
+        ProductPageViewRecord untouched = rowOf(without);
+
+        assertThat(projector.rebuildUsing(List.of(url)))
+                .extracting(Change::productId)
+                .containsExactlyInAnyOrder(
+                        inGallery.id().value(), inDescription.id().value());
+
+        assertThat(rowOf(without)).isEqualTo(untouched);
+        assertThat(projector.rebuildUsing(List.of(url))).isEmpty();
+        assertThat(projector.rebuildUsing(List.of())).isEmpty();
+    }
+
+    /** As with every page stored before there was the column, whose content may be the same. */
+    @Test
+    void aPageThatDoesNotKnowItsPicturesYetIsStoredAgain() {
+        String url = address("forgotten");
+        Product product = data.shown(content().description(image(url)));
+        long before = pageOf(product).revision();
+        dsl.update(PRODUCT_PAGE_VIEW)
+                .set(PRODUCT_PAGE_VIEW.PICTURE_URLS, new String[0])
+                .where(PRODUCT_PAGE_VIEW.PRODUCT_ID.eq(product.id().value()))
+                .execute();
+
+        assertThat(data.rebuild(product)).hasSize(1);
+
+        assertThat(rowOf(product).getPictureUrls()).containsExactly(url);
+        assertThat(pageOf(product).revision()).isGreaterThan(before);
+    }
+
+    /** The index could not take it, and the media module would not either. Random, so that it cannot be compressed. */
+    @Test
+    void anAddressTooLongToBeRecordedDoesNotFailTheProduct() {
+        String url = address(IntStream.range(0, 200)
+                .mapToObj(i -> UUID.randomUUID().toString())
+                .collect(Collectors.joining()));
+
+        Product product = data.shown(content().description(image(url)));
+
+        assertThat(pageOf(product).content().descriptionHtml()).isEqualTo(image(url));
+        assertThat(rowOf(product).getPictureUrls()).isEmpty();
+        assertThat(pictures.recorded(url)).isZero();
     }
 
     @Test
@@ -413,10 +541,20 @@ class JooqProductPageProjectorTests {
                 .isInstanceOf(IllegalTransactionStateException.class);
         assertThatThrownBy(() -> projector.rebuildOfCategories(List.of()))
                 .isInstanceOf(IllegalTransactionStateException.class);
+        assertThatThrownBy(() -> projector.rebuildUsing(List.of()))
+                .isInstanceOf(IllegalTransactionStateException.class);
     }
 
-    private static MediaItem picture(String name) {
-        return new MediaItem(new HttpsUrl("https://cdn.oks.vn/" + name + ".jpg"), null, null, null);
+    private static MediaItem picture(String url) {
+        return new MediaItem(new HttpsUrl(url), null, null, null);
+    }
+
+    private static String address(String name) {
+        return "https://cdn.oks.vn/" + unique(name) + ".jpg";
+    }
+
+    private static String image(String escapedUrl) {
+        return "<img src=\"" + escapedUrl + "\">";
     }
 
     private List<ProductId> products(int count) {

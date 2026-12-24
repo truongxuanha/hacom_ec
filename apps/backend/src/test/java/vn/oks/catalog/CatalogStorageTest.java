@@ -5,9 +5,11 @@ import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.annotation.AliasFor;
 import org.springframework.modulith.test.ApplicationModuleTest;
 import org.springframework.modulith.test.ApplicationModuleTest.BootstrapMode;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.TestPropertySource;
 import vn.oks.TestcontainersConfiguration;
 
 /**
@@ -21,6 +23,12 @@ import vn.oks.TestcontainersConfiguration;
 @ApplicationModuleTest(
         mode = BootstrapMode.DIRECT_DEPENDENCIES,
         extraIncludes = {"platform", "identity"})
-@ActiveProfiles("api")
-@Import({TestcontainersConfiguration.class, CatalogTestData.class, StatementCounter.class})
-public @interface CatalogStorageTest {}
+@ActiveProfiles
+@TestPropertySource(properties = "oks.media.public-base-url=" + PageTestPictures.BASE_URL)
+@Import({TestcontainersConfiguration.class, CatalogTestData.class, PageTestPictures.class, StatementCounter.class})
+public @interface CatalogStorageTest {
+
+    /** What only a worker does is not there in the api. No job server runs in either. */
+    @AliasFor(annotation = ActiveProfiles.class, attribute = "profiles")
+    String[] roles() default "api";
+}

@@ -5,13 +5,19 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static vn.oks.catalog.ContentBuilder.content;
 import static vn.oks.catalog.ContentBuilder.like;
+import static vn.oks.jooq.catalog.Tables.PRODUCTS;
 import static vn.oks.jooq.catalog.Tables.PRODUCT_PAGE_VIEW;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import org.jooq.DSLContext;
 import org.jooq.JSONB;
 import org.junit.jupiter.api.BeforeEach;
@@ -22,6 +28,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import vn.oks.catalog.CatalogStorageTest;
 import vn.oks.catalog.CatalogTestData;
+import vn.oks.catalog.PageTestPictures;
 import vn.oks.catalog.application.ProductPageView;
 import vn.oks.catalog.application.ProductPageView.BrandView;
 import vn.oks.catalog.application.port.out.ProductPageProjector;
@@ -31,8 +38,11 @@ import vn.oks.catalog.application.port.out.TaxonomyRepository;
 import vn.oks.catalog.domain.Brand;
 import vn.oks.catalog.domain.BrandId;
 import vn.oks.catalog.domain.Category;
+import vn.oks.catalog.domain.HttpsUrl;
+import vn.oks.catalog.domain.MediaItem;
 import vn.oks.catalog.domain.Product;
 import vn.oks.catalog.domain.ProductId;
+import vn.oks.media.PictureLibrary;
 
 /**
  * A page is made from rows that different transactions change. Whichever of two commits last, the page must show what both
@@ -55,6 +65,12 @@ class ConcurrentPageRebuildTests {
 
     @Autowired
     private CatalogTestData data;
+
+    @Autowired
+    private PageTestPictures pictures;
+
+    @Autowired
+    private PictureLibrary library;
 
     @Autowired
     private DSLContext dsl;
@@ -157,6 +173,139 @@ class ConcurrentPageRebuildTests {
         assertThat(taxonomy.findBrandsBySourceIds(List.of(one, two))).hasSize(2);
     }
 
+    /** The announcement finds the page by its pictures, so it must not come before the page is stored. */
+    @Test
+    void aPictureBecomesReadyWhileAPageIsBuiltWithoutIt() throws Exception {
+        String url = address();
+        Product shown = shownWith(address());
+        tx.executeWithoutResult(status -> library.pictures(List.of(url)));
+
+        whileUncommitted(() -> showWith(shown, url), () -> pictures.finish(url, '1'));
+        assertThat(page(shown).media().getFirst().variants()).isEmpty();
+        pictures.announce();
+
+        assertThat(page(shown).media().getFirst().fallbackUrl()).isEqualTo(PageTestPictures.fallbackUrl('1'));
+    }
+
+    @Test
+    void aPageIsBuiltWhileItsPictureBecomesReady() throws Exception {
+        String url = address();
+        Product shown = shownWith(address());
+        tx.executeWithoutResult(status -> library.pictures(List.of(url)));
+
+        whileUncommitted(() -> pictures.finish(url, '1'), () -> showWith(shown, url));
+
+        assertThat(page(shown).media().getFirst().fallbackUrl()).isEqualTo(PageTestPictures.fallbackUrl('1'));
+    }
+
+    /**
+     * More products than are worked on at a time, in two rebuilds that have none in common but the same new pictures, the
+     * other way round: whoever recorded the pictures of its first products before those of all could wait for the other
+     * forever.
+     */
+    @Test
+    void twoLargeRebuildsRecordTheSameNewPictures() throws Exception {
+        String first = address();
+        String last = address();
+        List<Product> one = products(first, last);
+        List<Product> two = products(last, first);
+
+        for (int round = 0; round < 5; round++) {
+            pictures.forget(first, last);
+            atOnce(() -> rebuild(one), () -> rebuild(two));
+            assertThat(pictures.recorded(first, last)).isEqualTo(2);
+        }
+    }
+
+    /**
+     * The announcement needs the last of the products only, which has a picture nobody has recorded yet. The first products
+     * have it too: a rebuild that recorded it before it had the last product as well would wait for the announcement, and the
+     * announcement for the picture. A product in the middle is held to stop the rebuild just there.
+     */
+    @Test
+    void picturesAreAnnouncedInTheMiddleOfALargeRebuild() throws Exception {
+        String ready = address();
+        String unknown = address();
+        List<Product> all = new ArrayList<>(products(unknown, unknown));
+        Product last = shownWith(ready, unknown);
+        all.add(last);
+        pictures.finish(ready, '1');
+        pictures.forget(unknown);
+        AtomicInteger announcing = new AtomicInteger();
+
+        List<CompletableFuture<Void>> others = tx.execute(status -> {
+            dsl.selectFrom(PRODUCTS)
+                    .where(PRODUCTS.ID.eq(all.get(150).id().value()))
+                    .forUpdate()
+                    .execute();
+            int session = session();
+            CompletableFuture<Void> rebuild = CompletableFuture.runAsync(() -> rebuild(all));
+            await().atMost(Duration.ofSeconds(10)).until(() -> isWaitedFor(session));
+            CompletableFuture<Void> announcement = CompletableFuture.runAsync(() -> tx.executeWithoutResult(inner -> {
+                announcing.set(session());
+                projector.rebuildUsing(List.of(ready));
+            }));
+            await().atMost(Duration.ofSeconds(10)).until(() -> announcement.isDone() || isWaiting(announcing.get()));
+            return List.of(rebuild, announcement);
+        });
+
+        assertThat(others).isNotNull();
+        for (CompletableFuture<Void> other : others) {
+            other.get(10, TimeUnit.SECONDS);
+        }
+        assertThat(page(last).media().getFirst().fallbackUrl()).isEqualTo(PageTestPictures.fallbackUrl('1'));
+    }
+
+    /** More than are worked on at a time: the first half has one picture and the second half the other. */
+    private List<Product> products(String ofFirst, String ofSecond) {
+        List<Product> made = tx.execute(status -> IntStream.range(0, 202)
+                .mapToObj(i -> data.product(content().media(picture(i < 101 ? ofFirst : ofSecond))))
+                .toList());
+        assertThat(made).isNotNull();
+        return made;
+    }
+
+    private Product shownWith(String... urls) {
+        Product shown = tx.execute(status -> data.shown(content()
+                .media(Stream.of(urls).map(ConcurrentPageRebuildTests::picture).toArray(MediaItem[]::new))));
+        assertThat(shown).isNotNull();
+        return shown;
+    }
+
+    private void showWith(Product shown, String url) {
+        data.edit(shown, like(shown.content()).media(picture(url)));
+    }
+
+    private void rebuild(List<Product> all) {
+        tx.executeWithoutResult(status -> data.rebuild(all.toArray(Product[]::new)));
+    }
+
+    private static MediaItem picture(String url) {
+        return new MediaItem(new HttpsUrl(url), null, null, null);
+    }
+
+    private static String address() {
+        return "https://cdn.oks.vn/" + CatalogTestData.unique("picture") + ".jpg";
+    }
+
+    /** Fails when one of them does, as with a deadlock. */
+    private static void atOnce(Runnable one, Runnable two) throws Exception {
+        CyclicBarrier start = new CyclicBarrier(2);
+        CompletableFuture.allOf(startTogether(start, one), startTogether(start, two))
+                .get(60, TimeUnit.SECONDS);
+    }
+
+    private static CompletableFuture<Void> startTogether(CyclicBarrier start, Runnable work) {
+        return CompletableFuture.runAsync(() -> {
+            try {
+                start.await(10, TimeUnit.SECONDS);
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+            work.run();
+        });
+    }
+
     private void addBrand(String sourceId) {
         taxonomy.insert(Brand.create(BrandId.newId(), sourceId, "Brand"));
     }
@@ -190,7 +339,7 @@ class ConcurrentPageRebuildTests {
     private void whileUncommitted(Runnable first, Runnable second, Runnable rest) throws Exception {
         CompletableFuture<Void> other = tx.execute(status -> {
             first.run();
-            int session = dsl.fetchSingle("select pg_backend_pid()").get(0, Integer.class);
+            int session = session();
             CompletableFuture<Void> running =
                     CompletableFuture.runAsync(() -> tx.executeWithoutResult(inner -> second.run()));
             await().atMost(Duration.ofSeconds(10)).until(() -> running.isDone() || isWaitedFor(session));
@@ -200,6 +349,15 @@ class ConcurrentPageRebuildTests {
         });
         assertThat(other).isNotNull();
         other.get(10, TimeUnit.SECONDS);
+    }
+
+    private int session() {
+        return dsl.fetchSingle("select pg_backend_pid()").get(0, Integer.class);
+    }
+
+    private boolean isWaiting(int session) {
+        return dsl.fetchSingle("select cardinality(pg_blocking_pids(?)) > 0", session)
+                .get(0, Boolean.class);
     }
 
     /** PostgreSQL itself says that another session is blocked by this one. */

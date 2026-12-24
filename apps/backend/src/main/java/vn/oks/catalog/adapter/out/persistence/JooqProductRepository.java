@@ -13,7 +13,10 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.BiFunction;
+import org.jooq.Condition;
 import org.jooq.DSLContext;
+import org.jooq.impl.DSL;
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,6 +29,7 @@ import vn.oks.catalog.domain.MediaItem;
 import vn.oks.catalog.domain.Product;
 import vn.oks.catalog.domain.ProductContent;
 import vn.oks.catalog.domain.ProductId;
+import vn.oks.catalog.domain.ProductStatus;
 import vn.oks.catalog.domain.Variant;
 import vn.oks.jooq.catalog.tables.records.ProductCategoriesRecord;
 import vn.oks.jooq.catalog.tables.records.ProductDocumentsRecord;
@@ -58,6 +62,18 @@ class JooqProductRepository implements ProductRepository {
     @Override
     public List<Product> findBySourceIds(Collection<String> sourceIds) {
         return ProductRows.fetch(dsl, json, PRODUCTS.SOURCE_ID.in(sourceIds));
+    }
+
+    @Override
+    public List<ProductId> findPublished(@Nullable ProductId after, int limit) {
+        Condition further = after == null ? DSL.noCondition() : PRODUCTS.ID.gt(after.value());
+        return dsl.select(PRODUCTS.ID)
+                .from(PRODUCTS)
+                .where(PRODUCTS.STATUS.eq(ProductStatus.PUBLISHED.name()))
+                .and(further)
+                .orderBy(PRODUCTS.ID)
+                .limit(limit)
+                .fetch(row -> new ProductId(row.value1()));
     }
 
     @Override

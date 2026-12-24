@@ -1,6 +1,8 @@
 package vn.oks.catalog.adapter.in.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -23,7 +25,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -31,8 +35,12 @@ import org.springframework.test.web.servlet.result.MockMvcResultMatchers;
 import org.springframework.transaction.annotation.Transactional;
 import vn.oks.TestcontainersConfiguration;
 import vn.oks.catalog.CatalogTestData;
+import vn.oks.catalog.ContentBuilder;
+import vn.oks.catalog.PageTestPictures;
 import vn.oks.catalog.domain.Brand;
 import vn.oks.catalog.domain.Category;
+import vn.oks.catalog.domain.HttpsUrl;
+import vn.oks.catalog.domain.MediaItem;
 import vn.oks.catalog.domain.Product;
 import vn.oks.catalog.domain.ProductStatus;
 import vn.oks.catalog.domain.Variant;
@@ -43,7 +51,8 @@ import vn.oks.shared.money.Money;
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("api")
-@Import({TestcontainersConfiguration.class, CatalogTestData.class})
+@TestPropertySource(properties = "oks.media.public-base-url=" + PageTestPictures.BASE_URL)
+@Import({TestcontainersConfiguration.class, CatalogTestData.class, PageTestPictures.class})
 // MockMvc handles the request on the thread of the test, so it sees the data and nothing of it stays.
 @Transactional
 class ProductApiTests {
@@ -55,6 +64,12 @@ class ProductApiTests {
 
     @Autowired
     private CatalogTestData data;
+
+    @Autowired
+    private PageTestPictures pictures;
+
+    @Autowired
+    private JdbcTemplate jdbc;
 
     @Test
     void aPublishedProductIsServedWithEverythingOnItsPage() throws Exception {
@@ -99,9 +114,18 @@ class ProductApiTests {
                                       "url": "https://cdn.oks.vn/front.jpg",
                                       "alt": "Mặt trước",
                                       "width": 800,
-                                      "height": 600
+                                      "height": 600,
+                                      "variants": [],
+                                      "fallbackUrl": null
                                     },
-                                    {"url": "https://cdn.oks.vn/back.jpg", "alt": null, "width": null, "height": null}
+                                    {
+                                      "url": "https://cdn.oks.vn/back.jpg",
+                                      "alt": null,
+                                      "width": null,
+                                      "height": null,
+                                      "variants": [],
+                                      "fallbackUrl": null
+                                    }
                                   ],
                                   "documents": [{"name": "Catalogue", "url": "https://cdn.oks.vn/s7.pdf"}],
                                   "seoTitle": "PLC S7-200 chính hãng",
@@ -229,7 +253,9 @@ class ProductApiTests {
                                       "url": "https://cdn.oks.vn/front.jpg",
                                       "alt": "Mặt trước",
                                       "width": 800,
-                                      "height": 600
+                                      "height": 600,
+                                      "variants": [],
+                                      "fallbackUrl": null
                                     }
                                   },
                                   {
@@ -251,6 +277,66 @@ class ProductApiTests {
                                                 slug(bare),
                                                 variantId(bare, 0)),
                                 JsonCompareMode.STRICT));
+    }
+
+    @Test
+    void aPictureThatIsReadyIsServedInItsSizes() throws Exception {
+        Category plc = data.category("PLC", null);
+        String url = "https://cdn.oks.vn/" + unique("ready") + ".jpg";
+        ContentBuilder content = content()
+                .primary(plc)
+                .media(new MediaItem(new HttpsUrl(url), "Mặt trước", 800, 600))
+                .description("<p><img src=\"" + url + "\"></p>");
+        Product product = data.shown(content);
+        pictures.finish(url, '7');
+        data.rebuild(product);
+        Product neighbour = data.shown(content().primary(plc));
+        String files = PageTestPictures.BASE_URL + "/i/" + "7".repeat(64) + "/";
+        String image = """
+                {
+                  "url": "%s",
+                  "alt": "Mặt trước",
+                  "width": 300,
+                  "height": 200,
+                  "variants": [{"width": 160, "url": "%s160.avif"}, {"width": 300, "url": "%s300.avif"}],
+                  "fallbackUrl": "%s300.jpg"
+                }
+                """.formatted(url, files, files, files);
+
+        product(product)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.descriptionHtml", containsString("<picture><source type=\"image/avif\"")))
+                .andExpect(MockMvcResultMatchers.content().json("{\"media\": [" + image + "]}"));
+        related(slug(neighbour)).andExpect(MockMvcResultMatchers.content().json("[{\"image\": " + image + "}]"));
+    }
+
+    /** As they are between the deployment and the end of the job that builds them again. */
+    @Test
+    void aPageStoredBeforeThereWereVariantsIsServed() throws Exception {
+        Category plc = data.category("PLC", null);
+        Product product = data.shown(full(data.brand("Siemens"), plc, plc));
+        Product neighbour = data.shown(content().primary(plc));
+        assertThat(jdbc.update("""
+                        update catalog.product_page_view
+                        set page = jsonb_set(page, '{media}', (
+                                select jsonb_agg(image - 'variants' - 'fallbackUrl')
+                                from jsonb_array_elements(page -> 'media') image)),
+                            card = card #- '{image,variants}' #- '{image,fallbackUrl}'
+                        where product_id = ?
+                        """, product.id().value())).isOne();
+
+        product(product)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.media.length()").value(2))
+                .andExpect(jsonPath("$.media[0].variants").isEmpty())
+                .andExpect(jsonPath("$.media[0].variants").isArray())
+                .andExpect(jsonPath("$.media[0].fallbackUrl").value(nullValue()));
+        related(slug(neighbour))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].image.url").value("https://cdn.oks.vn/front.jpg"))
+                .andExpect(jsonPath("$[0].image.variants").isArray())
+                .andExpect(jsonPath("$[0].image.variants").isEmpty())
+                .andExpect(jsonPath("$[0].image.fallbackUrl").value(nullValue()));
     }
 
     @Test
