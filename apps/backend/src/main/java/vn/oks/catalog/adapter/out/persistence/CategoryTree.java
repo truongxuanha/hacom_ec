@@ -69,6 +69,14 @@ final class CategoryTree {
         return List.copyOf(path);
     }
 
+    /** These categories and everything they are inside. */
+    Set<UUID> withAbove(Collection<UUID> ids) {
+        return ids.stream()
+                .flatMap(id -> pathTo(new CategoryId(id)).stream())
+                .map(category -> category.id().value())
+                .collect(Collectors.toSet());
+    }
+
     boolean contains(CategoryId id) {
         return categories.containsKey(id);
     }

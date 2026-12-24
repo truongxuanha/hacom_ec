@@ -1,7 +1,6 @@
 package vn.oks.delivery.application.command;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -13,7 +12,7 @@ import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 import vn.oks.catalog.events.ProductsChanged.Change;
 import vn.oks.delivery.application.RefreshPagesJob;
 import vn.oks.shared.jobs.BackgroundJob;
@@ -133,16 +132,44 @@ class EnqueueRefreshTests {
                         .toList());
     }
 
-    /** Never happens: a product has one primary category before a change and one after it. It must not hang all the same. */
+    /** As after a product was put into one more category: its own page is the same. */
+    @Test
+    void aChangeOfListsAloneRefreshesOnlyThose() {
+        enqueueRefresh.execute(List.of(new Change(PRODUCT, Set.of(), Set.of(PUMPS, VALVES))));
+
+        assertThat(stored)
+                .containsExactly(new RefreshPagesJob(List.of("category:" + PUMPS, "category:" + VALVES), List.of()));
+    }
+
+    /** None is left out, and no page is requested in a job that has not dropped it. */
     @ParameterizedTest
-    @ValueSource(ints = {99, 100, 150})
-    void categoriesThatLeaveNoRoomForASlugAreRefused(int count) {
-        Set<UUID> categories = Stream.generate(UUID::randomUUID).limit(count).collect(Collectors.toSet());
+    @CsvSource({"250, 3", "98, 3", "99, 1", "100, 1", "101, 0", "60, 150"})
+    void categoriesThatDoNotFitIntoAJobAreDivided(int categoryCount, int slugCount) {
+        Set<UUID> categories =
+                Stream.generate(UUID::randomUUID).limit(categoryCount).collect(Collectors.toSet());
+        Set<String> slugs = slugs(slugCount);
 
-        assertThatThrownBy(() -> enqueueRefresh.execute(List.of(new Change(PRODUCT, Set.of("pump-1"), categories))))
-                .isInstanceOf(IllegalArgumentException.class);
+        enqueueRefresh.execute(List.of(new Change(PRODUCT, slugs, categories)));
 
-        assertThat(stored).isEmpty();
+        assertThat(stored).hasSizeGreaterThan(1).allSatisfy(EnqueueRefreshTests::canRunOnItsOwn);
+        assertThat(stored)
+                .allSatisfy(
+                        job -> assertThat(job.slugs().isEmpty() || job.tags().contains("product:" + PRODUCT))
+                                .isTrue());
+        assertThat(stored.stream().flatMap(job -> job.tags().stream()).collect(Collectors.toSet()))
+                .containsAll(slugs.stream().map(slug -> "slug:" + slug).toList())
+                .containsAll(categories.stream().map(id -> "category:" + id).toList());
+        assertThat(stored.stream().flatMap(job -> job.slugs().stream())).containsExactlyInAnyOrderElementsOf(slugs);
+    }
+
+    /** One job for each slug would be the result of repeating them all. */
+    @Test
+    void manyCategoriesAreNotRepeatedForEverySlug() {
+        Set<UUID> categories = Stream.generate(UUID::randomUUID).limit(98).collect(Collectors.toSet());
+
+        enqueueRefresh.execute(List.of(new Change(PRODUCT, slugs(98), categories)));
+
+        assertThat(stored).hasSize(2);
     }
 
     private RefreshPagesJob jobOf(String slug) {

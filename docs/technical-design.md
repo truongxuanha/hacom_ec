@@ -385,6 +385,7 @@ sequenceDiagram
 ### 9.3. Read model cho storefront
 
 - Bảng denormalize theo từng trang. Đã có `catalog.product_page_view`: một dòng JSON cho mỗi sản phẩm đang hiện, gồm breadcrumb, thương hiệu, ảnh và các cỡ của nó, thông số. Bản nháp không có dòng nào. Bảng `catalog.product_pictures` giữ địa chỉ nguồn của mọi ảnh của mọi sản phẩm, kể cả bản nháp, để tìm ra trang phải dựng lại khi ảnh xong và sản phẩm nào dùng một ảnh lỗi.
+- `catalog.category_products`: một dòng cho mỗi cặp (danh mục, sản phẩm đang hiện), tính cả các cấp cha, để trang danh mục đọc danh sách từ một index. Projector của `product_page_view` cũng dựng bảng này.
 - Read model được dựng lại trong cùng transaction với dữ liệu gốc. `revision` chỉ tăng khi nội dung thật sự đổi, và là `ETag` của API công khai. Giá đang ẩn không được ghi vào đây.
 
 ### 9.4. Thông số kỹ thuật

@@ -650,7 +650,8 @@ class CatalogImportTests {
                 List.of(brand(maker, "Old")),
                 List.of(category(group, record -> {}), category(below, with("parentSourceId", "'" + group + "'"))),
                 List.of(product(id, placed), product(other, placed))));
-        UUID category = storedCategory(below).id().value();
+        Set<UUID> both = Set.of(
+                storedCategory(below).id().value(), storedCategory(group).id().value());
 
         assertThat(categoriesReportedBy(products(
                         product(id, placed.andThen(with("descriptionHtml", "'<p>New</p>'"))), product(other, placed))))
@@ -659,9 +660,9 @@ class CatalogImportTests {
                         category(group, with("name", "'New'").andThen(with("slug", "'" + group + "-new'"))))))
                 .containsExactly(Set.of(), Set.of());
         assertThat(categoriesReportedBy(new CatalogBatch(List.of(brand(maker, "New")), List.of(), List.of())))
-                .containsExactly(Set.of(category), Set.of(category));
+                .containsExactly(both, both);
         assertThat(categoriesReportedBy(products(product(id, placed.andThen(with("name", "'New'"))))))
-                .containsExactly(Set.of(category));
+                .containsExactly(both);
     }
 
     private List<Set<UUID>> categoriesReportedBy(CatalogBatch batch) {

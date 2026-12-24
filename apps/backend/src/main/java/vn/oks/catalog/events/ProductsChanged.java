@@ -6,8 +6,8 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * The public pages of these products are different now, or are there or gone. Published in the transaction of the change; one
- * event for a whole import batch.
+ * The public pages of these products are different now, or are there or gone, or other categories list them. Published in the
+ * transaction of the change; one event for a whole import batch.
  */
 public record ProductsChanged(List<Change> changes) {
 
@@ -17,9 +17,10 @@ public record ProductsChanged(List<Change> changes) {
 
     /**
      * @param slugs the addresses that answer differently now: the current slug, and every former one as well when the slug
-     *     or the visibility of the product has changed
-     * @param categoryIds the categories whose lists of products are different now: the primary category before and after when
-     *     the product came, went or moved, or has another card or brand; empty when only its own page has changed
+     *     or the visibility of the product has changed; empty when its own page is the same and only the lists are not
+     * @param categoryIds the categories whose pages are different now, with everything they are inside: all that listed the
+     *     product before or do so after when it came or went, or has another card, brand or primary category; those it was
+     *     added to or taken from when only that has changed; empty when only its own page has changed
      */
     public record Change(UUID productId, Set<String> slugs, Set<UUID> categoryIds) {
 

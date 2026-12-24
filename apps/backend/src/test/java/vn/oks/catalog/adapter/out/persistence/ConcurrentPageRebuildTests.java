@@ -6,6 +6,7 @@ import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.DynamicTest.dynamicTest;
 import static vn.oks.catalog.ContentBuilder.content;
 import static vn.oks.catalog.ContentBuilder.like;
+import static vn.oks.jooq.catalog.Tables.CATEGORY_PRODUCTS;
 import static vn.oks.jooq.catalog.Tables.PRODUCTS;
 import static vn.oks.jooq.catalog.Tables.PRODUCT_PAGE_VIEW;
 
@@ -13,6 +14,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutionException;
@@ -159,6 +161,56 @@ class ConcurrentPageRebuildTests {
         assertThat(pages.findBySlug(added)).isPresent();
     }
 
+    /** Neither could put the product into the right lists alone: one does not see the move, the other not the product. */
+    @Test
+    void aProductPutIntoACategoryThatIsMovedIsListedWhereItIsNow() throws Exception {
+        Moving first = tx.execute(status -> new Moving(data));
+        whileUncommitted(() -> move(first), () -> putInto(first));
+        assertThat(listsOf(product)).containsExactlyInAnyOrderElementsOf(first.listsAfterwards());
+
+        tx.executeWithoutResult(
+                status -> data.edit(product, like(product.content()).categories()));
+        Moving second = tx.execute(status -> new Moving(data));
+        whileUncommitted(() -> putInto(second), () -> move(second));
+        assertThat(listsOf(product)).containsExactlyInAnyOrderElementsOf(second.listsAfterwards());
+    }
+
+    /** A category that is on its way from one parent to another. */
+    private record Moving(Category from, Category to, Category moved) {
+
+        Moving(CatalogTestData data) {
+            this(data.category("From", null), data);
+        }
+
+        private Moving(Category from, CatalogTestData data) {
+            this(from, data.category("To", null), data.category("Moved", from));
+        }
+
+        List<UUID> listsAfterwards() {
+            return List.of(moved.id().value(), to.id().value());
+        }
+    }
+
+    private void move(Moving moving) {
+        Category moved = moving.moved();
+        data.change(
+                moved,
+                new Category.Content(
+                        "Moved", moved.content().slug(), moving.to().id(), 0));
+        projector.rebuildOfCategories(List.of(moved.id()));
+    }
+
+    private void putInto(Moving moving) {
+        data.edit(product, like(product.content()).categories(moving.moved().id()));
+    }
+
+    private List<UUID> listsOf(Product listed) {
+        return dsl.select(CATEGORY_PRODUCTS.CATEGORY_ID)
+                .from(CATEGORY_PRODUCTS)
+                .where(CATEGORY_PRODUCTS.PRODUCT_ID.eq(listed.id().value()))
+                .fetch(CATEGORY_PRODUCTS.CATEGORY_ID);
+    }
+
     /** The second is told that the brand is there already; neither ends in a deadlock. */
     @Test
     void twoImportsAddTheSameBrandsInAnotherOrder() {
@@ -288,15 +340,15 @@ class ConcurrentPageRebuildTests {
                 "of categories", () -> projector.rebuildOfCategories(List.of(category.id())),
                 "of pictures", () -> projector.rebuildUsing(List.of(url)));
         return rebuilds.entrySet().stream()
-                .map(
-                        rebuild -> dynamicTest(
-                                rebuild.getKey(),
-                                () -> whileUncommitted(
-                                        () -> TaxonomyLock.forTaxonomyChange(dsl),
-                                        rebuild.getValue(),
-                                        () -> dsl.execute(
-                                                "lock table catalog.products, catalog.categories,"
-                                                        + " catalog.product_page_view, catalog.product_pictures in access exclusive mode"))));
+                .map(rebuild -> dynamicTest(
+                        rebuild.getKey(),
+                        () -> whileUncommitted(
+                                () -> TaxonomyLock.forTaxonomyChange(dsl),
+                                rebuild.getValue(),
+                                () -> dsl.execute("lock table catalog.products, catalog.categories,"
+                                        + " catalog.product_page_view, catalog.product_pictures,"
+                                        + " catalog.product_categories, catalog.category_products"
+                                        + " in access exclusive mode"))));
     }
 
     /** More than are worked on at a time: the first half has one picture and the second half the other. */

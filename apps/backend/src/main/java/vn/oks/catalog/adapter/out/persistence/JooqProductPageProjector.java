@@ -3,6 +3,7 @@ package vn.oks.catalog.adapter.out.persistence;
 import static vn.oks.jooq.catalog.Sequences.PRODUCT_PAGE_REVISION;
 import static vn.oks.jooq.catalog.Tables.BRANDS;
 import static vn.oks.jooq.catalog.Tables.PRODUCTS;
+import static vn.oks.jooq.catalog.Tables.PRODUCT_CATEGORIES;
 import static vn.oks.jooq.catalog.Tables.PRODUCT_MEDIA;
 import static vn.oks.jooq.catalog.Tables.PRODUCT_PAGE_VIEW;
 import static vn.oks.jooq.catalog.Tables.PRODUCT_PICTURES;
@@ -15,9 +16,9 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -43,6 +44,7 @@ import vn.oks.catalog.domain.Product;
 import vn.oks.catalog.domain.ProductId;
 import vn.oks.catalog.domain.ProductStatus;
 import vn.oks.catalog.events.ProductsChanged.Change;
+import vn.oks.jooq.catalog.tables.records.CategoryProductsRecord;
 import vn.oks.jooq.catalog.tables.records.ProductPageViewRecord;
 import vn.oks.jooq.catalog.tables.records.ProductPicturesRecord;
 import vn.oks.media.Picture;
@@ -98,7 +100,9 @@ class JooqProductPageProjector implements ProductPageProjector {
     public List<Change> rebuildOfCategories(Collection<CategoryId> categories) {
         TaxonomyLock.forProductChange(dsl);
         List<UUID> changed = categories.stream().map(CategoryId::value).toList();
-        return rebuildPublished(PRODUCTS.PRIMARY_CATEGORY_ID.in(CategoryTree.below(dsl, changed)));
+        return rebuildPublished(PRODUCTS.ID.in(DSL.select(PRODUCT_CATEGORIES.PRODUCT_ID)
+                .from(PRODUCT_CATEGORIES)
+                .where(PRODUCT_CATEGORIES.CATEGORY_ID.in(CategoryTree.below(dsl, changed)))));
     }
 
     @Override
@@ -190,30 +194,59 @@ class JooqProductPageProjector implements ProductPageProjector {
         Map<UUID, ProductPageViewRecord> stored = dsl.selectFrom(PRODUCT_PAGE_VIEW)
                 .where(PRODUCT_PAGE_VIEW.PRODUCT_ID.in(ids))
                 .fetchMap(PRODUCT_PAGE_VIEW.PRODUCT_ID);
+        Map<UUID, Map<UUID, String>> storedLists = CategoryProductRows.fetch(dsl, ids);
         Map<UUID, Brand> brands = brandsOf(products);
-        CategoryTree categories = categoriesOf(products);
+        CategoryTree categories = categoriesOf(products, storedLists);
 
         List<ProductPageViewRecord> toStore = new ArrayList<>();
         List<UUID> toDelete = new ArrayList<>();
+        List<CategoryProductsRecord> toList = new ArrayList<>();
+        List<CategoryProductsRecord> toUnlist = new ArrayList<>();
         List<Change> changes = new ArrayList<>();
         for (Product product : products) {
-            ProductPageViewRecord before = stored.get(product.id().value());
-            ProductPageViewRecord wanted = product.published() ? pageRow(product, brands, categories, ready) : null;
-            if (wanted != null) {
-                if (before != null && sameContent(before, wanted)) {
-                    continue;
-                }
-                toStore.add(wanted);
-            } else if (before != null) {
-                toDelete.add(before.getProductId());
-            } else {
+            UUID id = product.id().value();
+            Shown before = new Shown(stored.get(id), storedLists.getOrDefault(id, Map.of()));
+            Shown wanted = product.published()
+                    ? new Shown(pageRow(product, brands, categories, ready), listsOf(product, categories))
+                    : Shown.NOWHERE;
+            boolean samePage = samePage(before.page(), wanted.page());
+            if (samePage && before.lists().equals(wanted.lists())) {
                 continue;
             }
-            changes.add(change(product, before, wanted));
+            if (wanted.page() == null) {
+                // Takes the product off the lists as well: see the foreign key of category_products.
+                toDelete.add(id);
+            } else {
+                if (!samePage) {
+                    toStore.add(wanted.page());
+                }
+                for (UUID category : differing(before.lists(), wanted.lists())) {
+                    String name = wanted.lists().get(category);
+                    if (name == null) {
+                        toUnlist.add(new CategoryProductsRecord(
+                                category, id, before.lists().get(category)));
+                    } else {
+                        toList.add(new CategoryProductsRecord(category, id, name));
+                    }
+                }
+            }
+            changes.add(change(product, before, wanted, samePage, categories));
         }
         store(toStore);
         delete(toDelete);
+        CategoryProductRows.store(dsl, toList);
+        CategoryProductRows.delete(dsl, toUnlist);
         return changes;
+    }
+
+    /**
+     * Where the public sees a product.
+     *
+     * @param page null when it has none
+     * @param lists the categories that list it, each with the name it has there
+     */
+    private record Shown(@Nullable ProductPageViewRecord page, Map<UUID, String> lists) {
+        static final Shown NOWHERE = new Shown(null, Map.of());
     }
 
     /**
@@ -243,13 +276,23 @@ class JooqProductPageProjector implements ProductPageProjector {
         return dsl.selectFrom(BRANDS).where(BRANDS.ID.in(ids)).fetchMap(BRANDS.ID, JooqTaxonomyRepository::toDomain);
     }
 
-    private CategoryTree categoriesOf(List<Product> products) {
+    /** Those the products are in now, and those that still list them. */
+    private CategoryTree categoriesOf(List<Product> products, Map<UUID, Map<UUID, String>> storedLists) {
         Set<UUID> ids = products.stream()
-                .map(product -> product.content().primaryCategoryId())
-                .filter(Objects::nonNull)
+                .flatMap(product -> product.content().categoryIds().stream())
                 .map(CategoryId::value)
                 .collect(Collectors.toSet());
+        storedLists.values().forEach(lists -> ids.addAll(lists.keySet()));
         return CategoryTree.above(dsl, ids);
+    }
+
+    /** The categories of the product and everything they are inside. */
+    private static Map<UUID, String> listsOf(Product product, CategoryTree categories) {
+        List<UUID> own =
+                product.content().categoryIds().stream().map(CategoryId::value).toList();
+        return categories.withAbove(own).stream()
+                .collect(Collectors.toMap(
+                        Function.identity(), category -> product.content().name()));
     }
 
     private ProductPageViewRecord pageRow(
@@ -273,13 +316,16 @@ class JooqProductPageProjector implements ProductPageProjector {
     }
 
     /** The slug is in the page as well. */
-    private boolean sameContent(ProductPageViewRecord one, ProductPageViewRecord other) {
+    private boolean samePage(@Nullable ProductPageViewRecord one, @Nullable ProductPageViewRecord other) {
+        if (one == null || other == null) {
+            return one == null && other == null;
+        }
         return tree(one.getPage()).equals(tree(other.getPage())) && sameInLists(one, other);
     }
 
     /**
-     * Whether the related products of other pages stay as they are: what they show of this one is its card, and they are
-     * chosen and ordered by category, brand and id (see {@code JooqProductPages.findRelated}).
+     * Whether other pages show the product as before: what they show is its card, and the related products are chosen and
+     * ordered by primary category, brand and id (see {@code JooqProductPages.findRelated}).
      */
     private boolean sameInLists(ProductPageViewRecord one, ProductPageViewRecord other) {
         return Objects.equals(one.getPrimaryCategoryId(), other.getPrimaryCategoryId())
@@ -292,24 +338,39 @@ class JooqProductPageProjector implements ProductPageProjector {
         return json.readTree(stored.data());
     }
 
-    /**
-     * @param before the stored page, or null when there was none
-     * @param after the page there is now, or null when there is none
-     */
-    private Change change(
-            Product product, @Nullable ProductPageViewRecord before, @Nullable ProductPageViewRecord after) {
-        Set<String> slugs = new HashSet<>(Set.of(product.content().slug()));
-        if (before != null) {
-            slugs.add(before.getSlug());
+    private Change change(Product product, Shown before, Shown after, boolean samePage, CategoryTree categories) {
+        Set<String> slugs = new HashSet<>();
+        if (!samePage) {
+            slugs.add(product.content().slug());
+            if (before.page() != null) {
+                slugs.add(before.page().getSlug());
+            }
         }
-        Set<UUID> categoryIds = before != null && after != null && sameInLists(before, after)
-                ? Set.of()
-                : Stream.of(Optional.ofNullable(before), Optional.ofNullable(after))
-                        .flatMap(Optional::stream)
-                        .map(ProductPageViewRecord::getPrimaryCategoryId)
-                        .filter(Objects::nonNull)
-                        .collect(Collectors.toSet());
-        return new Change(product.id().value(), slugs, categoryIds);
+        return new Change(product.id().value(), slugs, categoriesConcerned(before, after, categories));
+    }
+
+    private Set<UUID> categoriesConcerned(Shown before, Shown after, CategoryTree categories) {
+        ProductPageViewRecord former = before.page();
+        ProductPageViewRecord current = after.page();
+        if (former != null && current != null && sameInLists(former, current)) {
+            // With what they are inside, even where that lists the product as before: the page of a category also shows
+            // how many products each category directly inside it has.
+            return categories.withAbove(differing(before.lists(), after.lists()));
+        }
+        Set<UUID> all = new HashSet<>(before.lists().keySet());
+        all.addAll(after.lists().keySet());
+        // Not in the lists when an instance of the version before them wrote the page.
+        if (former != null && former.getPrimaryCategoryId() != null) {
+            all.add(former.getPrimaryCategoryId());
+        }
+        return all;
+    }
+
+    /** The categories that only one of the two has, or that have another name in each. */
+    private static Set<UUID> differing(Map<UUID, String> one, Map<UUID, String> other) {
+        return Stream.concat(one.keySet().stream(), other.keySet().stream())
+                .filter(category -> !Objects.equals(one.get(category), other.get(category)))
+                .collect(Collectors.toSet());
     }
 
     private void store(List<ProductPageViewRecord> rows) {

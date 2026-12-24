@@ -4,9 +4,9 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.IntStream;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.util.Assert;
 import vn.oks.catalog.events.ProductsChanged.Change;
 import vn.oks.delivery.application.RefreshPagesJob;
 import vn.oks.shared.jobs.BackgroundJobs;
@@ -57,26 +57,47 @@ public class EnqueueRefresh {
     }
 
     /**
-     * One part, unless the product has had so many slugs that their tags do not fit into one job. Then each part has the
-     * tags of the product and its categories again: jobs run in any order, and the page of a slug needs all three.
+     * One part, unless the product has had so many slugs, or is in so many categories, that the tags do not fit into one job.
+     * <p>
+     * Many slugs: each part has the tags of the product and its categories again, because jobs run in any order and the page
+     * of a slug needs all three. Categories that would take up most of every such part are divided on their own instead. The
+     * page of a slug can then be requested before the related products on it are dropped: the storefront has them right as soon
+     * as the other job has run, the edge cache when its copy expires.
      */
     private static List<RefreshPagesJob> partsOf(Change change) {
+        List<String> categories = change.categoryIds().stream()
+                .sorted()
+                .map(id -> "category:" + id)
+                .toList();
+        List<String> slugs = change.slugs().stream().sorted().toList();
+        if (slugs.isEmpty()) {
+            return partsOf(categories);
+        }
         List<String> shared = new ArrayList<>();
         shared.add("product:" + change.productId());
-        change.categoryIds().stream().sorted().map(id -> "category:" + id).forEach(shared::add);
-        List<String> slugs = change.slugs().stream().sorted().toList();
-
-        int room = MAX_TAGS - shared.size();
-        Assert.isTrue(room > 0, "A change with so many categories leaves no room for a slug");
         List<RefreshPagesJob> parts = new ArrayList<>();
-        int from = 0;
-        do {
-            List<String> some = slugs.subList(from, Math.min(from + room, slugs.size()));
+        if (1 + categories.size() + slugs.size() <= MAX_TAGS || categories.size() < MAX_TAGS / 2) {
+            shared.addAll(categories);
+        } else {
+            parts.addAll(partsOf(categories));
+        }
+        for (List<String> some : divided(slugs, MAX_TAGS - shared.size())) {
             List<String> tags = new ArrayList<>(shared);
             some.forEach(slug -> tags.add("slug:" + slug));
             parts.add(new RefreshPagesJob(tags, some));
-            from += room;
-        } while (from < slugs.size());
+        }
         return parts;
+    }
+
+    private static List<RefreshPagesJob> partsOf(List<String> categories) {
+        return divided(categories, MAX_TAGS).stream()
+                .map(some -> new RefreshPagesJob(some, List.of()))
+                .toList();
+    }
+
+    private static List<List<String>> divided(List<String> all, int size) {
+        return IntStream.iterate(0, from -> from < all.size(), from -> from + size)
+                .mapToObj(from -> all.subList(from, Math.min(from + size, all.size())))
+                .toList();
     }
 }

@@ -374,6 +374,7 @@ Mỗi lần sửa còn ghi vào `identity.audit_log` cả nội dung trước v�
 Trang sản phẩm lưu sẵn trong `catalog.product_page_view`, và chỉ được dựng lại khi sản phẩm hay ảnh của nó đổi. Phải dựng lại tất cả khi:
 
 - bản mới đổi cấu trúc trang (`ProductPageView`, `ProductCardView`), như lần đưa ảnh về kho riêng;
+- bản mới là bản đầu tiên có danh sách theo danh mục (`catalog.category_products`): migration đã điền sẵn, nhưng instance cũ chạy tiếp lúc deploy không ghi bảng này;
 - `OKS_MEDIA_PUBLIC_BASE_URL` đổi;
 - đã quay về bản cũ rồi deploy lại bản mới: bản cũ ghi trang theo cấu trúc cũ trong lúc nó chạy.
 
