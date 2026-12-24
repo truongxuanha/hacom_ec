@@ -19,21 +19,47 @@ interface Props {
   children: ReactNode;
 }
 
+let openDialogs = 0;
+
 /**
- * A box above the page, which cannot be used or scrolled meanwhile (globals.css). The browser keeps the focus inside
- * and gives it back afterwards. What was typed into the content stays when the dialog closes.
+ * Keeps the page behind an open dialog where it is. One dialog may open on top of another, or while another closes.
+ * In a script, because Firefox before 121 has no :has().
+ */
+function holdPage(): void {
+  openDialogs++;
+  if (openDialogs > 1) return;
+  const root = document.documentElement;
+  // The room of the scroll bar stays, or the page would become wider.
+  if (window.innerWidth > root.clientWidth) root.style.scrollbarGutter = "stable";
+  root.style.overflow = "hidden";
+}
+
+function releasePage(): void {
+  openDialogs--;
+  if (openDialogs > 0) return;
+  document.documentElement.style.overflow = "";
+  document.documentElement.style.scrollbarGutter = "";
+}
+
+/**
+ * A box above the page, which cannot be used or scrolled meanwhile. The browser keeps the focus inside and gives it
+ * back afterwards. The content is there while the dialog is closed, too: what was typed stays.
  */
 export function Dialog({ title, size = "form", open, onClose, children }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
-  const pressedOnBackdrop = useRef(false);
+  const isBackdropClick = useRef(false);
 
   // Not useEffect: when React takes an open dialog out of the page, it must be closed before that to return the focus.
   useLayoutEffect(() => {
     const dialog = ref.current;
     if (!open || dialog === null) return;
     dialog.showModal();
-    return () => dialog.close();
+    holdPage();
+    return () => {
+      dialog.close();
+      releasePage();
+    };
   }, [open]);
 
   return (
@@ -46,15 +72,26 @@ export function Dialog({ title, size = "form", open, onClose, children }: Props)
         "max-sm:max-h-[94dvh] max-sm:w-[calc(100%-20px)]",
         SIZES[size],
       )}
-      // Also comes, later, when the effect has closed the dialog: `open` is false by then, or it is open again.
+      // Escape. `close` below comes some time after it, and would take back what the visitor has opened in between.
+      onCancel={(event) => {
+        // Comes from a file field inside, too.
+        if (event.target === event.currentTarget) onClose();
+      }}
+      // Closed in another way. Also comes, later, when the effect has closed the dialog: `open` is false by then, or it
+      // is open again.
       onClose={(event) => {
         if (open && !event.currentTarget.open) onClose();
       }}
-      // The children cover the dialog, so that only the backdrop is left of it. A click that began on a child, as when
-      // selecting text, ends here too.
-      onPointerDown={(event) => (pressedOnBackdrop.current = event.target === event.currentTarget)}
+      // The children cover the dialog, so that only the backdrop is left of it. A click that began or ended on a child,
+      // as when selecting text, comes here too.
+      onPointerDown={(event) => {
+        isBackdropClick.current = event.target === event.currentTarget;
+      }}
+      onPointerUp={(event) => {
+        if (event.target !== event.currentTarget) isBackdropClick.current = false;
+      }}
       onClick={(event) => {
-        if (pressedOnBackdrop.current && event.target === event.currentTarget) onClose();
+        if (isBackdropClick.current && event.target === event.currentTarget) onClose();
       }}
     >
       <div className="relative pt-[26px] pr-[58px] pb-2 pl-[26px] max-sm:pt-5 max-sm:pl-5">

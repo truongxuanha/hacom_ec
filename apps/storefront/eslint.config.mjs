@@ -18,7 +18,7 @@ export default defineConfig([
   { rules: { "@next/next/no-img-element": "off" } },
   // Buttons, form controls and dialogs look and behave the same everywhere.
   {
-    files: ["**/*.tsx"],
+    files: ["**/*.{ts,tsx,jsx}"],
     ignores: ["components/ui/**"],
     rules: {
       "react/forbid-elements": [

@@ -14,6 +14,9 @@ it.each(["button", "input", "select", "textarea", "dialog"])(
     const code = `export const example = <${element} />;\n`;
     expect(await rulesBrokenBy(code, "components/product/Example.tsx")).toEqual(["react/forbid-elements"]);
     expect(await rulesBrokenBy(code, "app/example/page.tsx")).toEqual(["react/forbid-elements"]);
+    expect(await rulesBrokenBy(code, "components/product/Example.jsx")).toEqual(["react/forbid-elements"]);
+    const call = `import { createElement } from "react";\nexport const example = createElement("${element}");\n`;
+    expect(await rulesBrokenBy(call, "lib/example.ts")).toEqual(["react/forbid-elements"]);
     expect(await rulesBrokenBy(code, "components/ui/Example.tsx")).toEqual([]);
   },
   30_000,

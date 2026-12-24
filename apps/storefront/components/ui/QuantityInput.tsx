@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { MAX_QUANTITY, normalizeQuantity } from "@/lib/quantity";
 import { classes } from "./classes";
 
@@ -30,34 +30,55 @@ interface Props {
 }
 
 export function QuantityInput({ id, label, size, value, onChange }: Props) {
-  // What is being typed, which may be no quantity yet. Null while the field shows the value.
-  const [draft, setDraft] = useState<string | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  // What is being typed, which may be no quantity yet, and the value that goes with it. Null while the field shows the
+  // value.
+  const [draft, setDraft] = useState<{ text: string; value: number } | null>(null);
+  // Someone else has changed the value.
+  if (draft !== null && draft.value !== value) setDraft(null);
+  /** What the field comes to when it is left now. */
+  const settled = draft === null ? value : normalizeQuantity(Number(draft.text));
   const look = SIZES[size];
 
   function type(text: string): void {
-    setDraft(text);
-    const quantity = Number(text);
-    if (quantity !== value && quantity === normalizeQuantity(quantity)) onChange(quantity);
-  }
-
-  function settle(): void {
-    if (draft === null) return;
-    setDraft(null);
-    const quantity = normalizeQuantity(Number(draft));
+    const typed = Number(text);
+    const quantity = typed === normalizeQuantity(typed) ? typed : value;
+    setDraft({ text, value: quantity });
     if (quantity !== value) onChange(quantity);
   }
+
+  function set(quantity: number): void {
+    setDraft(null);
+    if (quantity !== value) onChange(quantity);
+  }
+
+  // The visitor can type before React takes over, which leaves the field as it is and says nothing.
+  const adoptTyped = useEffectEvent(() => {
+    const field = input.current;
+    if (field === null || field.value === String(value)) return;
+    if (field === document.activeElement) {
+      type(field.value);
+    } else {
+      const quantity = normalizeQuantity(Number(field.value));
+      field.value = String(quantity);
+      set(quantity);
+    }
+  });
+  useLayoutEffect(() => adoptTyped(), []);
 
   const step = (change: 1 | -1, name: string, sign: string) => (
     <button
       type="button"
       className={classes(
-        "bg-quantity-button-soft text-[19px] font-[650] text-quantity-button hover:bg-control-hover",
+        "bg-quantity-button-soft select-none text-[19px] font-[650] text-quantity-button hover:bg-control-hover",
         "focus-visible:-outline-offset-3 disabled:pointer-events-none disabled:opacity-42",
         look.button,
       )}
       aria-label={`${name} ${label}`}
-      disabled={normalizeQuantity(value + change) === value}
-      onClick={() => onChange(value + change)}
+      disabled={normalizeQuantity(settled + change) === settled}
+      onClick={() => set(settled + change)}
+      // Firefox would bring back `disabled` with the page.
+      {...{ autoComplete: "off" }}
     >
       {sign}
     </button>
@@ -67,6 +88,7 @@ export function QuantityInput({ id, label, size, value, onChange }: Props) {
     <div className={classes("flex items-center overflow-hidden rounded-[6px] border", look.frame)}>
       {step(-1, "Giảm", "−")}
       <input
+        ref={input}
         id={id}
         className={classes(
           "[appearance:textfield] text-center font-[650] text-quantity -outline-offset-2",
@@ -77,9 +99,12 @@ export function QuantityInput({ id, label, size, value, onChange }: Props) {
         type="number"
         min={1}
         max={MAX_QUANTITY}
-        value={draft ?? String(value)}
+        autoComplete="off"
+        value={draft?.text ?? String(value)}
         onChange={(event) => type(event.target.value)}
-        onBlur={settle}
+        onBlur={() => set(settled)}
+        // The wheel changes a number only while it has the focus. Without it, the wheel scrolls the page as elsewhere.
+        onWheel={(event) => event.currentTarget.blur()}
       />
       {step(1, "Tăng", "+")}
     </div>

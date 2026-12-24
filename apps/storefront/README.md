@@ -100,7 +100,7 @@ Có sẵn gì trong `components/ui/`, dùng khi nào:
 | `Field` | Nhãn, gợi ý, báo lỗi, dấu bắt buộc quanh một ô nhập | `{(control) => <Input {...control} name="email" />}` |
 | `Input`, `Textarea`, `Select` | Ô nhập, trong hoặc ngoài `Field` | `Input variant="bare"` khi khung bên ngoài đã hiện viền và focus |
 | `QuantityInput` | Số lượng từ 1 đến `MAX_QUANTITY` | `size`: `page` (trang sản phẩm), `row` (dòng trong giỏ) |
-| `Dialog` | Hộp thoại | `size`: `form`, `picture` |
+| `Dialog` | Hộp thoại. Nội dung vẫn được render khi hộp đóng, để giữ chữ đã gõ; thứ nặng như ảnh lớn thì chỉ render khi mở: `{open && <img … />}` | `size`: `form`, `picture` |
 | `Panel` | Khung trắng có viền | `as`, `radius` |
 | `Badge` | Nhãn nhỏ | `variant`: `brand`, `count`, `picture` |
 

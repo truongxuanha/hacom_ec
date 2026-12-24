@@ -10,6 +10,7 @@ import { QuantityInput } from "@/components/ui/QuantityInput";
 /** Shows the shared components that no page uses in this way yet. Only the build of the browser tests has it (e2e/build.ts). */
 export default function UiPage() {
   const [opened, setOpened] = useState<"form" | "picture" | "removable" | null>(null);
+  const [isStacked, setIsStacked] = useState(false);
   const [error, setError] = useState<string>();
   const [quantity, setQuantity] = useState(5);
   const close = () => setOpened(null);
@@ -31,6 +32,9 @@ export default function UiPage() {
         </Button>
         <QuantityInput label="số lượng của Servo" size="row" value={quantity} onChange={setQuantity} />
         <output>Đã nhận: {quantity}</output>
+        <Button variant="outline" onClick={() => setQuantity(8)}>
+          Đặt lại 8
+        </Button>
       </div>
 
       <Dialog title="Yêu cầu tư vấn" open={opened === "form"} onClose={close}>
@@ -65,7 +69,9 @@ export default function UiPage() {
       </Dialog>
 
       <Dialog title="Động cơ Servo" size="picture" open={opened === "picture"} onClose={close}>
-        <img className="mx-auto max-h-[65vh] object-contain" src="https://cdn.example/servo.jpg" alt="Động cơ" />
+        {opened === "picture" && (
+          <img className="mx-auto max-h-[65vh] object-contain" src="https://cdn.example/servo.jpg" alt="Động cơ" />
+        )}
       </Dialog>
 
       {opened === "removable" && (
@@ -73,8 +79,17 @@ export default function UiPage() {
           <Button variant="outline" onClick={close}>
             Gỡ hộp
           </Button>
+          <Button variant="outline" onClick={() => setOpened("picture")}>
+            Đổi sang ảnh
+          </Button>
+          <Button variant="outline" onClick={() => setIsStacked(true)}>
+            Mở thêm
+          </Button>
         </Dialog>
       )}
+      <Dialog title="Hộp thứ hai" open={isStacked} onClose={() => setIsStacked(false)}>
+        Nằm trên hộp tạm.
+      </Dialog>
 
       <div className="h-[3000px]" />
     </main>
