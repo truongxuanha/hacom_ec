@@ -36,7 +36,30 @@ Test hỏng để lại trace trong `.playwright/`.
 
 Trình duyệt chưa có Popover API (Chrome dưới 114, Firefox dưới 125, Safari dưới 17) mở và đóng menu danh mục bằng hai link và `:target`. Test giả lập các trình duyệt này bằng cách xóa phần chúng không hiểu khỏi trang.
 
-`build` không cần backend hay key. `test:production` và `test:e2e` build một bản sao trong `.production-test/`, nên không đụng tới `.next`; đừng chạy hai lệnh cùng lúc.
+`build` không cần backend hay key. `test:production`, `test:e2e`, `check:bundle` và `check:lighthouse` build một bản sao trong `.production-test/`, nên không đụng tới `.next`; đừng chạy hai lệnh trong số này cùng lúc.
+
+### Dung lượng JavaScript và Lighthouse
+
+Hai lệnh dưới build bản production, mở trang sản phẩm bằng Chromium và báo lỗi khi vượt giới hạn. CI (`.github/workflows/storefront.yml`) chạy đúng hai lệnh này.
+
+```bash
+# Máy dùng scripts/pnpm-docker.sh
+../../scripts/playwright-docker.sh check:bundle
+../../scripts/playwright-docker.sh check:lighthouse
+
+# Máy có Node 26 và glibc, đã cài Chromium của Playwright
+pnpm check:bundle
+pnpm check:lighthouse
+```
+
+| Lệnh | Đo gì | Giới hạn |
+|---|---|---|
+| `check:bundle` | Mọi file JavaScript trình duyệt tải khi mở trang và cuộn tới cuối, dung lượng sau gzip (1 KB = 1000 byte). Có liệt kê từng file | 165 KB |
+| `check:lighthouse` | Lighthouse giả lập điện thoại, 5 lượt, lấy trung vị. Báo cáo từng lượt ở `.lighthouse/` | LCP 2,0 s, CLS 0,05 |
+
+- Thử với giới hạn khác: `check:bundle 100`, `check:lighthouse --lcp 1.5 --cls 0.01`.
+- Trang đo có đủ mọi phần, đã nằm trong cache, dùng API giả. Ảnh nặng 35 KB: 9 trên 10 ảnh chính của site hiện tại không nặng hơn. Ảnh nặng hơn thì LCP tăng: ảnh 90 KB cho 2,9 s.
+- Không chấm điểm SEO của Lighthouse, vì bản build này có `noindex`.
 
 ## Biến môi trường
 
@@ -66,10 +89,11 @@ Server kiểm các biến khi khởi động; thiếu hoặc sai thì dừng nga
 | `lib/navigation.ts` | Cây danh mục và các link cố định. Đổi tên hay thứ tự danh mục thì sửa ở đây |
 | `lib/contact.ts` | Điện thoại, email, tên công ty |
 | `lib/description.ts`, `lib/price.ts` | Ảnh trong mô tả tải khi cần, mỗi bảng nằm trong khung cuộn riêng; cách viết giá |
-| `lib/api.ts` | Nơi duy nhất gọi backend. Mỗi câu trả lời được giữ tối đa 1 giờ, gắn tag |
+| `lib/api.ts` | Nơi duy nhất gọi backend. Mỗi câu trả lời được giữ tối đa 1 giờ, gắn tag. Trong một lượt xem, request đã lỗi thì không gọi lại |
 | `lib/backend-fetch.ts` | Giới hạn 5 giây cho mỗi request tới backend, kể cả phần thân. `instrumentation.ts` đặt nó bên dưới `fetch` của Next.js |
 | `lib/page-cache.ts` | Nơi Next.js giữ trang và câu trả lời của backend (`cacheHandler`) |
 | `lib/seo.ts` | Thẻ trong `<head>` và JSON-LD của trang sản phẩm, xem mục SEO |
+| `scripts/` | Đo dung lượng JavaScript và chạy Lighthouse, xem phần Chạy |
 | `lib/tags.ts`, `lib/slug.ts` | Dạng của tag và slug, giống luật ở backend |
 | `lib/env.ts` | Biến môi trường, chỉ dùng ở server |
 | `app/internal/revalidate` | Backend gọi sau khi dữ liệu đổi, để bỏ cache theo tag |

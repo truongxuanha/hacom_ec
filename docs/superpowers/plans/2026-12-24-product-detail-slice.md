@@ -279,12 +279,12 @@ export default async function SlugPage({ params }: Props) {
 ## Task 11: SEO, ngân sách và CI
 
 **File**
-- Tạo: `lib/seo.ts`, `scripts/check-bundle.mjs`, `lighthouserc.json`, `.github/workflows/storefront.yml`
+- Tạo: `lib/seo.ts`, `scripts/check-bundle.mjs`, `scripts/check-lighthouse.mjs` (thay cho `lighthouserc.json`: gói `lighthouse` nhỏ hơn `@lhci/cli`), `.github/workflows/storefront.yml`
 
-- [ ] **Bước 1: Test `lib/seo.ts`** theo spec 8.4: thứ tự lấy title và description; không có giá thì không có `offers`; không thương hiệu thì không có `brand`; `</script>` trong tên sản phẩm được mã hóa trong JSON-LD.
-- [ ] **Bước 2: `check-bundle.mjs`** mở trang sản phẩm của bản build, cộng dung lượng gzip của mọi script được tải (bỏ `nomodule`), lỗi khi vượt ngân sách. Chứng minh script biết báo lỗi: chạy một lần với ngân sách 100 KB. Expected: fail, có liệt kê từng file.
-- [ ] **Bước 3: CI** theo mẫu `api-client.yml`: typecheck, lint, Vitest, build, Playwright, ngân sách, Lighthouse mobile (LCP ≤ 2,0 s, CLS ≤ 0,05). Action ghim theo SHA. Dependabot đã theo workspace nên không cần thêm mục; chặn bản major của `next`.
-- [ ] **Bước 4: Commit** `ci(storefront): tests, bundle budget and Lighthouse`.
+- [x] **Bước 1: Test `lib/seo.ts`** theo spec 8.4: thứ tự lấy title và description; không có giá thì không có `offers`; không thương hiệu thì không có `brand`; `</script>` trong tên sản phẩm được mã hóa trong JSON-LD.
+- [x] **Bước 2: `check-bundle.mjs`** mở trang sản phẩm của bản build, cộng dung lượng gzip của mọi script được tải (bỏ `nomodule`), lỗi khi vượt ngân sách. Chứng minh script biết báo lỗi: chạy một lần với ngân sách 100 KB. Expected: fail, có liệt kê từng file.
+- [x] **Bước 3: CI** theo mẫu `api-client.yml`: typecheck, lint, Vitest, build, Playwright, ngân sách, Lighthouse mobile (LCP ≤ 2,0 s, CLS ≤ 0,05). Action ghim theo SHA. Dependabot đã theo workspace nên không cần thêm mục; chặn bản major của `next`.
+- [x] **Bước 4: Commit** `ci(storefront): tests, bundle budget and Lighthouse`.
 
 ## Task 12: Nghiệm thu và tài liệu
 

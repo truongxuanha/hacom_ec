@@ -1,0 +1,151 @@
+# @oks/storefront: typecheck, lint, tests, the JavaScript budget of the product page and its Lighthouse numbers.
+#
+# - Every third-party action is pinned by commit SHA; the comment names the release (Dependabot keeps both current).
+# - pnpm comes from the "packageManager" field of the root package.json, Node from .nvmrc, the browser from the version of
+#   @playwright/test: no version is named here.
+# - No job needs a backend, a secret or a setting: the tests bring an API of their own and build the application themselves.
+#   Each job has a checkout of its own, so those builds do not get into each other's way.
+name: storefront
+
+on:
+  pull_request:
+    paths:
+      - "apps/storefront/**"
+      - "apps/packages/**"
+      # navigation.test.ts compares the menu with these two.
+      - "docs/baseline/url-inventory.csv"
+      - "tools/seed/catalog-dev.json"
+      - "package.json"
+      - "pnpm-*.yaml"
+      # The Node version comes from here.
+      - ".nvmrc"
+      - ".github/workflows/storefront.yml"
+  push:
+    branches: [main]
+    paths:
+      - "apps/storefront/**"
+      - "apps/packages/**"
+      - "docs/baseline/url-inventory.csv"
+      - "tools/seed/catalog-dev.json"
+      - "package.json"
+      - "pnpm-*.yaml"
+      - ".nvmrc"
+      - ".github/workflows/storefront.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: storefront-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # The code, and the production build as the backend and a crawler see it.
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm -F @oks/storefront typecheck
+
+      - name: Lint
+        run: pnpm -F @oks/storefront lint
+
+      - name: Unit tests
+        run: pnpm -F @oks/storefront test
+
+      # Without any setting, as the build must work. The tests below build a copy.
+      - name: Build
+        run: pnpm -F @oks/storefront build
+
+      - name: Tests of the production build
+        run: pnpm -F @oks/storefront test:production
+
+  # The production build as a visitor sees it.
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Install the browser
+        run: pnpm -F @oks/storefront exec playwright install --with-deps --only-shell chromium
+
+      - name: Browser tests
+        run: pnpm -F @oks/storefront test:e2e
+
+      - name: Upload the traces of failed tests
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: storefront-traces
+          path: apps/storefront/.playwright
+          # The directory begins with a dot, and those are left out otherwise.
+          include-hidden-files: true
+          retention-days: 14
+          if-no-files-found: ignore
+
+  # The weight and the speed of the product page. The limits are in the two scripts.
+  page:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Install the browser
+        run: pnpm -F @oks/storefront exec playwright install --with-deps --only-shell chromium
+
+      - name: JavaScript budget
+        run: pnpm -F @oks/storefront check:bundle
+
+      - name: Lighthouse, as a phone
+        run: pnpm -F @oks/storefront check:lighthouse
+
+      - name: Upload the Lighthouse reports
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: storefront-lighthouse
+          path: apps/storefront/.lighthouse
+          # The directory begins with a dot, and those are left out otherwise.
+          include-hidden-files: true
+          retention-days: 14
+          if-no-files-found: ignore

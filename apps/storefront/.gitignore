@@ -4,3 +4,5 @@ next-env.d.ts
 /.production-test/
 # Traces of failed browser tests
 /.playwright/
+# Reports of scripts/check-lighthouse.mjs
+/.lighthouse/

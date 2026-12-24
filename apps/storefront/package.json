@@ -12,7 +12,9 @@
     "lint": "eslint --max-warnings 0",
     "test": "vitest run",
     "test:production": "vitest run --config vitest.production.config.ts",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "check:bundle": "node scripts/check-bundle.mjs",
+    "check:lighthouse": "node scripts/check-lighthouse.mjs"
   },
   "dependencies": {
     "@oks/api-client": "workspace:*",
@@ -30,6 +32,7 @@
     "eslint": "9.39.5",
     "eslint-config-next": "16.5.3",
     "jsdom": "31.3.0",
+    "lighthouse": "13.9.1",
     "tailwindcss": "4.3.5",
     "typescript": "5.9.3",
     "vitest": "5.1.2"

@@ -8,7 +8,8 @@ updates:
     commit-message:
       prefix: "build(deps)"
 
-  # The workspace root has no dependencies of its own; Dependabot follows pnpm-workspace.yaml to apps/packages/*.
+  # The workspace root has no dependencies of its own; Dependabot follows pnpm-workspace.yaml to apps/packages/*
+  # and apps/storefront.
   - package-ecosystem: npm
     directory: /
     schedule:
@@ -22,6 +23,13 @@ updates:
         update-types: ["version-update:semver-major"]
       # The Node types follow the Node major in .nvmrc, not the newest release.
       - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      # The storefront's page cache and its requests to the backend (lib/page-cache.ts, lib/backend-fetch.ts, lib/api.ts)
+      # lean on internals of Next.js 16. A new major is an upgrade by hand, with the tests in tests/production.
+      # eslint-config-next is released with it.
+      - dependency-name: "next"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "eslint-config-next"
         update-types: ["version-update:semver-major"]
 
   - package-ecosystem: github-actions

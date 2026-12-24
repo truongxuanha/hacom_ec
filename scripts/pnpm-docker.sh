@@ -40,7 +40,7 @@ exec docker run --rm --init ${tty_flags[@]+"${tty_flags[@]}"} \
   -e NEXT_TELEMETRY_DISABLED=1 \
   -e npm_config_update_notifier=false \
   -e CI \
-  -e PW_TEST_CONNECT_WS_ENDPOINT \
+  -e PW_TEST_CONNECT_WS_ENDPOINT -e CHROMIUM_ENDPOINT \
   -e OKS_API_BASE_URL -e OKS_INTERNAL_KEY -e OKS_REVALIDATE_KEY -e SITE_URL -e SITE_ENV \
   -v "${repo_root}:/workspace" \
   -v "${cache_dir}:${container_home}" \
