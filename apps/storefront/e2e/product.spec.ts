@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import type { FakeApi } from "../tests/production/fake-api";
 import { BARE, COMPLETE, expect, id, LONG, test } from "./stub-api";
 
 /** Pages stay cached for the whole run, so each test has a slug of its own. */
@@ -16,6 +17,29 @@ test.beforeEach(({ api }, { testId }) => {
 const main = (page: Page) => page.getByRole("main");
 const breadcrumb = (page: Page) => page.getByRole("navigation", { name: "Đường dẫn" });
 const specifications = (page: Page) => page.locator("#thong-so");
+
+const OTHER = "Sản phẩm khác";
+const related = (page: Page) => page.locator("#san-pham-lien-quan").getByRole("link", { name: OTHER, exact: true });
+
+/** A product with everything at `slug`, and another one that its page leads to. */
+function addTwo(api: FakeApi): string {
+  const other = `${slug}-2`;
+  api.add(slug, COMPLETE);
+  api.add(other, { id: id(50), name: OTHER, categoryId: COMPLETE.categoryId });
+  return other;
+}
+
+async function expectPage(page: Page, address: string, name: string) {
+  await expect(page).toHaveURL(new RegExp(`/${address}$`));
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(name);
+}
+
+/** The number of times the browser has loaded a page from now on; moves inside the application do not count. */
+function countLoads(page: Page): () => number {
+  let loads = 0;
+  page.on("load", () => loads++);
+  return () => loads;
+}
 
 test.describe("without JavaScript", () => {
   test.use({ javaScriptEnabled: false });
@@ -238,6 +262,82 @@ test.describe("in a browser without popover, the category menu", () => {
     // Back where it was opened.
     await page.keyboard.press("Tab");
     await expect(page.getByRole("banner").getByRole("link", { name: "Trang chủ", exact: true })).toBeFocused();
+  });
+
+  test("is closed on the next page, and going back shows the page of the address", async ({ page, api }) => {
+    const other = addTwo(api);
+    await page.goto(`/${slug}`);
+    await open(page).click();
+    await expect(group(page)).toBeVisible();
+    await related(page).focus();
+    await page.keyboard.press("Enter");
+    await expectPage(page, other, OTHER);
+    await expect(group(page)).toBeHidden();
+
+    await page.goBack();
+    await expectPage(page, `${slug}#danh-muc-san-pham`, COMPLETE.name);
+    await expect(group(page)).toBeVisible();
+    await close(page).click();
+    await expect(group(page)).toBeHidden();
+
+    await related(page).click();
+    await expectPage(page, other, OTHER);
+    await page.goBack();
+    await expectPage(page, `${slug}#mo-danh-muc`, COMPLETE.name);
+    await page.goForward();
+    await expectPage(page, other, OTHER);
+  });
+});
+
+test.describe("going back and forward", () => {
+  test("past a link to a section shows the page of the address, loaded once", async ({ page, api }) => {
+    const other = addTwo(api);
+    await page.goto(`/${slug}`);
+    await page.getByRole("link", { name: "Thông số kỹ thuật" }).click();
+    await related(page).click();
+    await expectPage(page, other, OTHER);
+
+    const loads = countLoads(page);
+    await page.goBack();
+    await expectPage(page, `${slug}#thong-so`, COMPLETE.name);
+    await page.goForward();
+    await expectPage(page, other, OTHER);
+    await page.goBack();
+    await expectPage(page, `${slug}#thong-so`, COMPLETE.name);
+    // A reload that leads to the next one would not have ended by now.
+    await page.waitForTimeout(500);
+    expect(loads()).toBe(1);
+  });
+
+  test("tells pages apart that differ in the query only", async ({ page, api }) => {
+    addTwo(api);
+    await page.goto(`/${slug}?a=1`);
+    await page.getByRole("link", { name: "Thông số kỹ thuật" }).click();
+    await page.evaluate(() => history.pushState(null, "", "?a=2"));
+    const loads = countLoads(page);
+    await page.goBack();
+    await expect(page).toHaveURL(/\?a=1#thong-so$/);
+    await expect.poll(loads).toBe(1);
+  });
+
+  test("loads nothing between pages or sections", async ({ page, api }) => {
+    const other = addTwo(api);
+    await page.goto(`/${slug}`);
+    const loads = countLoads(page);
+    await related(page).click();
+    await expectPage(page, other, OTHER);
+    await page.goBack();
+    await expectPage(page, slug, COMPLETE.name);
+    await page.getByRole("link", { name: "Thông số kỹ thuật" }).click();
+    await page.getByRole("link", { name: "Mô tả sản phẩm" }).click();
+    await page.goBack();
+    await expectPage(page, `${slug}#thong-so`, COMPLETE.name);
+    await page.goBack();
+    await expectPage(page, slug, COMPLETE.name);
+    await page.goForward();
+    await expectPage(page, `${slug}#thong-so`, COMPLETE.name);
+    await page.waitForTimeout(500);
+    expect(loads()).toBe(0);
   });
 });
 

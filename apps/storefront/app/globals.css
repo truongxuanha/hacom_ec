@@ -191,6 +191,11 @@
  * above, which it replaces in part.
  */
 @supports not selector(:popover-open) {
+  /* Chrome before 114 ignores the margins below, because both links lead into a box that scrolls. */
+  html:has(:is(.category-menu, .category-menu-link):target) {
+    scroll-padding-top: 200px;
+  }
+
   .category-menu-button {
     display: none;
   }

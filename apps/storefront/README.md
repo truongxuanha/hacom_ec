@@ -57,6 +57,7 @@ Server kiểm các biến khi khởi động; thiếu hoặc sai thì dừng nga
 | `app/[slug]/page.tsx` | Trang sản phẩm. Slug cũ thì chuyển hướng 308, slug không có thì 404 |
 | `components/product/` | Các phần của trang sản phẩm, ghép trong `ProductView.tsx` |
 | `components/layout/` | Đầu trang, menu danh mục, chân trang: nằm trong layout nên có ở mọi trang |
+| `components/layout/HistoryGuard.tsx` | Tải lại trang khi khách bấm Back về một link `#...` mà Next.js bỏ qua, để nội dung khớp với địa chỉ |
 | `components/Icon.tsx`, `lib/icons.ts` | Icon SVG của prototype |
 | `lib/navigation.ts` | Cây danh mục và các link cố định. Đổi tên hay thứ tự danh mục thì sửa ở đây |
 | `lib/contact.ts` | Điện thoại, email, tên công ty |
