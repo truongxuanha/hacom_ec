@@ -2,10 +2,15 @@ package vn.oks.media.domain;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 
 import java.util.Arrays;
 import java.util.Optional;
+import java.util.Random;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -92,6 +97,52 @@ class ImageHeaderTests {
     void aJpegWithFillBytesIsRead() {
         assertThat(ImageHeader.read(bytes(0xff, 0xd8, 0xff, 0xff, 0xff, 0xc0, 0, 17, 8, 1, 2, 3, 4, 3)))
                 .contains(new ImageHeader(Type.JPEG, 0x304, 0x102));
+    }
+
+    /** Some programs leave bytes between two segments. libjpeg goes on to the next marker, and so do browsers. */
+    @Test
+    void aJpegWithStrayBytesBetweenItsSegmentsIsRead() {
+        int[][] strays = {{0}, {1, 2, 3}, {0xff, 0}, {7, 0xff, 0, 0xff, 0xff}, {0xff, 0xd0}, {0xff, 1}};
+        for (int[] stray : strays) {
+            int[] start = {0xff, 0xd8, 0xff, 0xe0, 0, 4, 9, 9};
+            int[] frame = {0xff, 0xc0, 0, 17, 8, 1, 2, 3, 4, 3};
+            int[] file =
+                    Stream.of(start, stray, frame).flatMapToInt(IntStream::of).toArray();
+
+            assertThat(ImageHeader.read(bytes(file)))
+                    .as(Arrays.toString(stray))
+                    .contains(new ImageHeader(Type.JPEG, 0x304, 0x102));
+        }
+    }
+
+    /** Whatever follows, the search comes to an end. */
+    @Test
+    @Timeout(30)
+    void aJpegWithoutAFrameIsNone() {
+        Random random = new Random(1);
+        for (int filler : new int[] {0, 0xff, 0xd0, 0x41}) {
+            byte[] file = new byte[1_000_000];
+            Arrays.fill(file, (byte) filler);
+            file[0] = (byte) 0xff;
+            file[1] = (byte) 0xd8;
+            file[2] = (byte) 0xff;
+            assertThat(ImageHeader.read(file)).isEmpty();
+        }
+        for (int i = 0; i < 1000; i++) {
+            byte[] file = new byte[2000];
+            random.nextBytes(file);
+            file[0] = (byte) 0xff;
+            file[1] = (byte) 0xd8;
+            file[2] = (byte) 0xff;
+            assertThatCode(() -> ImageHeader.read(file)).doesNotThrowAnyException();
+        }
+    }
+
+    /** What follows the end belongs to another picture, such as a preview. */
+    @Test
+    void aFrameBehindTheEndDoesNotCount() {
+        assertThat(ImageHeader.read(bytes(0xff, 0xd8, 0xff, 0xd9, 0xff, 0xc0, 0, 17, 8, 1, 2, 3, 4, 3)))
+                .isEmpty();
     }
 
     @Test

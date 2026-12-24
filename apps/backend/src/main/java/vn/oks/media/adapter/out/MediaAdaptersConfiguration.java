@@ -48,7 +48,10 @@ class MediaAdaptersConfiguration {
     private static final String IMGPROXY_URL = "oks.media.imgproxy.url (OKS_MEDIA_IMGPROXY_URL)";
     private static final String IMGPROXY_SECRET = "oks.media.imgproxy.secret (OKS_MEDIA_IMGPROXY_SECRET)";
 
-    /** A name with a dot that does not end in a number: neither an IP address nor a machine of the internal network. */
+    /**
+     * A name with a dot whose last part starts with a letter, so no IP address and no localhost. It can still be the name of a
+     * machine of the internal network: which hosts are safe is up to whoever sets them.
+     */
     private static final Pattern HOST = Pattern.compile("(?:[a-z0-9-]+\\.)+[a-z][a-z0-9-]*");
 
     private static final Pattern REGION_NAME = Pattern.compile("[a-z0-9-]+");

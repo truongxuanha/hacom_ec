@@ -1,5 +1,8 @@
 package vn.oks.media.adapter.out.http;
 
+import static java.nio.charset.StandardCharsets.ISO_8859_1;
+import static java.nio.charset.StandardCharsets.UTF_8;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
@@ -7,9 +10,12 @@ import java.net.URISyntaxException;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.Collection;
+import java.util.HexFormat;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.LongSupplier;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpHeaders;
@@ -39,9 +45,13 @@ public final class HttpPictureSource implements PictureSource {
         MediaType.IMAGE_JPEG, MediaType.IMAGE_PNG, MediaType.parseMediaType("image/webp"), MediaType.IMAGE_GIF
     };
 
+    private static final Pattern ESCAPE = Pattern.compile("%[0-9A-Fa-f]{2}");
+    private static final HexFormat HEX = HexFormat.of().withUpperCase();
+
     private final HttpClient connections;
     private final Set<String> origins;
     private final Duration timeout;
+    private final LongSupplier nanoTime;
 
     /**
      * @param hosts names in lower case, without a port
@@ -51,18 +61,21 @@ public final class HttpPictureSource implements PictureSource {
         this(
                 OutgoingHttp.connections(connectTimeout),
                 hosts.stream().map(host -> "https://" + host).collect(Collectors.toUnmodifiableSet()),
-                timeout);
+                timeout,
+                System::nanoTime);
     }
 
     /**
      * For tests, whose servers have another port and no certificate.
      *
      * @param origins scheme and host in lower case, and the port unless it is the one of https
+     * @param nanoTime as {@link System#nanoTime}
      */
-    HttpPictureSource(HttpClient connections, Set<String> origins, Duration timeout) {
+    HttpPictureSource(HttpClient connections, Set<String> origins, Duration timeout, LongSupplier nanoTime) {
         this.connections = connections;
         this.origins = Set.copyOf(origins);
         this.timeout = timeout;
+        this.nanoTime = nanoTime;
     }
 
     @Override
@@ -72,10 +85,10 @@ public final class HttpPictureSource implements PictureSource {
 
     @Override
     public byte[] fetch(String address) throws IOException {
-        long start = System.nanoTime();
+        long start = nanoTime.getAsLong();
         URI next = allowed(null, address);
         for (int redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
-            Duration left = timeout.minusNanos(System.nanoTime() - start);
+            Duration left = timeout.minusNanos(nanoTime.getAsLong() - start);
             if (!left.isPositive()) {
                 throw new IOException("no file in time, only redirects");
             }
@@ -94,18 +107,67 @@ public final class HttpPictureSource implements PictureSource {
      * @param from what redirected there; null for the first address
      */
     private URI allowed(@Nullable URI from, String address) {
+        String name = from == null ? "The address" : "The address it redirects to";
+        URI target;
         try {
-            URI uri = new URI(address);
-            URI target = from == null ? uri : from.resolve(uri);
-            if (target.getRawUserInfo() == null && origins.contains(origin(target))) {
-                // Letters with accents in the form a request can carry.
-                return new URI(target.toASCIIString());
-            }
+            // Encoded first, and then looked at: what is checked is what the request goes to.
+            String reference = encoded(address);
+            target = from == null ? new URI(reference) : resolved(from, reference);
         } catch (URISyntaxException e) {
-            // Rejected like the others. Its message has the address, which may hold a password.
+            // Its message is not passed on: it has the address, which may hold a password.
+            throw new RejectedPicture(name + " cannot be read as one");
         }
-        throw new RejectedPicture((from == null ? "The address" : "The address it redirects to")
-                + " is not one of an allowed host over https, without another port or a user name");
+        if (target.getRawUserInfo() != null || !origins.contains(origin(target))) {
+            throw new RejectedPicture(
+                    name + " is not one of an allowed host over https, without another port or a user name");
+        }
+        return target;
+    }
+
+    /**
+     * Without spaces around it and without a fragment, which is not sent, and with everything encoded that an address may not
+     * hold. A browser does the same, so there are pages with such addresses. A host is not made valid by this: one with a
+     * percent sign is none.
+     */
+    private static String encoded(String address) {
+        String text = address.strip();
+        int fragment = text.indexOf('#');
+        if (fragment >= 0) {
+            text = text.substring(0, fragment);
+        }
+        int query = text.indexOf('?');
+        StringBuilder encoded = new StringBuilder(text.length());
+        for (int at = 0; at < text.length(); at += Character.charCount(text.codePointAt(at))) {
+            int letter = text.codePointAt(at);
+            boolean inPath = query < 0 || at < query;
+            boolean allowed = letter > ' '
+                    && letter < 0x7f
+                    && "\"<>\\^`{|}".indexOf(letter) < 0
+                    && !(inPath && (letter == '[' || letter == ']'))
+                    && !(letter == '%'
+                            && !ESCAPE.matcher(text).region(at, text.length()).lookingAt());
+            if (allowed) {
+                encoded.append((char) letter);
+            } else {
+                for (byte part : Character.toString(letter).getBytes(UTF_8)) {
+                    encoded.append('%').append(HEX.toHexDigits(part));
+                }
+            }
+        }
+        return encoded.toString();
+    }
+
+    /** As browsers do it. {@link URI#resolve} takes the name of the file away when the reference is only a query. */
+    private static URI resolved(URI from, String reference) throws URISyntaxException {
+        if (reference.isEmpty()) {
+            return from;
+        }
+        if (reference.startsWith("?")) {
+            String base = from.toString();
+            int query = base.indexOf('?');
+            return new URI((query < 0 ? base : base.substring(0, query)) + reference);
+        }
+        return from.resolve(new URI(reference));
     }
 
     /** What the browser calls the origin. No other way of writing one is in the set, and so none is allowed. */
@@ -122,11 +184,16 @@ public final class HttpPictureSource implements PictureSource {
                     .uri(uri)
                     .accept(ACCEPTED)
                     .exchange((request, response) -> read(response)));
+        } catch (RejectedPicture e) {
+            throw e;
         } catch (RestClientException e) {
             if (e.getCause() instanceof UnexpectedStatus unexpected) {
                 throw unexpected;
             }
             throw new IOException(OutgoingHttp.reason(e));
+        } catch (RuntimeException e) {
+            // The client throws whatever it comes across in a malformed answer, and quotes it: neither is passed on.
+            throw new IOException("no answer (" + e.getClass().getSimpleName() + ")");
         }
     }
 
@@ -139,7 +206,8 @@ public final class HttpPictureSource implements PictureSource {
             }
             String location = response.getHeaders().getFirst(HttpHeaders.LOCATION);
             if (REDIRECTS.contains(status) && location != null && !location.isEmpty()) {
-                return new Answer(location, new byte[0]);
+                // The client reads one character from each byte.
+                return new Answer(new String(location.getBytes(ISO_8859_1), UTF_8), new byte[0]);
             }
             if (status != OK) {
                 throw new UnexpectedStatus(status);

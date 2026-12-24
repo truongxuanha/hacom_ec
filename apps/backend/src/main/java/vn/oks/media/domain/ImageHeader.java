@@ -12,6 +12,7 @@ import org.jmolecules.ddd.annotation.ValueObject;
 public record ImageHeader(Type type, int width, int height) {
 
     private static final int START_OF_SCAN = 0xda;
+    private static final int END = 0xd9;
 
     /** The types that are accepted. SVG is not one: it is a document that can hold scripts. */
     public enum Type {
@@ -48,25 +49,35 @@ public record ImageHeader(Type type, int width, int height) {
         return Optional.empty();
     }
 
-    /** The size is in the first segment that starts a frame, behind any number of others, such as one with a preview. */
+    /**
+     * The size is in the first segment that starts a frame, behind any number of others, such as one with a preview. Bytes
+     * between two segments are skipped, as libjpeg does it.
+     */
     private static Optional<ImageHeader> jpeg(byte[] file) {
         int at = 2;
-        while (at + 9 <= file.length && unsigned(file, at) == 0xff) {
+        while (at + 9 <= file.length) {
             int marker = unsigned(file, at + 1);
-            if (marker == 0xff) {
-                // A fill byte; the marker is still to come.
+            if (unsigned(file, at) != 0xff || marker == 0xff) {
+                // A stray byte or a fill byte; the marker is still to come.
                 at++;
+            } else if (standsAlone(marker)) {
+                at += 2;
             } else if (startsFrame(marker)) {
                 return header(Type.JPEG, bigEndian(file, at + 7, 2), bigEndian(file, at + 5, 2));
             } else {
                 int length = bigEndian(file, at + 2, 2);
-                if (length < 2 || marker == START_OF_SCAN) {
+                if (length < 2 || marker == START_OF_SCAN || marker == END) {
                     break;
                 }
                 at += 2 + length;
             }
         }
         return Optional.empty();
+    }
+
+    /** Has no length behind it: no marker at all, but a byte 0xff of data, or one that belongs into the data. */
+    private static boolean standsAlone(int marker) {
+        return marker <= 1 || (marker >= 0xd0 && marker <= 0xd7);
     }
 
     private static boolean startsFrame(int marker) {

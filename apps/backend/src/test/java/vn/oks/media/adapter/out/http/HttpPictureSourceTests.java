@@ -1,6 +1,8 @@
 package vn.oks.media.adapter.out.http;
 
+import static java.nio.charset.StandardCharsets.ISO_8859_1;
 import static java.nio.charset.StandardCharsets.US_ASCII;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -20,6 +22,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import vn.oks.media.application.RejectedPicture;
 import vn.oks.platform.http.OutgoingHttp;
@@ -35,6 +38,7 @@ class HttpPictureSourceTests {
     private static final int LIMIT = 20 * 1024 * 1024;
 
     private final List<Request> journal = new CopyOnWriteArrayList<>();
+    private final AtomicLong now = new AtomicLong();
     private FakeServer allowed;
     private FakeServer other;
 
@@ -69,6 +73,63 @@ class HttpPictureSourceTests {
         assertThat(journal).extracting(Request::path).containsExactly("/%C4%91%E1%BB%99ng-c%C6%A1.jpg");
     }
 
+    /** A browser loads all of these, so they are in the pages of the shop. */
+    @ParameterizedTest
+    @CsvSource(
+            quoteCharacter = '"',
+            value = {
+                "/a b.jpg, /a%20b.jpg",
+                "/a|b.jpg, /a%7Cb.jpg",
+                "/a[1].jpg?b[]=1, /a%5B1%5D.jpg?b[]=1",
+                "/100%.jpg, /100%25.jpg",
+                "/a%2.jpg?b=%zz, /a%252.jpg?b=%25zz",
+                "/a%20b%2Fc.jpg, /a%20b%2Fc.jpg",
+                "/a.jpg?b=c d|e, /a.jpg?b=c%20d%7Ce",
+                "/a.jpg#b c#d, /a.jpg",
+                "/đ\u00a0.jpg, /%C4%91%C2%A0.jpg"
+            })
+    void whatAnAddressMayNotHoldIsEncoded(String path, String sent) throws IOException {
+        source(LONG).fetch(" " + allowed.origin() + path + " ");
+        assertThat(journal).extracting(Request::path).containsExactly(sent);
+
+        journal.clear();
+        // A header has the bytes of the letters, one character for each.
+        String location = new String(path.getBytes(UTF_8), ISO_8859_1);
+        allowed.behave(
+                request -> request.path().equals("/1") ? redirect(302, location) : Answer.of(200, "the picture"));
+        source(LONG).fetch(allowed.origin() + "/1");
+        assertThat(journal).extracting(Request::path).containsExactly("/1", sent);
+    }
+
+    @Test
+    void whatIsNoAddressAtAllSaysSo() {
+        assertThatThrownBy(() -> source(LONG).fetch("://a.jpg"))
+                .isInstanceOf(RejectedPicture.class)
+                .hasMessage("The address cannot be read as one");
+
+        allowed.behave(request -> redirect(302, "://a.jpg"));
+        assertThatThrownBy(() -> source(LONG).fetch(allowed.origin() + "/"))
+                .isInstanceOf(RejectedPicture.class)
+                .hasMessage("The address it redirects to cannot be read as one");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "?v=2, /p/a.jpg?v=2",
+        "?v=2#top, /p/a.jpg?v=2",
+        "?, /p/a.jpg",
+        "b.jpg?v=2, /p/b.jpg?v=2",
+        "/b.jpg, /b.jpg"
+    })
+    void aRedirectMayChangeAPartOfTheAddress(String location, String sent) throws IOException {
+        allowed.behave(request ->
+                request.path().equals("/p/a.jpg?v=1") ? redirect(302, location) : Answer.of(200, "the picture"));
+
+        source(LONG).fetch(allowed.origin() + "/p/a.jpg?v=1");
+
+        assertThat(journal).extracting(Request::path).containsExactly("/p/a.jpg?v=1", sent);
+    }
+
     /** As in production: https, and hosts from the settings. A request would fail with another exception. */
     @ParameterizedTest
     @ValueSource(
@@ -93,7 +154,20 @@ class HttpPictureSourceTests {
                 "/a.jpg",
                 "https:bizweb.dktcdn.net/a.jpg",
                 "https://bizweb.dktcdn.net\\@evil.example/a.jpg",
-                "https://bizweb.dktcdn.net/a b.jpg",
+                "https://bizweb .dktcdn.net/a.jpg",
+                "https://bizweb.dktcdn.net /a.jpg",
+                "https://bizweb.dktcdn.net|/a.jpg",
+                "https://bizweb.dktcdn.net|.evil.example/a.jpg",
+                "https://bizweb.dktcdn.net%/a.jpg",
+                "https://bizweb.dktcdn.net%2f.evil.example/a.jpg",
+                "https://%62izweb.dktcdn.net/a.jpg",
+                "https://bizweb.dktcdn.net^@evil.example/a.jpg",
+                "https://bizweb.dktcdn.net\u3002evil.example/a.jpg",
+                "https://bizweb\u3002dktcdn.net/a.jpg",
+                "https://bizweb.dktcdn.net\t/a.jpg",
+                "https:// bizweb.dktcdn.net/a.jpg",
+                "ht tps://bizweb.dktcdn.net/a.jpg",
+                "https://",
                 ""
             })
     void anAddressThatIsNotAllowedIsRejected(String address) {
@@ -120,7 +194,12 @@ class HttpPictureSourceTests {
         for (String address : List.of(
                 other.origin() + "/a.jpg",
                 allowed.origin().replace("localhost", "127.0.0.1") + "/a.jpg",
-                allowed.origin().replace("//", "//user@") + "/a.jpg")) {
+                allowed.origin().replace("//", "//user@") + "/a.jpg",
+                allowed.origin() + " /a.jpg",
+                allowed.origin() + "|/a.jpg",
+                allowed.origin() + "%/a.jpg",
+                allowed.origin().replace("localhost", "local%68ost") + "/a.jpg",
+                allowed.origin().replace("localhost", "localhost |%") + "/a.jpg")) {
             assertThatThrownBy(() -> source(LONG).fetch(address)).isInstanceOf(RejectedPicture.class);
         }
         assertThat(journal).isEmpty();
@@ -164,6 +243,10 @@ class HttpPictureSourceTests {
                 "https://169.254.169.254/",
                 "file:///etc/passwd",
                 allowed.origin().replace("//", "//user@") + "/a.jpg",
+                allowed.origin() + " /a.jpg",
+                allowed.origin() + "|/a.jpg",
+                allowed.origin() + "%/a.jpg",
+                "//localhost |%/a.jpg",
                 "http://not an address/")) {
             allowed.behave(request -> redirect(302, target));
 
@@ -218,50 +301,69 @@ class HttpPictureSourceTests {
                 .hasMessageStartingWith("no answer (");
     }
 
-    /** Each redirect may take its time, but not every one the whole of it. */
     @Test
     void noRedirectIsFollowedOnceTheTimeIsOver() {
         allowed.behave(request -> {
-            Thread.sleep(200);
+            now.addAndGet(LONG.toNanos());
             return redirect(302, request.path() + "x");
         });
 
-        assertThatThrownBy(() -> source(SHORT).fetch(allowed.origin() + "/")).isInstanceOf(IOException.class);
-        assertThat(journal).hasSizeLessThanOrEqualTo(2);
+        assertThatThrownBy(() -> sourceWithClock(allowed.origin()).fetch(allowed.origin() + "/"))
+                .isInstanceOf(IOException.class);
+        assertThat(journal).extracting(Request::path).containsExactly("/");
     }
 
-    /** The limit is for the whole call: what a redirect has used up is not there for the next answer. */
+    /**
+     * The limit is for the whole call: what a redirect has used up is not there for the next answer. Here it uses up all but
+     * half a second, by a clock of the test; whoever gave the next answer the whole limit would wait for 30 seconds.
+     */
     @Test
-    void slowRedirectsAndTheirTargetShareTheLimit() {
+    void aSlowRedirectAndItsTargetShareTheLimit() {
         allowed.behave(request -> {
             if (request.path().equals("/1")) {
-                Thread.sleep(800);
+                now.addAndGet(LONG.minusMillis(500).toNanos());
                 return redirect(302, "/2");
             }
             return allowed.never();
         });
         long start = System.nanoTime();
 
-        assertThatThrownBy(() -> source(Duration.ofSeconds(1)).fetch(allowed.origin() + "/1"))
+        assertThatThrownBy(() -> sourceWithClock(allowed.origin()).fetch(allowed.origin() + "/1"))
                 .isInstanceOf(IOException.class);
-
-        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofMillis(1500));
-        assertThat(journal).extracting(Request::path).containsExactly("/1", "/2");
+        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(15));
     }
 
     @Test
     void aSlowRedirectAndASlowFileShareTheLimit() throws IOException {
         try (RawServer server = new RawServer(HttpPictureSourceTests::dribble)) {
             allowed.behave(request -> {
-                Thread.sleep(800);
+                now.addAndGet(LONG.minusMillis(500).toNanos());
                 return redirect(302, server.origin());
             });
-            HttpPictureSource source = sourceFrom(Set.of(allowed.origin(), server.origin()), Duration.ofSeconds(1));
-            long start = System.nanoTime();
 
-            assertThatThrownBy(() -> source.fetch(allowed.origin())).isInstanceOf(IOException.class);
+            assertThatThrownBy(() ->
+                            sourceWithClock(allowed.origin(), server.origin()).fetch(allowed.origin()))
+                    .isInstanceOf(IOException.class);
+            assertThat(server.elapsed()).isLessThan(Duration.ofSeconds(15));
+        }
+    }
 
-            assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofMillis(1500));
+    /** The exceptions of the client are not the ones it declares here, and quote what the server has sent. */
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "Content-Length: remote-text",
+                "Content-Length: remote-text\r\nTransfer-Encoding: chunked",
+                "Content-Length: 99999999999999999999999999",
+                "Content-Length: -5",
+                "Transfer-Encoding: chunked\r\nContent-Length: 99999999999999999999999999"
+            })
+    void aMalformedAnswerMayPass(String header) throws IOException {
+        try (RawServer server = new RawServer(out -> out.write(head(header)))) {
+            assertThatThrownBy(() -> server.source(LONG).fetch(server.origin()))
+                    .isInstanceOf(IOException.class)
+                    .hasMessageMatching("no answer \\(\\w+\\)")
+                    .hasNoCause();
         }
     }
 
@@ -338,7 +440,12 @@ class HttpPictureSourceTests {
     }
 
     private static HttpPictureSource sourceFrom(Set<String> origins, Duration timeout) {
-        return new HttpPictureSource(OutgoingHttp.connections(LONG), origins, timeout);
+        return new HttpPictureSource(OutgoingHttp.connections(LONG), origins, timeout, System::nanoTime);
+    }
+
+    /** With a limit of 30 seconds by a clock that only this test moves. */
+    private HttpPictureSource sourceWithClock(String... origins) {
+        return new HttpPictureSource(OutgoingHttp.connections(LONG), Set.of(origins), LONG, now::get);
     }
 
     private static Answer redirect(int status, String target) {
