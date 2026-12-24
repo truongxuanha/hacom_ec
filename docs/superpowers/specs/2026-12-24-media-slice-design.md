@@ -1,6 +1,6 @@
 # Lát cắt ảnh (`media`): thiết kế
 
-Ngày 24/12/2026. Trạng thái: **chờ chủ dự án duyệt**. Dựa trên [technical-design](../../technical-design.md) mục 7.5 và ADR-011, và [lát cắt trang sản phẩm](2026-12-24-product-detail-slice-design.md).
+Ngày 24/12/2026. Trạng thái: **đã duyệt 24/12/2026**, gồm cả việc không chép 14 ảnh của công ty khác. Dựa trên [technical-design](../../technical-design.md) mục 7.5 và ADR-011, và [lát cắt trang sản phẩm](2026-12-24-product-detail-slice-design.md).
 
 ## 1. Vì sao làm bây giờ
 
