@@ -70,7 +70,11 @@ function isVariant(value: unknown): value is PictureSource["variants"][number] {
 
 /** Of a picture: with https, or of the storage on a developer's machine. */
 function isAddress(value: unknown): value is string {
-  return typeof value === "string" && /^(https:\/\/|http:\/\/localhost:)/.test(value) && value.length <= MAX_ADDRESS;
+  return (
+    typeof value === "string" &&
+    (value.startsWith("https://") || /^http:\/\/localhost:\d+\//.test(value)) &&
+    value.length <= MAX_ADDRESS
+  );
 }
 
 /** Makes what version 1 stored, where `image` was an address, into what version 2 stores. Checks nothing. */

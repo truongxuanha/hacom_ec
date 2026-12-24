@@ -125,7 +125,7 @@ describe("changes", () => {
 /** Everything an image can have wrong. */
 function brokenPictures(): [string, unknown][] {
   const long = "https://cdn.example/".padEnd(2001, "x");
-  const wrongAddresses = [undefined, 1, "", "javascript:alert(1)", "http://cdn.example/a.jpg", "http://localhost.example/a", "//cdn.example/a", long];
+  const wrongAddresses = [undefined, 1, "", "javascript:alert(1)", "http://cdn.example/a.jpg", "http://localhost.example/a", "http://localhost:x@other.example/a.jpg", "http://localhost:80@other.example/a.jpg", "http://localhost:8333", "//cdn.example/a", long];
   const pictures: [string, object][] = [
     ...wrongAddresses.map((url): [string, object] => [`the address ${String(url).slice(0, 30)}`, { url }]),
     ...[...wrongAddresses, "https://a/1.avif 1w, https://b/2.avif", "https://a/1.avif,"].map((url): [string, object] => [

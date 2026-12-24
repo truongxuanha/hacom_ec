@@ -389,19 +389,20 @@ test.describe("processed pictures", () => {
   const WIDE = processed("ngang", 1280, 500);
   const TALL = processed("doc", 600, 900);
   const TEXT = processed("mo-ta", 800, 600);
-  const descriptionHtml =
-    `<p><picture><source type="image/avif" srcset="${TEXT.variants.map(({ url, width }) => `${url} ${width}w`).join(", ")}">` +
-    `<img src="${TEXT.fallbackUrl}" alt="Ảnh trong mô tả" width="800" height="600"></picture></p>`;
+  /** As the backend writes it. */
+  const inText = ({ variants, fallbackUrl, width, height }: ReturnType<typeof processed>) =>
+    `<p><picture><source type="image/avif" srcset="${variants.map((it) => `${it.url} ${it.width}w`).join(", ")}">` +
+    `<img src="${fallbackUrl}" alt="Ảnh trong mô tả" width="${width}" height="${height}"></picture></p>`;
 
   /** A product with a card for each of the pictures below it. */
-  function addPictures(api: FakeApi, media = [SQUARE, WIDE, TALL]): void {
-    api.add(slug, { ...COMPLETE, media, descriptionHtml });
+  function addPictures(api: FakeApi, text = TEXT): void {
+    api.add(slug, { ...COMPLETE, media: [SQUARE, WIDE, TALL], descriptionHtml: inText(text) });
     [SQUARE, WIDE, TALL].forEach((picture, i) =>
       api.add(`${slug}-${i}`, { id: id(50 + i), name: `Thẻ ${i}`, categoryId: COMPLETE.categoryId, media: [picture] }),
     );
   }
 
-  for (const [width, main, text] of [[390, 320, 480], [768, 320, 640], [1440, 480, 640]] as const) {
+  for (const [width, main, text] of [[390, 320, 480], [768, 320, 800], [1440, 480, 800]] as const) {
     test(`at ${width} px the browser asks for the size it needs, once, and never for the old address`, async ({ page, api }) => {
       await page.setViewportSize({ width, height: 900 });
       addPictures(api);
@@ -428,7 +429,8 @@ test.describe("processed pictures", () => {
   }
 
   test("are drawn as wide as the page says", async ({ page, api }) => {
-    addPictures(api);
+    // The one in the description is wider than its column.
+    addPictures(api, processed("rong", 1280, 960));
     await page.goto(`/${slug}`);
     const strip = main(page).getByRole("list", { name: "Các ảnh của sản phẩm" }).getByRole("button");
     /** What `sizes` comes to in this window, and the width of what is seen: the box may be wider than the picture. */
@@ -448,7 +450,7 @@ test.describe("processed pictures", () => {
           }),
         ),
       );
-    for (const width of [320, 390, 640, 641, 768, 900, 901, 1000, 1001, 1150, 1151, 1250, 1251, 1423, 1424, 1920]) {
+    for (const width of [320, 390, 640, 641, 768, 900, 901, 1000, 1001, 1011, 1012, 1150, 1151, 1250, 1251, 1423, 1424, 1920]) {
       await page.setViewportSize({ width, height: 900 });
       for (let i = 0; i < 3; i++) {
         await strip.nth(i).evaluate((button: HTMLButtonElement) => button.click());
@@ -458,6 +460,9 @@ test.describe("processed pictures", () => {
         expect(said, where).toBeGreaterThan(drawn - 2);
         expect(said, where).toBeLessThan(drawn + 16);
       }
+      const [{ said, drawn }] = (await widthsOf("#mo-ta picture img")) as [{ said: number; drawn: number }];
+      expect(said, `the description at ${width} px`).toBeGreaterThan(drawn - 2);
+      expect(said, `the description at ${width} px`).toBeLessThan(drawn + 16);
       for (const { said, drawn } of await widthsOf("#san-pham-lien-quan picture img")) {
         // One number stands for all windows, though the width of a card changes with the columns (lib/picture.ts).
         expect(said, `a card at ${width} px`).toBeGreaterThan(Math.min(drawn, 200) - 2);

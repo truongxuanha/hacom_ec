@@ -1,8 +1,13 @@
 /** A whole tag. A text in one of its attributes may contain "<" and ">". */
 const TAG = /<(\/?)([a-z][a-z0-9]*)(?:"[^"]*"|'[^']*'|[^'">])*>/g;
 
-/** How wide a processed picture is drawn, unless it is smaller itself: about as wide as the column of the text. */
-const PICTURE_SIZES = "(max-width: 767px) 92vw, 620px";
+/**
+ * The width of the column of the text (components/product/ProductView.tsx), measured in a browser. No picture is drawn
+ * wider. One that is smaller itself has no file wider than it is, so the browser cannot take too large a one.
+ */
+const PICTURE_SIZES =
+  "(max-width: 640px) calc(100vw - 60px), (max-width: 900px) calc(100vw - 98px), " +
+  "(max-width: 1011px) calc(100vw - 418px), (max-width: 1423px) calc(68.2vw - 96px), 864px";
 
 /**
  * The HTML of a description, as the backend has cleaned it, with what the browser needs on top: pictures load when they

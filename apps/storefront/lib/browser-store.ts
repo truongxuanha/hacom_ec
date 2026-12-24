@@ -64,7 +64,8 @@ export function createBrowserStore<T>({ key, version, upgrade, parse, idOf, onLo
     isOurs = content?.version === version;
     items = content?.items ?? empty;
     if (content !== null && !isOurs && mayHaveBeenUnseen && before.length > 0) {
-      // A tab with older code has begun a new list, because it could not read this one.
+      // A tab with older code has begun a new list, because it could not read this one. When this tab could not store its
+      // list, the other one may have read what is stored, and something removed there comes back: the safer error.
       write(unique([...before, ...items]));
       return;
     }

@@ -129,7 +129,7 @@ Server kiểm các biến khi khởi động; thiếu hoặc sai thì dừng nga
 
 Đổi trường của một dòng trong `localStorage` thì tăng `version` trong file tương ứng và viết `upgrade` để đọc dữ liệu cũ; không có `upgrade` thì dữ liệu cũ của khách bị bỏ. Phiên bản 1 giữ ảnh là một địa chỉ, phiên bản 2 giữ các cỡ tới 320 px.
 
-Tab còn mở với code cũ thấy phiên bản mới là danh sách trống, và ghi đè khi khách thêm sản phẩm ở đó. Tab có code mới đang mở thì gộp hai danh sách rồi lưu lại; không có tab nào như vậy thì phần bị ghi đè mất.
+Tab còn mở với code cũ thấy phiên bản mới là danh sách trống, và ghi đè khi khách thêm sản phẩm ở đó. Tab có code mới đang mở thì gộp hai danh sách rồi lưu lại: cắt ở 200 sản phẩm, và sản phẩm có ở cả hai thì giữ số lượng của tab có code mới. Không có tab nào như vậy thì phần bị ghi đè mất.
 
 Mỗi danh sách giữ tối đa 200 sản phẩm (`MAX_ITEMS`), mỗi sản phẩm tối đa 9.999 (`MAX_QUANTITY`). `addToBasket` và `toggleSaved` trả về kết quả, và nơi gọi phải báo cho khách:
 

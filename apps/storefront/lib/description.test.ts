@@ -14,9 +14,10 @@ it("loads the pictures of a description when they are needed", () => {
 it("says how wide a processed picture is drawn", () => {
   const source = (sizes: string) => `<source${sizes} type="image/avif" srcset="https://p/160.avif 160w, https://p/300.avif 300w">`;
   const picture = (sizes: string, loading: string) => `<p>a <picture>${source(sizes)}<img${loading} src="https://p/300.jpg" width="300" height="200"></picture></p>`;
-  expect(prepareDescription(picture("", ""))).toBe(
-    picture(' sizes="(max-width: 767px) 92vw, 620px"', ' loading="lazy"'),
-  );
+  const sizes =
+    "(max-width: 640px) calc(100vw - 60px), (max-width: 900px) calc(100vw - 98px), " +
+    "(max-width: 1011px) calc(100vw - 418px), (max-width: 1423px) calc(68.2vw - 96px), 864px";
+  expect(prepareDescription(picture("", ""))).toBe(picture(` sizes="${sizes}"`, ' loading="lazy"'));
 });
 
 it("puts each table into a box that takes the focus and has a name", () => {
