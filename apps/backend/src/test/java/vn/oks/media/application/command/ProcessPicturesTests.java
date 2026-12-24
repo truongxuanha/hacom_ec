@@ -19,6 +19,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.stream.IntStream;
@@ -80,6 +81,9 @@ class ProcessPicturesTests {
 
     @Autowired
     private AnnouncePictures announcePictures;
+
+    @Autowired
+    private AnnounceTogether announceTogether;
 
     @Autowired
     private RetryRejectedPictures retryRejected;
@@ -495,22 +499,96 @@ class ProcessPicturesTests {
         assertThat(data.count("unannounced")).isZero();
     }
 
-    /** More than one event has room for, so there is a next batch to go on with. */
+    /** They are left out of the next batch, which would have them again and again otherwise. */
     @Test
-    void moreFailuresThanOneEventHasRoomForEndTheirPass(CapturedOutput output) {
-        String[] bad = IntStream.range(0, 501)
-                .mapToObj(number -> "https://source.example/bad-" + number)
-                .toArray(String[]::new);
-        finished(bad);
+    void failuresDoNotKeepTheNextBatchWaiting(CapturedOutput output) {
+        Set<String> bad = Set.of(finishedMany("bad", 5));
         clock.advance(Duration.ofSeconds(1));
-        finished(A, B);
-        listener.first(failingFor(Set.of(bad)));
+        String[] good = finishedMany("good", 500);
+        listener.first(failingFor(bad));
 
-        assertTimeoutPreemptively(Duration.ofSeconds(60), () -> processPictures.execute());
+        assertTimeoutPreemptively(Duration.ofSeconds(60), () -> announcePictures.execute());
+
+        assertThat(listener.heard().stream().flatMap(Set::stream)).containsExactlyInAnyOrder(good);
+        assertThat(data.count("unannounced")).isEqualTo(5);
+        assertThat(errors(output)).singleElement().asString().contains("5 pictures");
+    }
+
+    /** Whoever has finished it announces it. Otherwise the pages of a product would be built once for each of its pictures. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void whatBecomesReadyMeanwhileIsLeftToTheOthers(boolean failing) {
+        finished(A, B);
+        register(C);
+        AtomicBoolean told = new AtomicBoolean();
+        listener.first(addresses -> {
+            if (!told.getAndSet(true)) {
+                CompletableFuture.runAsync(() -> queue.finish(queue.claim().orElseThrow(), MediaTestData.asset('a')))
+                        .orTimeout(10, TimeUnit.SECONDS)
+                        .join();
+                if (failing) {
+                    throw new IllegalStateException("only this time");
+                }
+            }
+        });
+
+        announcePictures.execute();
 
         assertThat(listener.heard().stream().flatMap(Set::stream)).containsExactlyInAnyOrder(A, B);
-        assertThat(data.count("unannounced")).isEqualTo(501);
-        assertThat(errors(output)).singleElement().asString().contains("501 ", bad[0]);
+        assertThat(data.count("unannounced")).isOne();
+    }
+
+    /** Several passes would wait for each other, and nothing else would be done meanwhile. */
+    @Test
+    void aListenerThatAlwaysFailsIsNotAskedForEveryPicture(CapturedOutput output) {
+        finishedMany("picture", 100);
+        List<Integer> asked = new ArrayList<>();
+        listener.first(addresses -> {
+            asked.add(addresses.size());
+            throw new IllegalStateException("the listener fails");
+        });
+
+        announcePictures.execute();
+
+        assertThat(asked).hasSize(21).startsWith(100, 1);
+        assertThat(asked.subList(1, 21)).containsOnly(1);
+        assertThat(data.count("unannounced")).isEqualTo(100);
+        assertThat(errors(output)).singleElement().asString().contains("20 pictures", "given up");
+    }
+
+    @Test
+    void picturesThatAlwaysFailAreNotAlwaysTheFirstToBeTried() {
+        Set<String> bad = Set.of(finishedMany("bad", 20));
+        clock.advance(Duration.ofSeconds(1));
+        String[] good = finishedMany("good", 20);
+        listener.first(failingFor(bad));
+        List<Consumer<List<UUID>>> orders = new ArrayList<>(List.of(ids -> {}, Collections::reverse));
+        AnnouncePictures inThisOrder = new AnnouncePictures(
+                queue, announceTogether, ids -> orders.removeFirst().accept(ids));
+
+        // Oldest first: all the bad ones, and then it gives up.
+        inThisOrder.execute();
+        assertThat(listener.heard()).isEmpty();
+
+        inThisOrder.execute();
+        assertThat(listener.heard().stream().flatMap(Set::stream)).containsExactlyInAnyOrder(good);
+        assertThat(data.count("unannounced")).isEqualTo(20);
+    }
+
+    /** By itself the order is another one each time. That the first 20 of 40 are the bad ones is next to impossible. */
+    @Test
+    void theGoodOnesBehindManyBadOnesAreAnnounced() {
+        Set<String> bad = Set.of(finishedMany("bad", 20));
+        clock.advance(Duration.ofSeconds(1));
+        String[] good = finishedMany("good", 20);
+        listener.first(failingFor(bad));
+
+        for (int pass = 0; pass < 3; pass++) {
+            announcePictures.execute();
+        }
+
+        assertThat(listener.heard().stream().flatMap(Set::stream)).containsExactlyInAnyOrder(good);
+        assertThat(data.count("unannounced")).isEqualTo(20);
     }
 
     /** It announces one of them after the first has failed with all of them, and before that one gets to it. */
@@ -739,6 +817,15 @@ class ProcessPicturesTests {
         for (int i = 0; i < urls.length; i++) {
             queue.finish(queue.claim().orElseThrow(), MediaTestData.asset('a'));
         }
+    }
+
+    /** @return their addresses */
+    private String[] finishedMany(String name, int pictures) {
+        String[] urls = IntStream.range(0, pictures)
+                .mapToObj(number -> "https://source.example/" + name + "-" + number)
+                .toArray(String[]::new);
+        finished(urls);
+        return urls;
     }
 
     private static Consumer<Set<String>> failingFor(Set<String> bad) {
