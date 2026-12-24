@@ -56,6 +56,23 @@ class DeliveryHttpConfigurationTests {
                 .run(context -> assertThat(context.getBean(EdgeCache.class)).isInstanceOf(CloudflareEdgeCache.class));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"0s", "-1s"})
+    void aWarmUpWithoutTimeStopsTheStart(String limit) {
+        prod.withPropertyValues(ORIGINS, "OKS_REVALIDATE_KEY=" + KEY, "oks.delivery.warm-up-limit=" + limit)
+                .run(context -> assertThat(context)
+                        .hasFailed()
+                        .getFailure()
+                        .hasStackTraceContaining("oks.delivery.warm-up-limit must be positive"));
+    }
+
+    @Test
+    void theWarmUpHasThirtySecondsUnlessToldOtherwise() {
+        local.run(
+                context -> assertThat(context.getBean(DeliveryProperties.class).warmUpLimit())
+                        .hasSeconds(30));
+    }
+
     @Test
     void outsideProdNothingIsNeeded() {
         local.run(context -> {

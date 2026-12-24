@@ -1,8 +1,10 @@
 package vn.oks.delivery.adapter.out.http;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -17,24 +19,30 @@ final class HttpStorefronts implements Storefronts {
 
     private static final String KEY_HEADER = "X-OKS-Revalidate-Key";
     private static final int REVALIDATED = 204;
+    private static final int SERVER_ERROR = 500;
 
     /** The page, the redirect of a former slug, and the page that is gone: each is rendered and cached. */
     private static final Set<Integer> WARM = Set.of(200, 308, 404);
 
-    /** Unanswered requests in a row after which an instance is left alone: every further one would take the full timeout. */
-    private static final int MAX_UNANSWERED = 3;
+    /** Requests in a row without an answer or with a 5xx, after which an instance is left alone: it is not well. */
+    private static final int MAX_FAILURES = 3;
 
     private static final Logger log = LoggerFactory.getLogger(HttpStorefronts.class);
 
     private final List<SiteAddress> instances;
     private final String key;
     private final RestClient http;
+    private final Duration warmUpLimit;
 
-    /** @param instances may be empty, and then the key is of no use */
-    HttpStorefronts(List<SiteAddress> instances, String key, RestClient http) {
+    /**
+     * @param instances may be empty, and then the key is of no use
+     * @param warmUpLimit for each instance; the request that is under way when it is over is still waited for
+     */
+    HttpStorefronts(List<SiteAddress> instances, String key, RestClient http, Duration warmUpLimit) {
         this.instances = List.copyOf(instances);
         this.key = key;
         this.http = http;
+        this.warmUpLimit = warmUpLimit;
     }
 
     @Override
@@ -78,39 +86,50 @@ final class HttpStorefronts implements Storefronts {
     }
 
     private void warmUp(SiteAddress instance, List<String> slugs) {
+        long start = System.nanoTime();
+        int asked = 0;
         int warm = 0;
-        int unanswered = 0;
-        String firstFailure = "";
+        int failuresInARow = 0;
+        String reason = "";
         for (String slug : slugs) {
+            if (System.nanoTime() - start >= warmUpLimit.toNanos()) {
+                reason = reason.isEmpty() ? "oks.delivery.warm-up-limit of " + warmUpLimit + " is over" : reason;
+                break;
+            }
+            asked++;
             String failure = "";
+            boolean serverFailed;
             try {
-                Integer status = http.get()
+                int status = Objects.requireNonNull(http.get()
                         .uri(instance.page(slug))
-                        .exchange((request, response) -> OutgoingHttp.status(response));
-                unanswered = 0;
-                if (status != null && WARM.contains(status)) {
+                        .exchange((request, response) -> OutgoingHttp.status(response)));
+                serverFailed = status >= SERVER_ERROR;
+                if (WARM.contains(status)) {
                     warm++;
                 } else {
                     failure = "status " + status;
                 }
             } catch (RestClientException e) {
-                unanswered++;
+                serverFailed = true;
                 failure = OutgoingHttp.reason(e);
             }
-            if (firstFailure.isEmpty() && !failure.isEmpty()) {
-                firstFailure = "/" + slug + ": " + failure;
+            if (reason.isEmpty() && !failure.isEmpty()) {
+                reason = "/" + slug + ": " + failure;
             }
-            if (unanswered == MAX_UNANSWERED) {
+            failuresInARow = serverFailed ? failuresInARow + 1 : 0;
+            if (failuresInARow == MAX_FAILURES) {
                 break;
             }
         }
         if (warm < slugs.size()) {
             log.warn(
-                    "{} of {} pages were not warmed up on {}; their next visitors wait for them. First: {}",
+                    "{} of {} pages were not warmed up on {}, and {} of them were not requested; their next visitors wait"
+                            + " for them. First reason: {}",
                     slugs.size() - warm,
                     slugs.size(),
                     instance,
-                    firstFailure);
+                    slugs.size() - asked,
+                    reason);
         }
     }
 }

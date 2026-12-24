@@ -17,6 +17,7 @@ import vn.oks.platform.security.Secrets;
  * @param publicBaseUrl the address visitors use, under which Cloudflare has cached the pages
  * @param connectTimeout for the storefront and Cloudflare
  * @param readTimeout for a whole answer of the storefront or Cloudflare
+ * @param warmUpLimit how long one instance is asked for pages in one job; none is started after that
  */
 @ConfigurationProperties("oks.delivery")
 public record DeliveryProperties(
@@ -25,7 +26,8 @@ public record DeliveryProperties(
         @DefaultValue("") String publicBaseUrl,
         @DefaultValue Cloudflare cloudflare,
         @DefaultValue("2s") Duration connectTimeout,
-        @DefaultValue("10s") Duration readTimeout) {
+        @DefaultValue("10s") Duration readTimeout,
+        @DefaultValue("30s") Duration warmUpLimit) {
 
     /**
      * Without a zone and a token nothing is purged.
@@ -52,6 +54,7 @@ public record DeliveryProperties(
         return "DeliveryProperties[storefrontOrigins=" + storefrontOrigins.size() + ", revalidateKey="
                 + Secrets.masked(revalidateKey) + ", publicBaseUrl=" + Secrets.masked(publicBaseUrl) + ", cloudflare="
                 + cloudflare
-                + ", connectTimeout=" + connectTimeout + ", readTimeout=" + readTimeout + "]";
+                + ", connectTimeout=" + connectTimeout + ", readTimeout=" + readTimeout + ", warmUpLimit="
+                + warmUpLimit + "]";
     }
 }

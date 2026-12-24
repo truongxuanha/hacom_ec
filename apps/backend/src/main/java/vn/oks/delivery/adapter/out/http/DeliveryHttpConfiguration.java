@@ -29,6 +29,7 @@ class DeliveryHttpConfiguration {
 
     private static final String ORIGINS = "oks.delivery.storefront-origins (OKS_STOREFRONT_ORIGINS)";
     private static final String KEY = "oks.delivery.revalidate-key (OKS_REVALIDATE_KEY)";
+    private static final String WARM_UP_LIMIT = "oks.delivery.warm-up-limit";
     private static final String BASE_URL = "oks.delivery.public-base-url (OKS_PUBLIC_BASE_URL)";
     private static final String ZONE = "oks.delivery.cloudflare.zone-id (CLOUDFLARE_ZONE_ID)";
     private static final String TOKEN = "oks.delivery.cloudflare.api-token (CLOUDFLARE_API_TOKEN)";
@@ -48,7 +49,8 @@ class DeliveryHttpConfiguration {
         require(!prod || !instances.isEmpty(), ORIGINS + " must be set in prod");
         require(instances.isEmpty() || !key.isEmpty(), KEY + " must be set when there is a storefront");
         require(key.isEmpty() || Secrets.isUsableKey(key), KEY + " must " + Secrets.KEY_RULE);
-        return new HttpStorefronts(instances, key, client(properties));
+        require(properties.warmUpLimit().isPositive(), WARM_UP_LIMIT + " must be positive");
+        return new HttpStorefronts(instances, key, client(properties), properties.warmUpLimit());
     }
 
     @Bean

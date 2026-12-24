@@ -15,6 +15,9 @@ public interface Storefronts {
      */
     void revalidate(List<String> tags);
 
-    /** Requests the page of each slug from every instance. Pages that fail are logged: the next visitor renders them. */
+    /**
+     * Requests the pages from every instance, for a limited time and as long as it answers. Pages that fail or are left out
+     * are logged: the next visitor renders them.
+     */
     void warmUp(List<String> slugs);
 }

@@ -117,6 +117,9 @@ oks:
     revalidate-key: ${OKS_REVALIDATE_KEY:}
     # The address of the site for its visitors, https://example.com. Needed with Cloudflare, which purges by full URL.
     public-base-url: ${OKS_PUBLIC_BASE_URL:}
+    # How long one instance is asked for refreshed pages in one job; the purge of Cloudflare waits for all instances. The
+    # pages that are left are rendered for their next visitor.
+    warm-up-limit: 30s
     cloudflare:
       # Both or none. The token needs the permission Cache Purge for this one zone, and no other.
       zone-id: ${CLOUDFLARE_ZONE_ID:}

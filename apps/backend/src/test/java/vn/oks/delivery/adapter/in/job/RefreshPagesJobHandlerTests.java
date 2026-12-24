@@ -207,6 +207,52 @@ class RefreshPagesJobHandlerTests {
         assertThat(output).containsOnlyOnce("WARN").contains("20 of 20 pages");
     }
 
+    /** An error page can take as long as a page; with 98 of them the edge would keep the old pages for minutes. */
+    @Test
+    void anInstanceThatAnswersWithErrorsIsNotAskedForEveryPage(CapturedOutput output) {
+        one.behave(request -> request.path().equals("/internal/revalidate") ? Answer.status(204) : slow(500));
+
+        withCloudflare(handler -> handler.handle(pages(98)));
+
+        assertThat(pagesAskedOf("one")).isEqualTo(3);
+        assertThat(pagesAskedOf("two")).isEqualTo(98);
+        assertThat(journal).last().extracting(Request::line).isEqualTo(PURGE);
+        assertThat(output)
+                .containsOnlyOnce("WARN")
+                .contains("98 of 98 pages")
+                .contains("95 of them were not requested")
+                .contains("status 500");
+    }
+
+    @Test
+    void aPageThatIsThereBetweenTheErrorsKeepsTheWarmUpGoing() {
+        one.behave(request -> Answer.status(
+                request.path().equals("/internal/revalidate")
+                        ? 204
+                        : request.path().endsWith("2") ? 200 : 500));
+
+        withCloudflare(handler -> handler.handle(pages(5)));
+
+        assertThat(pagesAskedOf("one")).isEqualTo(5);
+    }
+
+    /** Pages that come slowly are no failure, so only the clock can end this. Each instance has the time to itself. */
+    @Test
+    void slowPagesAreWarmedUpForALimitedTimeOnEachInstance(CapturedOutput output) {
+        Behaviour slow = request -> request.path().equals("/internal/revalidate") ? Answer.status(204) : slow(200);
+        one.behave(slow);
+        two.behave(slow);
+
+        withCloudflare(handler -> handler.handle(pages(98)), "oks.delivery.warm-up-limit=1s");
+
+        // At 100 ms a page and with none started after the limit, there is time for ten.
+        assertThat(pagesAskedOf("one")).isBetween(1L, 10L);
+        assertThat(pagesAskedOf("two")).isBetween(1L, 10L);
+        assertThat(journal).last().extracting(Request::line).isEqualTo(PURGE);
+        assertThat(output).contains("of 98 pages").contains(one.origin()).contains(two.origin());
+        assertThat(output).contains("oks.delivery.warm-up-limit");
+    }
+
     @Test
     void aPurgeNamesAtMost100Addresses() {
         withCloudflare(handler -> handler.handle(pages(250)));
@@ -309,17 +355,30 @@ class RefreshPagesJobHandlerTests {
         assertThat(report.toString()).doesNotContain(KEY).doesNotContain(TOKEN).doesNotContain("echo");
     }
 
+    private static Answer slow(int status) throws InterruptedException {
+        Thread.sleep(100);
+        return Answer.status(status);
+    }
+
+    private long pagesAskedOf(String server) {
+        return journal.stream()
+                .filter(request -> request.line().startsWith(server + " GET"))
+                .count();
+    }
+
     private static RefreshPagesJob pages(int count) {
         return new RefreshPagesJob(
                 List.of("product:1"),
                 IntStream.range(0, count).mapToObj(i -> "page-" + i).toList());
     }
 
-    private void withCloudflare(Consumer<RefreshPagesJobHandler> test) {
+    private void withCloudflare(Consumer<RefreshPagesJobHandler> test, String... more) {
         run(
-                Stream.concat(
-                                Stream.of(storefronts(), "oks.delivery.revalidate-key=" + KEY),
-                                cloudflareSettings().stream())
+                Stream.of(
+                                List.of(storefronts(), "oks.delivery.revalidate-key=" + KEY),
+                                cloudflareSettings(),
+                                List.of(more))
+                        .flatMap(List::stream)
                         .toList(),
                 test);
     }
