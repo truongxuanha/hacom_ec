@@ -16,6 +16,12 @@ updates:
       interval: weekly
     commit-message:
       prefix: "build(deps)"
+    # One pull request for packages that only work in matching versions: react-dom refuses to run with another react.
+    groups:
+      react:
+        patterns: ["react", "react-dom", "@types/react", "@types/react-dom"]
+      next:
+        patterns: ["next", "eslint-config-next"]
     ignore:
       # openapi-typescript 7 generates through the TypeScript compiler API and declares typescript ^5 as a peer: a new
       # major of typescript breaks the generation. Move it together with a new major of openapi-typescript, by hand.
