@@ -1,0 +1,198 @@
+import { describe, expect, it } from "vitest";
+import type { Product } from "./api";
+import { productMetadata, structuredData } from "./seo";
+
+const SITE = "https://www.oks.com.vn";
+
+const BARE: Product = {
+  id: "0197f3a0-0000-7abc-8def-000000000001",
+  slug: "passbox",
+  name: "Passbox phòng sạch",
+  brand: null,
+  breadcrumb: [],
+  descriptionHtml: null,
+  documents: [],
+  media: [],
+  primaryCategoryId: null,
+  seoDescription: null,
+  seoTitle: null,
+  specifications: [],
+  summary: null,
+  variants: [{ id: "0197f3a0-0000-7abd-8def-000000000001", name: null, price: null, sku: null }],
+};
+
+const variant = (part: Partial<Product["variants"][number]>) => ({ ...BARE.variants[0]!, ...part });
+const metadata = (part: Partial<Product> = {}) => productMetadata({ ...BARE, ...part }, SITE);
+const descriptionOf = (part: Partial<Product>) => metadata(part).description;
+
+function read(part: Partial<Product> = {}) {
+  const [product, breadcrumb] = JSON.parse(structuredData({ ...BARE, ...part }, SITE)) as Record<string, unknown>[];
+  return { product: product!, breadcrumb: breadcrumb! };
+}
+
+describe("the title", () => {
+  it("is the one for search engines, without an addition", () => {
+    expect(metadata({ seoTitle: "Passbox | OKS" }).title).toBe("Passbox | OKS");
+  });
+
+  it.each([null, "", "  "])("is the name of the product when that is %j", (seoTitle) => {
+    expect(metadata({ seoTitle }).title).toBe("Passbox phòng sạch");
+  });
+});
+
+describe("the description", () => {
+  const all = { seoDescription: "Cho Google", summary: "Tóm tắt", descriptionHtml: "<p>Mô tả</p>" };
+
+  it("is the one for search engines, then the summary, then the description of the product", () => {
+    expect(descriptionOf(all)).toBe("Cho Google");
+    expect(descriptionOf({ ...all, seoDescription: null })).toBe("Tóm tắt");
+    expect(descriptionOf({ ...all, seoDescription: " ", summary: "" })).toBe("Mô tả");
+  });
+
+  it.each([null, "", '<p><img src="https://cdn.example/a.jpg"></p>'])("is left out when all there is is %j", (html) => {
+    const { description, openGraph } = metadata({ descriptionHtml: html });
+    expect(description).toBeUndefined();
+    expect(openGraph?.description).toBeUndefined();
+    expect(read({ descriptionHtml: html }).product).not.toHaveProperty("description");
+  });
+
+  it("has the lines of a summary in one", () => {
+    expect(descriptionOf({ summary: "Dòng một.\nDòng hai." })).toBe("Dòng một. Dòng hai.");
+  });
+
+  it("is not cut when somebody wrote it for this purpose", () => {
+    const long = "từ ".repeat(100).trim();
+    expect(descriptionOf({ seoDescription: long })).toBe(long);
+    expect(descriptionOf({ summary: long })).toBe(long);
+  });
+
+  describe("taken from the description of the product", () => {
+    const cut = (text: string) => descriptionOf({ descriptionHtml: `<p>${text}</p>` });
+
+    it("has 160 characters at most", () => {
+      expect(cut("a".repeat(160))).toBe("a".repeat(160));
+      expect(cut(`${"a".repeat(79)} ${"b".repeat(80)}`)).toHaveLength(160);
+    });
+
+    it("ends with a whole word", () => {
+      expect(cut(`${"a".repeat(150)} ${"b".repeat(20)}`)).toBe("a".repeat(150));
+      expect(cut(`${"a".repeat(160)} b`)).toBe("a".repeat(160));
+    });
+
+    it("cuts a word only when it is longer than that itself", () => {
+      expect(cut("a".repeat(170))).toBe("a".repeat(160));
+    });
+
+    it("never ends inside a character", () => {
+      // Decomposed: a letter and two marks. And one that is two UTF-16 units.
+      for (const character of ["ệ".normalize("NFD"), "😀"]) {
+        expect(cut(character.repeat(170))).toBe(character.repeat(160));
+      }
+    });
+  });
+});
+
+describe("the address", () => {
+  it("is absolute, of the site and with the current slug", () => {
+    expect(metadata().alternates?.canonical).toBe("https://www.oks.com.vn/passbox");
+    expect(metadata().openGraph?.url).toBe("https://www.oks.com.vn/passbox");
+    expect(read().product.url).toBe("https://www.oks.com.vn/passbox");
+  });
+});
+
+describe("Open Graph", () => {
+  it("has what a shared link shows", () => {
+    const part = {
+      seoTitle: "Tiêu đề",
+      summary: "Tóm tắt",
+      media: [
+        { url: "https://cdn.example/a.jpg", alt: "Mặt trước", width: 800, height: 600 },
+        { url: "https://cdn.example/b.jpg", alt: null, width: null, height: null },
+      ],
+    };
+    expect(metadata(part).openGraph).toEqual({
+      type: "website",
+      siteName: "OKS Việt Nam",
+      locale: "vi_VN",
+      title: "Tiêu đề",
+      description: "Tóm tắt",
+      url: "https://www.oks.com.vn/passbox",
+      images: [{ url: "https://cdn.example/a.jpg", alt: "Mặt trước", width: 800, height: 600 }],
+    });
+  });
+
+  it("does without the size of the picture, and names it after the product when it has no text", () => {
+    const media = [{ url: "https://cdn.example/b.jpg", alt: null, width: null, height: null }];
+    expect(metadata({ media }).openGraph?.images).toEqual([
+      { url: "https://cdn.example/b.jpg", alt: "Passbox phòng sạch" },
+    ]);
+  });
+
+  it("has no picture when the product has none", () => {
+    expect(metadata().openGraph?.images).toEqual([]);
+  });
+});
+
+describe("the structured data", () => {
+  it("of a product with everything", () => {
+    const { product, breadcrumb } = read({
+      brand: { id: "b", name: "Airtech" },
+      summary: "Tóm tắt",
+      media: [
+        { url: "https://cdn.example/a.jpg", alt: null, width: null, height: null },
+        { url: "https://cdn.example/b.jpg", alt: null, width: null, height: null },
+      ],
+      breadcrumb: [{ id: "c", name: "Phòng sạch", slug: "phong-sach" }],
+      variants: [variant({ sku: "PB-01", price: { amount: "1250000.50", currency: "VND" } })],
+    });
+    expect(product).toEqual({
+      "@context": "https://schema.org",
+      "@type": "Product",
+      name: "Passbox phòng sạch",
+      url: "https://www.oks.com.vn/passbox",
+      description: "Tóm tắt",
+      image: ["https://cdn.example/a.jpg", "https://cdn.example/b.jpg"],
+      sku: "PB-01",
+      brand: { "@type": "Brand", name: "Airtech" },
+      offers: {
+        "@type": "Offer",
+        url: "https://www.oks.com.vn/passbox",
+        price: "1250000.50",
+        priceCurrency: "VND",
+      },
+    });
+    expect(breadcrumb).toEqual({
+      "@context": "https://schema.org",
+      "@type": "BreadcrumbList",
+      itemListElement: [
+        { "@type": "ListItem", position: 1, name: "Trang chủ", item: "https://www.oks.com.vn/" },
+        { "@type": "ListItem", position: 2, name: "Sản phẩm", item: "https://www.oks.com.vn/collections/all" },
+        { "@type": "ListItem", position: 3, name: "Phòng sạch", item: "https://www.oks.com.vn/phong-sach" },
+        { "@type": "ListItem", position: 4, name: "Passbox phòng sạch", item: "https://www.oks.com.vn/passbox" },
+      ],
+    });
+  });
+
+  it("of a product that only has a name leaves everything else out", () => {
+    const { product, breadcrumb } = read();
+    expect(Object.keys(product)).toEqual(["@context", "@type", "name", "url"]);
+    expect(breadcrumb.itemListElement).toHaveLength(3);
+  });
+
+  it("offers what the page shows: a price of another variant is not mentioned", () => {
+    const hidden = variant({ sku: "A" });
+    const text = structuredData(
+      { ...BARE, variants: [hidden, variant({ sku: "B", price: { amount: "777000", currency: "VND" } })] },
+      SITE,
+    );
+    expect(text).not.toContain("offers");
+    expect(text).not.toContain("777000");
+  });
+
+  it("cannot end its script element, and stays what it was", () => {
+    const name = "A</script><script>alert(1)</script><!--\u2028\u2029&";
+    const text = structuredData({ ...BARE, name }, SITE);
+    expect(text).not.toMatch(/[<\u2028\u2029]/);
+    expect(read({ name }).product.name).toBe(name);
+  });
+});

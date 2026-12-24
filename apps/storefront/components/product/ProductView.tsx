@@ -9,7 +9,7 @@ import { Panel } from "@/components/ui/Panel";
 import type { Product, ProductCard as Card } from "@/lib/api";
 import { PHONE } from "@/lib/contact";
 import { prepareDescription } from "@/lib/description";
-import { PRODUCTS_LINK } from "@/lib/navigation";
+import { breadcrumbOf } from "@/lib/navigation";
 import { formatPrice } from "@/lib/price";
 import { CopySku } from "./CopySku";
 import { Gallery } from "./Gallery";
@@ -41,17 +41,15 @@ export function ProductView({ product, related }: { product: Product; related: r
 }
 
 function Breadcrumb({ product }: { product: Product }) {
-  const links = [
-    { name: "Trang chủ", href: "/", className: "" },
-    { ...PRODUCTS_LINK, className: "" },
-    // There is no room for them on a phone.
-    ...product.breadcrumb.map(({ name, slug }) => ({ name, href: `/${slug}`, className: "max-sm:hidden" })),
-  ];
   return (
     <nav className="my-5 text-12 text-meta max-sm:my-[13px]" aria-label="Đường dẫn">
       <ol className="flex flex-wrap items-center gap-x-[7px] max-sm:gap-x-[5px]">
-        {links.map(({ name, href, className }) => (
-          <li key={href} className={`flex max-w-full flex-none items-center gap-[7px] max-sm:gap-[5px] ${className}`}>
+        {breadcrumbOf(product).map(({ name, href }, i) => (
+          <li
+            key={href}
+            // On a phone there is no room for the categories.
+            className={`flex max-w-full flex-none items-center gap-[7px] max-sm:gap-[5px] ${i > 1 ? "max-sm:hidden" : ""}`}
+          >
             <Link className="truncate text-brand" href={href} prefetch={false}>
               {name}
             </Link>

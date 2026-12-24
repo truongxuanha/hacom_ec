@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { CATEGORIES, COLUMNS, MAIN_LINKS, SUPPLIERS } from "./navigation";
+import { breadcrumbOf, CATEGORIES, COLUMNS, MAIN_LINKS, SUPPLIERS } from "./navigation";
 
 const read = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
 const addresses = (path: string) =>
@@ -42,4 +42,18 @@ it("every other link leads to a page of the current site", () => {
   // In no sitemap, but on every page: docs/baseline/README.md.
   const known = new Set([...inventory, "/collections/all"]);
   expect(hrefs.filter((href) => !known.has(href))).toEqual([]);
+});
+
+it("the way to a product leads over all products and then its categories", () => {
+  const breadcrumb = [
+    { id: "1", name: "Phòng sạch", slug: "phong-sach" },
+    { id: "2", name: "Quần áo", slug: "quan-ao" },
+  ];
+  expect(breadcrumbOf({ breadcrumb })).toEqual([
+    { name: "Trang chủ", href: "/" },
+    { name: "Sản phẩm", href: "/collections/all" },
+    { name: "Phòng sạch", href: "/phong-sach" },
+    { name: "Quần áo", href: "/quan-ao" },
+  ]);
+  expect(breadcrumbOf({ breadcrumb: [] })).toHaveLength(2);
 });

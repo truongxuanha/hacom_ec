@@ -1,0 +1,99 @@
+import type { Metadata } from "next";
+import type { Product } from "./api";
+import { textOf } from "./description";
+import { breadcrumbOf } from "./navigation";
+
+/** About as much as a search engine shows. */
+const DESCRIPTION_LENGTH = 160;
+
+const CHARACTERS = new Intl.Segmenter("vi");
+
+/** What the head of a product page says (spec, section 8.4). */
+export function productMetadata(product: Product, siteUrl: string): Metadata {
+  const title = oneLine(product.seoTitle) || product.name;
+  const description = descriptionOf(product);
+  const url = addressOf(product, siteUrl);
+  const [picture] = product.media;
+  return {
+    title,
+    description,
+    alternates: { canonical: url },
+    openGraph: {
+      // "product" is no type that Next.js knows: it would throw.
+      type: "website",
+      siteName: "OKS Việt Nam",
+      locale: "vi_VN",
+      title,
+      description,
+      url,
+      images: picture
+        ? [
+            {
+              url: picture.url,
+              alt: picture.alt ?? product.name,
+              ...(picture.width && picture.height ? { width: picture.width, height: picture.height } : {}),
+            },
+          ]
+        : [],
+    },
+  };
+}
+
+/**
+ * The product and the way to it, as schema.org describes them, for a script element. It says no more than the page
+ * shows: there is an offer only with a price, and the first variant stands for the product.
+ */
+export function structuredData(product: Product, siteUrl: string): string {
+  const url = addressOf(product, siteUrl);
+  const variant = product.variants[0];
+  const price = variant?.price;
+  const way = [...breadcrumbOf(product), { name: product.name, href: `/${product.slug}` }];
+  // JSON leaves out what is undefined.
+  const data = [
+    {
+      "@context": "https://schema.org",
+      "@type": "Product",
+      name: product.name,
+      url,
+      description: descriptionOf(product),
+      image: product.media.length > 0 ? product.media.map((picture) => picture.url) : undefined,
+      sku: variant?.sku ?? undefined,
+      brand: product.brand ? { "@type": "Brand", name: product.brand.name } : undefined,
+      offers: price ? { "@type": "Offer", url, price: price.amount, priceCurrency: price.currency } : undefined,
+    },
+    {
+      "@context": "https://schema.org",
+      "@type": "BreadcrumbList",
+      itemListElement: way.map(({ name, href }, i) => ({
+        "@type": "ListItem",
+        position: i + 1,
+        name,
+        item: `${siteUrl}${href}`,
+      })),
+    },
+  ];
+  // "</script>" in a name would end the element. JavaScript once took the other two for the end of a line.
+  return JSON.stringify(data).replace(
+    /[<\u2028\u2029]/g,
+    (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+}
+
+const addressOf = (product: Product, siteUrl: string) => `${siteUrl}/${product.slug}`;
+
+const oneLine = (text: string | null) => (text ?? "").replace(/\s+/g, " ").trim();
+
+function descriptionOf({ seoDescription, summary, descriptionHtml }: Product): string | undefined {
+  return oneLine(seoDescription) || oneLine(summary) || beginningOf(textOf(descriptionHtml ?? "")) || undefined;
+}
+
+/** As many whole words as fit. A character may be several code units, as in decomposed Vietnamese. */
+function beginningOf(text: string): string {
+  let count = 0;
+  for (const { index } of CHARACTERS.segment(text)) {
+    if (count++ < DESCRIPTION_LENGTH) continue;
+    const space = text.lastIndexOf(" ", index);
+    return text.slice(0, space > 0 ? space : index);
+  }
+  return text;
+}

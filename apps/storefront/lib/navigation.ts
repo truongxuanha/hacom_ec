@@ -113,11 +113,19 @@ export const CATEGORIES: readonly CategoryGroup[] = [
   },
 ];
 
+const HOME_LINK: NavigationLink = { name: "Trang chủ", href: "/" };
 export const PRODUCTS_LINK: NavigationLink = { name: "Sản phẩm", href: "/collections/all" };
+
+/** The way to a product, without the product itself: on the page and for search engines. */
+export function breadcrumbOf(product: {
+  breadcrumb: readonly { name: string; slug: string }[];
+}): readonly NavigationLink[] {
+  return [HOME_LINK, PRODUCTS_LINK, ...product.breadcrumb.map(({ name, slug }) => ({ name, href: `/${slug}` }))];
+}
 
 /** The bar below the header. */
 export const MAIN_LINKS: readonly NavigationLink[] = [
-  { name: "Trang chủ", href: "/" },
+  HOME_LINK,
   PRODUCTS_LINK,
   { name: "Dịch vụ", href: "/dich-vu-ky-thuat-co-dien" },
   { name: "Catalogue kỹ thuật", href: "/thong-so-ky-thuat-catalogue-tu-nha-san-xuat" },

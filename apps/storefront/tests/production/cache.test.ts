@@ -9,6 +9,9 @@ const CATEGORY = id(900);
 const INTERNAL_KEY = "internal-key-of-the-test-0123456789";
 const REVALIDATE_KEY = "revalidate-key-of-the-test-0123456789";
 
+/** SITE_URL is read when the server runs: a build made with another address must not remember it. */
+const ADDRESS_OF_BUILD = "http://address-of-the-build.example";
+
 const api = new FakeApi();
 let settings: Record<string, string>;
 let site: Running;
@@ -26,7 +29,7 @@ beforeAll(async () => {
   };
   // The first build has no setting at all, the second every one: neither needs them, neither may give them away.
   await build({});
-  await build(settings, { incompletePage: 1 });
+  await build({ ...settings, SITE_URL: ADDRESS_OF_BUILD }, { incompletePage: 1 });
   expect(api.takeRequests()).toEqual([]);
   site = await start(settings);
 });
@@ -208,6 +211,75 @@ describe("not found", () => {
     // builds it. When this fails because the text is there, the limitation is gone: use the test above for both.
     expect(withoutScripts(html)).not.toContain("tel:0912371688");
     expect(html).toContain("tel:0912371688");
+  });
+
+  it("names no address that would be the right one", async () => {
+    for (const path of [`/${slug}`, "/not/a/page"]) {
+      const html = await (await get(path)).text();
+      expect(html).not.toContain('rel="canonical"');
+      expect(html).not.toContain("application/ld+json");
+    }
+  });
+});
+
+describe("what search engines read", () => {
+  const headOf = (html: string) => html.slice(0, html.indexOf("</head>"));
+  const structuredDataOf = (html: string) => {
+    const [, text = "[]"] = /<script type="application\/ld\+json">(.*?)<\/script>/s.exec(html) ?? [];
+    return JSON.parse(text) as Record<string, unknown>[];
+  };
+
+  it("is in the HTML of the server, on the first visit and from the cache, whatever the query", async () => {
+    api.add(slug, {
+      id: id(count),
+      name: 'Van </script> 1/2"',
+      categoryId: null,
+      summary: "Tóm tắt",
+      media: [{ url: "https://cdn.example/van.jpg?v=1&w=2", alt: null, width: null, height: null }],
+      variants: [{ id: id(800), name: null, price: { amount: "1250000", currency: "VND" }, sku: "VAN-1" }],
+    });
+    const address = `http://localhost:3000/${slug}`;
+    for (const query of ["?utm_source=zalo", "", "?q=1"]) {
+      const html = await (await get(`/${slug}${query}`)).text();
+      const head = headOf(html);
+      expect(head).toContain("<title>Van &lt;/script&gt; 1/2&quot;</title>");
+      expect(head).toContain('<meta name="description" content="Tóm tắt"/>');
+      expect(head.match(/<link rel="canonical"[^>]*>/g)).toEqual([`<link rel="canonical" href="${address}"/>`]);
+      for (const [property, content] of [
+        ["type", "website"],
+        ["title", "Van &lt;/script&gt; 1/2&quot;"],
+        ["description", "Tóm tắt"],
+        ["url", address],
+        ["site_name", "OKS Việt Nam"],
+        ["locale", "vi_VN"],
+        ["image", "https://cdn.example/van.jpg?v=1&amp;w=2"],
+      ]) {
+        expect(head).toContain(`<meta property="og:${property}" content="${content}"/>`);
+      }
+      const [product, breadcrumb] = structuredDataOf(html);
+      expect(product).toMatchObject({ name: 'Van </script> 1/2"', url: address, offers: { price: "1250000" } });
+      expect(breadcrumb).toMatchObject({ "@type": "BreadcrumbList" });
+    }
+  });
+
+  it("leaves out what a product does not have", async () => {
+    api.add(slug, { id: id(count), name: "Name", categoryId: null });
+    const html = await (await get(`/${slug}`)).text();
+    const head = headOf(html);
+    expect(head).toContain("<title>Name</title>");
+    expect(head).toContain('rel="canonical"');
+    expect(head).not.toMatch(/name="description"|og:description|og:image|twitter:image/);
+    expect(Object.keys(structuredDataOf(html)[0]!)).toEqual(["@context", "@type", "name", "url"]);
+  });
+
+  it("keeps nothing of the address the build was made with", () => {
+    const files = readdirSync(join(COPY, ".next"), { recursive: true, encoding: "utf8" }).filter((file) =>
+      statSync(join(COPY, ".next", file)).isFile(),
+    );
+    expect(files.length).toBeGreaterThan(50);
+    expect(
+      files.filter((file) => readFileSync(join(COPY, ".next", file), "utf8").includes(ADDRESS_OF_BUILD)),
+    ).toEqual([]);
   });
 });
 

@@ -69,6 +69,7 @@ Server kiểm các biến khi khởi động; thiếu hoặc sai thì dừng nga
 | `lib/api.ts` | Nơi duy nhất gọi backend. Mỗi câu trả lời được giữ tối đa 1 giờ, gắn tag |
 | `lib/backend-fetch.ts` | Giới hạn 5 giây cho mỗi request tới backend, kể cả phần thân. `instrumentation.ts` đặt nó bên dưới `fetch` của Next.js |
 | `lib/page-cache.ts` | Nơi Next.js giữ trang và câu trả lời của backend (`cacheHandler`) |
+| `lib/seo.ts` | Thẻ trong `<head>` và JSON-LD của trang sản phẩm, xem mục SEO |
 | `lib/tags.ts`, `lib/slug.ts` | Dạng của tag và slug, giống luật ở backend |
 | `lib/env.ts` | Biến môi trường, chỉ dùng ở server |
 | `app/internal/revalidate` | Backend gọi sau khi dữ liệu đổi, để bỏ cache theo tag |
@@ -97,6 +98,18 @@ Cache nằm trong bộ nhớ (tối đa 256 MB mỗi instance), không ghi ra đ
 - **Khi tag hết hạn** (`POST /internal/revalidate`): trang và câu trả lời có tag đó bị bỏ, kể cả khi chúng được đọc trước thay đổi mà lưu sau. Request đang chờ backend có tag đó được gửi lại, vẫn trong 5 giây ban đầu. Nếu trang liên quan đang được làm mới, câu trả lời `204` chờ việc đó xong, tối đa 8 giây; quá thì trả `503` để worker gửi lại.
 - Dùng `expireTags` của `lib/page-cache.ts`, không dùng `revalidateTag` của Next.js: hàm đó không chờ như trên.
 - Next.js tự nạp `lib/page-cache.ts`, không qua bản build. File này phải có mặt khi chạy `next start`, và chỉ được import kiểu.
+
+## SEO
+
+`lib/seo.ts` viết `<head>` và JSON-LD từ chính câu trả lời của backend mà trang dùng, không gọi thêm request.
+
+- **Title:** `seoTitle`, không có thì tên sản phẩm. Không thêm hậu tố.
+- **Description:** `seoDescription`, rồi `summary`, rồi 160 ký tự đầu của mô tả, cắt ở ranh giới từ. Không có gì thì bỏ thẻ.
+- **Canonical và `og:url`:** `SITE_URL` cộng slug hiện tại, bỏ query. `SITE_URL` đọc lúc server chạy, không nằm trong bản build.
+- **`og:type`** là `website`: Next.js không nhận `product`. Sản phẩm không có ảnh thì không có `og:image`.
+- **JSON-LD:** `Product` và `BreadcrumbList`. Chỉ có `offers` khi trang hiện giá; `sku`, `brand`, `image`, `description` khi có dữ liệu. Giá và mã lấy từ biến thể đầu tiên, giống trang.
+- Đường dẫn trên trang và trong JSON-LD cùng lấy từ `breadcrumbOf` của `lib/navigation.ts`.
+- Trang 404 có `noindex` và không có canonical.
 
 ## Component dùng chung
 

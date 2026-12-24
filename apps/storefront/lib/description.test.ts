@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { expect, it } from "vitest";
-import { prepareDescription } from "./description";
+import { describe, expect, it } from "vitest";
+import { prepareDescription, textOf } from "./description";
 
 const parse = (html: string) => new DOMParser().parseFromString(html, "text/html");
 const table = (text: string) => `<table><tbody><tr><td colspan="2">${text}</td></tr></tbody></table>`;
@@ -50,4 +50,18 @@ it.each([
   const element = body.firstElementChild!;
   element.removeAttribute("loading");
   expect(element.isEqualNode(parse(html).body.firstElementChild)).toBe(true);
+});
+
+describe("the text of a description", () => {
+  it.each([
+    ["blocks are words apart", "<h2>Giới thiệu</h2><p>Dòng một<br>dòng hai</p><ul><li>A</li><li>B</li></ul>", "Giới thiệu Dòng một dòng hai A B"],
+    ["so are the cells of a table", "<table><tbody><tr><th>Điện áp</th><td>220 V</td></tr></tbody></table>", "Điện áp 220 V"],
+    ["inline elements are not", "<p>10<sup>-3</sup>, H<sub>2</sub>O, <strong>đ</strong>ậm</p>", "10-3, H2O, đậm"],
+    ["characters are written out, once", "<p>A&nbsp;&amp; B &lt; C &gt; D, &amp;lt;</p>", "A & B < C > D, &lt;"],
+    ["white space is one space", "<p> A\n\n  B </p>\n", "A B"],
+    ["an attribute is no text", '<p>A<img src="https://cdn.example/a.jpg" alt="x > y">B</p>', "A B"],
+    ["pictures alone have none", '<p><img src="https://cdn.example/a.jpg"></p>', ""],
+  ])("%s", (_, html, text) => {
+    expect(textOf(html)).toBe(text);
+  });
 });
