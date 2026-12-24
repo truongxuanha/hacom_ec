@@ -336,6 +336,44 @@ describe("what a change says about itself", () => {
   });
 });
 
+describe("another tab replaces what this one could not store", () => {
+  async function addUnstored() {
+    store([line(7)]);
+    const basket = await openPage();
+    const { useToast } = await import("./toast");
+    const texts: (string | undefined)[] = [];
+    function Probe() {
+      basket.useBasket();
+      texts.push(useToast()?.text);
+      return null;
+    }
+    const root = createRoot(document.createElement("div"));
+    roots.push(root);
+    act(() => root.render(<Probe />));
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("full", "QuotaExceededError");
+    });
+    act(() => basket.addToBasket(product(1), 1));
+    setItem.mockRestore();
+    return texts;
+  }
+  const storageEvent = () => act(() => window.dispatchEvent(new StorageEvent("storage", { key: KEY })));
+
+  it("says that it is lost", async () => {
+    const texts = await addUnstored();
+    store([line(7), line(8)]);
+    storageEvent();
+    expect(texts.at(-1)).toContain("vừa đổi ở một tab khác");
+  });
+
+  it("says nothing when nothing is lost", async () => {
+    const texts = await addUnstored();
+    store([line(7), line(1)]);
+    storageEvent();
+    expect(texts.at(-1)).toBeUndefined();
+  });
+});
+
 describe("rendering", () => {
   it("hydrates from the empty basket of the server, then shows the stored one", async () => {
     store([line(1), line(2)]);

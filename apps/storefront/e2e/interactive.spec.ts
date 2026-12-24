@@ -191,6 +191,108 @@ test.describe("the list of products to be quoted", () => {
     expect(await stored(page, "oks.basket")).toHaveLength(200);
   });
 
+  test("keeps the place and the focus when a line is removed, here or in another tab", async ({
+    page,
+    context,
+    api,
+    errors,
+  }) => {
+    api.add(slug, BARE);
+    await fill(page, "oks.basket", 100);
+    await openPage(page, `/${slug}`);
+    await basketButton(page).click();
+    const removal = (on: Page, n: number) => basket(on).getByRole("button", { name: `Bỏ sản phẩm Có sẵn ${n}`, exact: true });
+    const scrollTop = () => basket(page).getByRole("list").evaluate((list) => list.parentElement!.scrollTop);
+
+    await removal(page, 80).focus();
+    const before = await scrollTop();
+    expect(before).toBeGreaterThan(1000);
+    await page.keyboard.press("Enter");
+    await expect(removal(page, 80)).toHaveCount(0);
+    await expect(removal(page, 81)).toBeFocused();
+    expect(Math.abs((await scrollTop()) - before)).toBeLessThan(100);
+
+    // The last one has only a line before it.
+    await removal(page, 99).focus();
+    await page.keyboard.press("Enter");
+    await expect(removal(page, 98)).toBeFocused();
+    await expect(removal(page, 98)).toBeInViewport();
+
+    const other = await context.newPage();
+    await prepare(other, errors);
+    await openPage(other, `/${slug}`);
+    await basketButton(other).click();
+    await removal(page, 50).focus();
+    const place = await scrollTop();
+    await removal(other, 60).click();
+    await expect(basket(page).getByRole("listitem")).toHaveCount(97);
+    await expect(removal(page, 50)).toBeFocused();
+    expect(await scrollTop()).toBe(place);
+  });
+
+  test.describe("a quantity being typed is kept as it would be on leaving the field:", () => {
+    const servo = (page: Page) => line(page, SERVO).getByRole("spinbutton");
+    async function type(page: Page, text: string): Promise<void> {
+      await servo(page).press("ControlOrMeta+a");
+      await servo(page).press("Delete");
+      await servo(page).pressSequentially(text);
+    }
+    const kept = async (page: Page) => (await stored(page, "oks.basket")) as { quantity: number }[];
+    const waysOut: Record<string, (page: Page) => Promise<unknown>> = {
+      Escape: (page) => page.keyboard.press("Escape"),
+      "the close button": (page) => basket(page).getByRole("button", { name: "Đóng" }).click(),
+      "the backdrop": (page) => page.mouse.click(5, 5),
+      "the Back button": (page) => page.goBack(),
+    };
+
+    for (const [way, leave] of Object.entries(waysOut)) {
+      test(`too many, then ${way}`, async ({ page, api }) => {
+        addThree(api);
+        await openPage(page, `/${slug}-2`);
+        await main(page).getByRole("link", { name: SERVO, exact: true }).click();
+        await expect(page.getByRole("heading", { level: 1 })).toHaveText(SERVO);
+        await add(page).click();
+        await basketButton(page).click();
+        await expect(toast(page)).toHaveCount(0, { timeout: 9000 });
+        await type(page, "12345");
+        await leave(page);
+        await expect(basket(page)).toBeHidden();
+        await expect(toast(page)).toContainText("tối đa là 9.999");
+        expect(await kept(page)).toMatchObject([{ quantity: 9999 }]);
+        await expect(count(page)).toHaveText("999+");
+      });
+    }
+
+    for (const [text, settled] of [["", 1], ["0", 1], ["2.5", 2]] as const) {
+      test(`"${text}", then Escape`, async ({ page, api }) => {
+        addThree(api);
+        await openPage(page, `/${slug}`);
+        await quantity(page).fill("7");
+        await add(page).click();
+        await basketButton(page).click();
+        await type(page, text);
+        await page.keyboard.press("Escape");
+        await expect(count(page)).toHaveText(String(settled));
+        expect(await kept(page)).toMatchObject([{ quantity: settled }]);
+      });
+    }
+
+    test("too many, corrected without leaving the field", async ({ page, api }) => {
+      addThree(api);
+      await openPage(page, `/${slug}`);
+      await request(page).click();
+      await type(page, "12345");
+      await expect(servo(page)).toHaveValue("12345");
+      await expect(toast(basket(page))).toContainText("tối đa là 9.999");
+      expect(await kept(page)).toMatchObject([{ quantity: 9999 }]);
+      await page.keyboard.press("Backspace");
+      await page.keyboard.press("Backspace");
+      await expect(servo(page)).toHaveValue("123");
+      await page.keyboard.press("Escape");
+      expect(await kept(page)).toMatchObject([{ quantity: 123 }]);
+    });
+  });
+
   test("says when a quantity stops at 9,999", async ({ page, api }) => {
     addThree(api);
     await openPage(page, `/${slug}`);
@@ -251,6 +353,24 @@ test.describe("a browser that stores nothing", () => {
       await expect(toast(page)).toContainText("sẽ mất khi bạn tải lại hoặc đóng trang");
     });
   }
+});
+
+test("says when another tab replaces what this one could not store", async ({ page, context, api, errors }) => {
+  addThree(api);
+  await openPage(page, `/${slug}`);
+  await add(page).click();
+  const other = await context.newPage();
+  await prepare(other, errors);
+  await openPage(other, `/${slug}`);
+  await page.evaluate(() => {
+    Storage.prototype.setItem = () => {
+      throw new DOMException("full", "QuotaExceededError");
+    };
+  });
+  await addCard(page, RELAY).click();
+  await expect(count(page)).toHaveText("2");
+  await add(other).click();
+  await expect(toast(page)).toContainText("Danh sách báo giá vừa đổi ở một tab khác");
 });
 
 test.describe("a message", () => {
@@ -339,6 +459,7 @@ test.describe("pictures", () => {
     await small(page, "Ảnh 2: Trục động cơ").focus();
     await page.keyboard.press("Enter");
     await expect(frame(page).getByRole("img", { name: "Trục động cơ" })).toHaveAttribute("src", PICTURES[1]!.url);
+    await expect(frame(page)).toHaveAccessibleName("Xem ảnh lớn: Trục động cơ");
     await expect(small(page, "Ảnh 2: Trục động cơ")).toHaveAttribute("aria-current", "true");
     await expect(small(page, "Ảnh 1")).not.toHaveAttribute("aria-current");
     expect(await place(frame(page))).toEqual(before);

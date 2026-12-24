@@ -27,13 +27,15 @@ interface Options<T> {
   parse(value: unknown): T | null;
   /** Tells items apart: a list never has two with one id. */
   idOf(item: T): string;
+  /** Another tab has stored a list in place of changes that the browser refused to store here. */
+  onLost(): void;
 }
 
 /**
  * A list kept in localStorage and shared by all components and tabs. Where the browser refuses to store it (blocked or
  * full), it lasts as long as the page.
  */
-export function createBrowserStore<T>({ key, version, parse, idOf }: Options<T>): BrowserStore<T> {
+export function createBrowserStore<T>({ key, version, parse, idOf, onLost }: Options<T>): BrowserStore<T> {
   // One list for every render without items: useSyncExternalStore compares by identity.
   const empty: readonly T[] = [];
   let items = empty;
@@ -52,8 +54,10 @@ export function createBrowserStore<T>({ key, version, parse, idOf }: Options<T>)
     }
     if (stored === text) return;
     text = stored;
-    isStored = true;
+    const before = items;
     items = stored === null ? empty : parseItems(stored);
+    if (!isStored && JSON.stringify(items) !== JSON.stringify(before)) onLost();
+    isStored = true;
   }
 
   function parseItems(stored: string): readonly T[] {

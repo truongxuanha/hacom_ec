@@ -30,6 +30,10 @@ interface Props {
   onChange: (quantity: number) => void;
 }
 
+function tellMaximum(): void {
+  notify(`Số lượng tối đa là ${formatQuantity(MAX_QUANTITY)} cho mỗi sản phẩm`);
+}
+
 export function QuantityInput({ id, label, size, value, onChange }: Props) {
   const input = useRef<HTMLInputElement>(null);
   // What is being typed, which may be no quantity yet, and the value that goes with it. Null while the field shows the
@@ -43,7 +47,10 @@ export function QuantityInput({ id, label, size, value, onChange }: Props) {
 
   function type(text: string): void {
     const typed = Number(text);
-    const quantity = typed === normalizeQuantity(typed) ? typed : value;
+    const isTooMany = typed > MAX_QUANTITY;
+    // Too many count as the most at once: the last digits must not be left out in silence.
+    const quantity = isTooMany || typed === normalizeQuantity(typed) ? normalizeQuantity(typed) : value;
+    if (isTooMany && !(Number(draft?.text) > MAX_QUANTITY)) tellMaximum();
     setDraft({ text, value: quantity });
     if (quantity !== value) onChange(quantity);
   }
@@ -55,7 +62,7 @@ export function QuantityInput({ id, label, size, value, onChange }: Props) {
 
   /** The field is left with this text in it. */
   function settle(text: string): void {
-    if (Number(text) > MAX_QUANTITY) notify(`Số lượng tối đa là ${formatQuantity(MAX_QUANTITY)} cho mỗi sản phẩm`);
+    if (Number(text) > MAX_QUANTITY) tellMaximum();
     set(normalizeQuantity(Number(text)));
   }
 
@@ -71,7 +78,14 @@ export function QuantityInput({ id, label, size, value, onChange }: Props) {
       settle(text);
     }
   });
-  useLayoutEffect(() => adoptTyped(), []);
+  // A field that is taken out of the page, as when its dialog closes, gets no blur event.
+  const leave = useEffectEvent(() => {
+    if (draft) settle(draft.text);
+  });
+  useLayoutEffect(() => {
+    adoptTyped();
+    return () => leave();
+  }, []);
 
   const step = (change: 1 | -1, name: string, sign: string) => (
     <button

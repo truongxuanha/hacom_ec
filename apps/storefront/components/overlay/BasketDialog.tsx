@@ -32,11 +32,13 @@ function Basket() {
   const lines = useBasket();
   const isStored = useIsBasketStored();
   const summary = useRef<HTMLParagraphElement>(null);
+  const list = useRef<HTMLUListElement>(null);
 
-  function remove(variantId: string): void {
-    // Rendered at once: the focus, which would be lost with the button, goes to a text that is up to date.
+  /** The focus would be lost with the button. It goes to that of the line which takes the place, or is the last now. */
+  function remove(variantId: string, index: number): void {
     flushSync(() => removeFromBasket(variantId));
-    summary.current?.focus();
+    const buttons = list.current?.querySelectorAll<HTMLButtonElement>("[data-remove]") ?? [];
+    (buttons[Math.min(index, buttons.length - 1)] ?? summary.current)?.focus();
   }
 
   return (
@@ -48,9 +50,9 @@ function Basket() {
       </p>
       {!isStored && <p className="mt-2 text-14 text-danger">{TEMPORARY}</p>}
       {lines.length > 0 && (
-        <ul className="mt-[18px] border-t">
-          {lines.map((line) => (
-            <Line key={line.variantId} line={line} onRemove={() => remove(line.variantId)} />
+        <ul ref={list} className="mt-[18px] border-t">
+          {lines.map((line, i) => (
+            <Line key={line.variantId} line={line} onRemove={() => remove(line.variantId, i)} />
           ))}
         </ul>
       )}
@@ -81,7 +83,12 @@ function Line({ line, onRemove }: { line: BasketLine; onRemove: () => void }) {
           {name}
         </Link>
         {sku && <span className="block wrap-anywhere">{sku}</span>}
-        <Button variant="bare" className="mt-[5px] text-12 text-danger hover:underline" onClick={onRemove}>
+        <Button
+          variant="bare"
+          className="mt-[5px] text-12 text-danger hover:underline"
+          data-remove
+          onClick={onRemove}
+        >
           Bỏ sản phẩm<span className="sr-only"> {name}</span>
         </Button>
       </div>

@@ -1,5 +1,7 @@
 import { createBrowserStore, type Outcome } from "./browser-store";
+import { describeLoss } from "./list-texts";
 import { parseProductReference, type ProductReference } from "./product-reference";
+import { notify } from "./toast";
 
 /** A product the visitor marked with the heart. The variant is the one the basket gets from the list. */
 export type SavedProduct = ProductReference;
@@ -9,6 +11,7 @@ const store = createBrowserStore<SavedProduct>({
   version: 1,
   parse: parseProductReference,
   idOf: (product) => product.productId,
+  onLost: () => notify(describeLoss("Danh sách đã lưu")),
 });
 
 export const useSaved = store.useItems;

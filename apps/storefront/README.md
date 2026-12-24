@@ -84,6 +84,8 @@ Mỗi danh sách giữ tối đa 200 sản phẩm (`MAX_ITEMS`), mỗi sản ph�
 - `temporary`: trình duyệt không cho lưu, danh sách mất khi tải lại trang.
 - `full`: đã đủ 200 sản phẩm, không có gì thay đổi.
 
+Danh sách chưa lưu được mà bị tab khác ghi đè thì khách cũng được báo.
+
 `describeOutcome` trong `lib/list-texts.ts` viết sẵn câu báo. Số trên đầu trang là tổng số lượng, không phải số dòng; quá 999 thì hiện `999+`.
 
 ## Cache
@@ -117,7 +119,7 @@ Có sẵn gì trong `components/ui/`, dùng khi nào:
 - `className` truyền vào chỉ để đặt vị trí (cột, lề, `absolute`), trừ `variant="bare"`. Cần dáng khác thì thêm `variant` hoặc `size` trong component, không ghi đè bằng `!`.
 - ESLint báo lỗi khi dùng thẳng `<button>`, `<input>`, `<select>`, `<textarea>`, `<dialog>` ngoài `components/ui/`.
 - `IconButton` có `aria-pressed` thì hiện dáng "đang bật" (tim đã lưu), ở `outline` và `floating`.
-- Khách gõ quá `MAX_QUANTITY` thì `QuantityInput` tự báo khi rời ô. `onChange` phải đổi `value` ngay; đổi trễ (`startTransition`, chờ server) thì mất chữ đang gõ.
+- Khách gõ quá `MAX_QUANTITY` thì `QuantityInput` tự báo và gửi ngay 9.999 cho `onChange`. Ô bị gỡ khi đang gõ dở (đóng hộp thoại, sang trang) được chốt như khi rời ô. `onChange` phải đổi `value` ngay; đổi trễ (`startTransition`, chờ server) thì mất chữ đang gõ.
 - Không đặt `transform` lên `Dialog`, kể cả trong animation: thông báo bên trong sẽ lệch chỗ.
 - `QuantityInput`, `Dialog` và `Toast` là client component. Các component còn lại dùng được ở cả server và client.
 

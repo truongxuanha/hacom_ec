@@ -34,7 +34,7 @@ export function ImageZoom({ name, images, index, onChange }: Props) {
       <Button
         variant="bare"
         className={`group flex-1 cursor-zoom-in max-sm:flex-none ${pictureFrame}`}
-        aria-label={`Xem ảnh lớn: ${name}`}
+        aria-label={`Xem ảnh lớn: ${alt}`}
         aria-haspopup="dialog"
         data-frame
         onClick={() => setIsOpen(true)}

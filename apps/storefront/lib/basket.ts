@@ -1,6 +1,8 @@
 import { createBrowserStore, type Outcome } from "./browser-store";
+import { describeLoss } from "./list-texts";
 import { parseProductReference, type ProductReference } from "./product-reference";
 import { normalizeQuantity } from "./quantity";
+import { notify } from "./toast";
 
 /** The list of products the visitor wants a quotation for. One line for each variant. */
 export interface BasketLine extends ProductReference {
@@ -18,6 +20,7 @@ const store = createBrowserStore<BasketLine>({
     return typeof quantity === "number" && quantity === normalizeQuantity(quantity) ? { ...product, quantity } : null;
   },
   idOf: (line) => line.variantId,
+  onLost: () => notify(describeLoss("Danh sách báo giá")),
 });
 
 export const useBasket = store.useItems;
