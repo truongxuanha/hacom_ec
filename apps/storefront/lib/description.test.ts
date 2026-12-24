@@ -11,6 +11,14 @@ it("loads the pictures of a description when they are needed", () => {
   );
 });
 
+it("says how wide a processed picture is drawn", () => {
+  const source = (sizes: string) => `<source${sizes} type="image/avif" srcset="https://p/160.avif 160w, https://p/300.avif 300w">`;
+  const picture = (sizes: string, loading: string) => `<p>a <picture>${source(sizes)}<img${loading} src="https://p/300.jpg" width="300" height="200"></picture></p>`;
+  expect(prepareDescription(picture("", ""))).toBe(
+    picture(' sizes="(max-width: 767px) 92vw, 620px"', ' loading="lazy"'),
+  );
+});
+
 it("puts each table into a box that takes the focus and has a name", () => {
   const { body } = parse(prepareDescription(`<p>a</p>${table("one")}<ul><li>${table("two")}</li></ul><p>b</p>`));
   const tables = [...body.querySelectorAll("table")];
@@ -60,6 +68,7 @@ describe("the text of a description", () => {
     ["characters are written out, once", "<p>A&nbsp;&amp; B &lt; C &gt; D, &amp;lt;</p>", "A & B < C > D, &lt;"],
     ["white space is one space", "<p> A\n\n  B </p>\n", "A B"],
     ["an attribute is no text", '<p>A<img src="https://cdn.example/a.jpg" alt="x > y">B</p>', "A B"],
+    ["nor is a processed picture", '<p>A<picture><source type="image/avif" srcset="https://p/1.avif 1w"><img src="https://p/1.jpg"></picture></p>', "A"],
     ["pictures alone have none", '<p><img src="https://cdn.example/a.jpg"></p>', ""],
   ])("%s", (_, html, text) => {
     expect(textOf(html)).toBe(text);

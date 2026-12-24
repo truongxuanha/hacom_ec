@@ -49,7 +49,15 @@ export async function withProductPage(work) {
 
 /** The product, and enough others of its category to fill the block of related ones. */
 function addProducts(api, pictureOrigin) {
-  const media = (n) => [1, 2, 3].map((i) => ({ url: `${pictureOrigin}/${n}-${i}.png`, alt: null, width: null, height: null }));
+  const media = (n) =>
+    [1, 2, 3].map((i) => ({
+      url: `${pictureOrigin}/${n}-${i}.png`,
+      alt: null,
+      width: null,
+      height: null,
+      variants: [],
+      fallbackUrl: null,
+    }));
   const descriptionHtml = COMPLETE.descriptionHtml.replace("https://cdn.example", pictureOrigin).repeat(5);
   api.add(SLUG, { ...COMPLETE, descriptionHtml, media: media(0) });
   for (let n = 1; n <= 5; n++) {

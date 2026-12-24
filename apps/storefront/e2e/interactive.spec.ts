@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import type { FakeApi } from "../tests/production/fake-api";
-import { BARE, COMPLETE, expect, id, openPage, prepare, reactIsReady, test } from "./stub-api";
+import { BARE, COMPLETE, expect, id, openPage, prepare, processed, reactIsReady, test } from "./stub-api";
 
 /** Pages stay cached for the whole run, so each test has a slug of its own. */
 let slug: string;
@@ -16,8 +16,9 @@ const SERVO = COMPLETE.name;
 const RELAY = "Rơ le nhiệt";
 const SENSOR = "Cảm biến tiệm cận";
 const PICTURES = [
-  { url: "https://cdn.example/servo.jpg", alt: "Động cơ nhìn từ bên trái", width: 800, height: 600, variants: [], fallbackUrl: null },
-  { url: "https://cdn.example/servo-2.jpg", alt: "Trục động cơ", width: 600, height: 900, variants: [], fallbackUrl: null },
+  { ...processed("servo", 800, 600), alt: "Động cơ nhìn từ bên trái" },
+  { ...processed("servo-2", 600, 900), alt: "Trục động cơ" },
+  // Not processed yet.
   { url: "https://cdn.example/servo-3.jpg", alt: null, width: null, height: null, variants: [], fallbackUrl: null },
 ];
 
@@ -62,7 +63,7 @@ async function fill(page: Page, key: "oks.basket" | "oks.saved", length: number)
     ([name, text]) => {
       if (localStorage.getItem(name) === null) localStorage.setItem(name, text);
     },
-    [key, JSON.stringify({ version: 1, items })] as const,
+    [key, JSON.stringify({ version: 2, items })] as const,
   );
 }
 
@@ -101,7 +102,7 @@ test.describe("the list of products to be quoted", () => {
     const servo = line(page, SERVO);
     await expect(servo.getByRole("link", { name: SERVO })).toHaveAttribute("href", `/${slug}`);
     await expect(servo).toContainText("MSK060C-0300");
-    await expect(servo.locator("img")).toHaveAttribute("src", PICTURES[0]!.url);
+    await expect(servo.locator("img")).toHaveJSProperty("currentSrc", PICTURES[0]!.variants[0]!.url);
     await expect(basket(page).getByRole("link", { name: "0912 371 688" })).toHaveAttribute("href", "tel:0912371688");
     await expect(basket(page).getByRole("link", { name: "hvhung@oks.com.vn" })).toHaveAttribute(
       "href",
@@ -126,6 +127,35 @@ test.describe("the list of products to be quoted", () => {
     await expect(basket(page)).toBeHidden();
     await expect(request(page)).toBeFocused();
     await expect(count(page)).toHaveText("0");
+  });
+
+  test("has the lines and pictures that version 1 stored, next to new ones", async ({ page, api }) => {
+    addThree(api);
+    const old = { productId: id(1000), variantId: id(5000), slug: "cu", name: "Hàng cũ", sku: null, quantity: 3 };
+    await page.addInitScript(
+      (text) => {
+        if (localStorage.getItem("oks.basket") === null) localStorage.setItem("oks.basket", text);
+      },
+      JSON.stringify({ version: 1, items: [{ ...old, image: "https://cdn.example/cu.jpg" }] }),
+    );
+    await openPage(page, `/${slug}`);
+    await expect(count(page)).toHaveText("3");
+    await request(page).click();
+    const image = (name: string) => line(page, name).locator("img");
+    await expect(image("Hàng cũ")).toHaveJSProperty("currentSrc", "https://cdn.example/cu.jpg");
+    await expect.poll(() => image("Hàng cũ").evaluate((it: HTMLImageElement) => it.naturalWidth)).toBeGreaterThan(0);
+    await expect(image(SERVO)).toHaveJSProperty("currentSrc", "https://pictures.example/i/servo/160.avif");
+
+    // The two are not the same elements, but have the same place in their lines.
+    const placesOf = (name: string) =>
+      line(page, name).evaluate((element) =>
+        ["img", "a", "input"].map((selector) => Math.round(element.querySelector(selector)!.getBoundingClientRect().x)),
+      );
+    expect(await placesOf(SERVO)).toEqual(await placesOf("Hàng cũ"));
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem("oks.basket")!))).toMatchObject({
+      version: 2,
+      items: [{ ...old, image: { url: "https://cdn.example/cu.jpg", variants: [], fallbackUrl: null } }, { slug }],
+    });
   });
 
   test("leads to a product and closes, and so does the Back button", async ({ page, api }) => {
@@ -479,7 +509,10 @@ test.describe("pictures", () => {
     const before = await place(frame(page));
     await small(page, "Ảnh 2: Trục động cơ").focus();
     await page.keyboard.press("Enter");
-    await expect(frame(page).getByRole("img", { name: "Trục động cơ" })).toHaveAttribute("src", PICTURES[1]!.url);
+    await expect(frame(page).getByRole("img", { name: "Trục động cơ" })).toHaveJSProperty(
+      "currentSrc",
+      "https://pictures.example/i/servo-2/320.avif",
+    );
     await expect(frame(page)).toHaveAccessibleName("Xem ảnh lớn: Trục động cơ");
     await expect(small(page, "Ảnh 2: Trục động cơ")).toHaveAttribute("aria-current", "true");
     await expect(small(page, "Ảnh 1")).not.toHaveAttribute("aria-current");
@@ -490,6 +523,7 @@ test.describe("pictures", () => {
     await page.keyboard.press("Enter");
     await expect(large(page).getByRole("img", { name: "Trục động cơ" })).toBeVisible();
     await expect(large(page)).toContainText("Ảnh 2 / 3");
+    await expect(large(page).getByRole("img")).toHaveJSProperty("currentSrc", "https://pictures.example/i/servo-2/320.avif");
     // It has come to its place.
     await large(page).evaluate((dialog) => Promise.all(dialog.getAnimations().map(({ finished }) => finished)));
     const next = large(page).getByRole("button", { name: "Ảnh sau" });
@@ -497,8 +531,11 @@ test.describe("pictures", () => {
     await next.click();
     await expect(large(page)).toContainText("Ảnh 3 / 3");
     expect(await place(next)).toEqual(box);
+    await expect(large(page).getByRole("img", { name: SERVO })).toHaveJSProperty("currentSrc", PICTURES[2]!.url);
     await next.click();
-    await expect(large(page).getByRole("img", { name: "Động cơ nhìn từ bên trái" })).toBeVisible();
+    const first = large(page).getByRole("img", { name: "Động cơ nhìn từ bên trái" });
+    await expect(first).toBeVisible();
+    await expect(first).toHaveJSProperty("currentSrc", "https://pictures.example/i/servo/640.avif");
     await large(page).getByRole("button", { name: "Ảnh trước" }).click();
     await page.keyboard.press("Escape");
     await expect(large(page)).toBeHidden();

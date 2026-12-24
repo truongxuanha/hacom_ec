@@ -1,6 +1,6 @@
 import { createBrowserStore, type Outcome } from "./browser-store";
 import { describeLoss } from "./list-texts";
-import { parseProductReference, type ProductReference } from "./product-reference";
+import { parseProductReference, type ProductReference, upgradeProductReference } from "./product-reference";
 import { normalizeQuantity } from "./quantity";
 import { notify } from "./toast";
 
@@ -12,7 +12,8 @@ export interface BasketLine extends ProductReference {
 
 const store = createBrowserStore<BasketLine>({
   key: "oks.basket",
-  version: 1,
+  version: 2,
+  upgrade: upgradeProductReference,
   parse(value) {
     const product = parseProductReference(value);
     if (product === null) return null;

@@ -10,6 +10,7 @@ import type { Product, ProductCard as Card } from "@/lib/api";
 import { PHONE } from "@/lib/contact";
 import { prepareDescription } from "@/lib/description";
 import { breadcrumbOf } from "@/lib/navigation";
+import { smallPicture } from "@/lib/picture";
 import { formatPrice } from "@/lib/price";
 import { CopySku } from "./CopySku";
 import { Gallery } from "./Gallery";
@@ -113,7 +114,7 @@ function Overview({ product, variant }: { product: Product; variant: Product["va
             slug: product.slug,
             name,
             sku: variant.sku,
-            image: media[0]?.url ?? null,
+            image: media[0] ? smallPicture(media[0]) : null,
           }}
         />
         <Help topic={variant.sku ?? name} />

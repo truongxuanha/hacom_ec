@@ -1,5 +1,7 @@
 import Link from "next/link";
+import { Picture } from "@/components/ui/Picture";
 import type { ProductCard as Card } from "@/lib/api";
+import { cardSizes, smallPicture } from "@/lib/picture";
 import { formatPrice } from "@/lib/price";
 import type { ProductReference } from "@/lib/product-reference";
 import { AddButton } from "./AddButton";
@@ -13,7 +15,7 @@ export function ProductCard({ product }: { product: Card }) {
     slug,
     name,
     sku,
-    image: image?.url ?? null,
+    image: image && smallPicture(image),
   };
   return (
     <article className="group relative flex h-[328px] min-w-0 flex-col overflow-hidden rounded-card border border-card-line bg-white shadow-card transition-colors duration-200 focus-within:border-brand hover:border-brand max-lg:h-[320px] max-sm:h-[300px]">
@@ -24,9 +26,10 @@ export function ProductCard({ product }: { product: Card }) {
         aria-label={`Xem ${name}`}
       >
         {image ? (
-          <img
+          <Picture
             className="size-full object-contain mix-blend-multiply transition-transform duration-400 ease-[cubic-bezier(0.22,0.61,0.36,1)] group-hover:scale-[1.035]"
-            src={image.url}
+            picture={image}
+            sizes={cardSizes(image)}
             alt={image.alt ?? name}
             width={image.width ?? undefined}
             height={image.height ?? undefined}

@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import type { FakeApi } from "../tests/production/fake-api";
-import { BARE, COMPLETE, expect, id, LONG, test } from "./stub-api";
+import { BARE, COMPLETE, expect, id, LONG, processed, test } from "./stub-api";
 
 /** Pages stay cached for the whole run, so each test has a slug of its own. */
 let slug: string;
@@ -382,6 +382,110 @@ test("pictures: the main one first, the rest when they are needed, all with a te
   await expect(picture).toHaveAttribute("width", "800");
   await expect(main(page).getByRole("img", { name: "Sản phẩm khác" })).toHaveAttribute("loading", "lazy");
   await expect(main(page).getByRole("img", { name: "Ảnh trong mô tả" })).toHaveAttribute("loading", "lazy");
+});
+
+test.describe("processed pictures", () => {
+  const SQUARE = processed("vuong", 1000, 1000);
+  const WIDE = processed("ngang", 1280, 500);
+  const TALL = processed("doc", 600, 900);
+  const TEXT = processed("mo-ta", 800, 600);
+  const descriptionHtml =
+    `<p><picture><source type="image/avif" srcset="${TEXT.variants.map(({ url, width }) => `${url} ${width}w`).join(", ")}">` +
+    `<img src="${TEXT.fallbackUrl}" alt="Ảnh trong mô tả" width="800" height="600"></picture></p>`;
+
+  /** A product with a card for each of the pictures below it. */
+  function addPictures(api: FakeApi, media = [SQUARE, WIDE, TALL]): void {
+    api.add(slug, { ...COMPLETE, media, descriptionHtml });
+    [SQUARE, WIDE, TALL].forEach((picture, i) =>
+      api.add(`${slug}-${i}`, { id: id(50 + i), name: `Thẻ ${i}`, categoryId: COMPLETE.categoryId, media: [picture] }),
+    );
+  }
+
+  for (const [width, main, text] of [[390, 320, 480], [768, 320, 640], [1440, 480, 640]] as const) {
+    test(`at ${width} px the browser asks for the size it needs, once, and never for the old address`, async ({ page, api }) => {
+      await page.setViewportSize({ width, height: 900 });
+      addPictures(api);
+      const asked: string[] = [];
+      page.on("request", (request) => {
+        if (request.url().startsWith("https:")) asked.push(request.url());
+      });
+      await page.goto(`/${slug}`);
+      for (const picture of await page.locator("main img").all()) {
+        await picture.scrollIntoViewIfNeeded();
+        await expect.poll(() => picture.evaluate((it: HTMLImageElement) => it.complete && it.naturalWidth > 0)).toBe(true);
+      }
+      const file = (name: string, size: number) => `https://pictures.example/i/${name}/${size}.avif`;
+      expect(asked.toSorted()).toEqual(
+        [
+          file("vuong", main),
+          // The small ones, and those of the cards.
+          ...["vuong", "ngang", "doc"].map((name) => file(name, 160)),
+          file("ngang", 320),
+          file("mo-ta", text),
+        ].toSorted(),
+      );
+    });
+  }
+
+  test("are drawn as wide as the page says", async ({ page, api }) => {
+    addPictures(api);
+    await page.goto(`/${slug}`);
+    const strip = main(page).getByRole("list", { name: "Các ảnh của sản phẩm" }).getByRole("button");
+    /** What `sizes` comes to in this window, and the width of what is seen: the box may be wider than the picture. */
+    const widthsOf = (selector: string) =>
+      page.locator(selector).evaluateAll((all) =>
+        Promise.all(
+          all.map(async (element) => {
+            const image = element as HTMLImageElement;
+            // A picture that is said to be 1,000 px wide has the width of `sizes`.
+            const probe = new Image();
+            probe.sizes = image.parentElement!.querySelector("source")!.sizes;
+            probe.srcset = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000"/>')} 1000w`;
+            await probe.decode();
+            const proportions = Number(image.getAttribute("width")) / Number(image.getAttribute("height"));
+            const [boxWidth, boxHeight] = [image.clientWidth, image.clientHeight];
+            return { said: probe.naturalWidth, drawn: Math.min(boxWidth, boxHeight * proportions) };
+          }),
+        ),
+      );
+    for (const width of [320, 390, 640, 641, 768, 900, 901, 1000, 1001, 1150, 1151, 1250, 1251, 1423, 1424, 1920]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (let i = 0; i < 3; i++) {
+        await strip.nth(i).evaluate((button: HTMLButtonElement) => button.click());
+        await expect(strip.nth(i)).toHaveAttribute("aria-current", "true");
+        const [{ said, drawn }] = (await widthsOf("[data-frame] picture img")) as [{ said: number; drawn: number }];
+        const where = `picture ${i} at ${width} px`;
+        expect(said, where).toBeGreaterThan(drawn - 2);
+        expect(said, where).toBeLessThan(drawn + 16);
+      }
+      for (const { said, drawn } of await widthsOf("#san-pham-lien-quan picture img")) {
+        // One number stands for all windows, though the width of a card changes with the columns (lib/picture.ts).
+        expect(said, `a card at ${width} px`).toBeGreaterThan(Math.min(drawn, 200) - 2);
+      }
+    }
+  });
+
+  test("move nothing when they arrive late", async ({ page, api }) => {
+    addPictures(api);
+    await page.setViewportSize({ width: 390, height: 900 });
+    await page.route(/^https:/, async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      await route.fallback();
+    });
+    await page.addInitScript(() => {
+      const shifts: number[] = [];
+      Object.assign(window, { shifts });
+      new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) shifts.push((entry as unknown as { value: number }).value);
+      }).observe({ type: "layout-shift", buffered: true });
+    });
+    await page.goto(`/${slug}`);
+    await page.locator("#mo-ta img").scrollIntoViewIfNeeded();
+    await page.waitForLoadState("networkidle");
+    await page.waitForTimeout(700);
+    const shifts = await page.evaluate(() => (window as unknown as { shifts: number[] }).shifts);
+    expect(shifts.reduce((sum, value) => sum + value, 0)).toBeLessThan(0.005);
+  });
 });
 
 for (const width of [320, 390, 768, 1440]) {

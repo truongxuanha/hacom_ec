@@ -67,7 +67,7 @@ it("tells what it did, and that no more can be saved", async () => {
   act(() => root.unmount());
   localStorage.setItem(
     "oks.saved",
-    JSON.stringify({ version: 1, items: Array.from({ length: 200 }, (_, i) => product(100 + i)) }),
+    JSON.stringify({ version: 2, items: Array.from({ length: 200 }, (_, i) => product(100 + i)) }),
   );
   const full = await openPage();
   act(() => expect(full.toggleSaved(product(1))).toEqual({ outcome: "full", isSaved: false }));
@@ -76,13 +76,26 @@ it("tells what it did, and that no more can be saved", async () => {
 });
 
 it("drops what is broken", async () => {
-  localStorage.setItem("oks.saved", JSON.stringify({ version: 1, items: [{ productId: id(1) }, product(2)] }));
+  localStorage.setItem("oks.saved", JSON.stringify({ version: 2, items: [{ productId: id(1) }, product(2)] }));
   await openPage();
   expect(latest).toEqual([product(2)]);
 });
 
+it("reads what version 1 stored, and stores version 2 with the next change", async () => {
+  const image = "https://cdn.example/a.jpg";
+  localStorage.setItem(
+    "oks.saved",
+    JSON.stringify({ version: 1, items: [{ ...product(1), image }, { ...product(2), image: "x" }, product(3)] }),
+  );
+  const { toggleSaved } = await openPage();
+  const first = { ...product(1), image: { url: image, variants: [], fallbackUrl: null } };
+  expect(latest).toEqual([first, product(3)]);
+  act(() => toggleSaved(product(3)));
+  expect(JSON.parse(localStorage.getItem("oks.saved")!)).toEqual({ version: 2, items: [first] });
+});
+
 it("is empty on the server", async () => {
-  localStorage.setItem("oks.saved", JSON.stringify({ version: 1, items: [product(2)] }));
+  localStorage.setItem("oks.saved", JSON.stringify({ version: 2, items: [product(2)] }));
   const { Probe } = await openPage();
   expect(renderToString(<Probe />)).toBe("0");
 });

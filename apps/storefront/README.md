@@ -113,7 +113,8 @@ Server kiểm các biến khi khởi động; thiếu hoặc sai thì dừng nga
 | `components/Icon.tsx`, `lib/icons.ts` | Icon SVG của prototype |
 | `lib/navigation.ts` | Cây danh mục và các link cố định. Đổi tên hay thứ tự danh mục thì sửa ở đây |
 | `lib/contact.ts` | Điện thoại, email, tên công ty |
-| `lib/description.ts`, `lib/price.ts` | Ảnh trong mô tả tải khi cần, mỗi bảng nằm trong khung cuộn riêng; cách viết giá |
+| `lib/picture.ts` | `sizes` của từng chỗ có ảnh, và ảnh rút gọn cho `localStorage`. Đổi khung ảnh chính, thẻ hay hộp ảnh lớn thì sửa số ở đây |
+| `lib/description.ts`, `lib/price.ts` | Ảnh trong mô tả tải khi cần, đúng cỡ, mỗi bảng nằm trong khung cuộn riêng; cách viết giá |
 | `lib/api.ts` | Nơi duy nhất gọi backend. Mỗi câu trả lời được giữ tối đa 1 giờ, gắn tag. Trong một lượt xem, request đã lỗi thì không gọi lại |
 | `lib/backend-fetch.ts` | Giới hạn 5 giây cho mỗi request tới backend, kể cả phần thân. `instrumentation.ts` đặt nó bên dưới `fetch` của Next.js |
 | `lib/page-cache.ts` | Nơi Next.js giữ trang và câu trả lời của backend (`cacheHandler`) |
@@ -126,7 +127,9 @@ Server kiểm các biến khi khởi động; thiếu hoặc sai thì dừng nga
 | `lib/toast.ts` | `notify("…")` hiện một thông báo ngắn cho khách |
 | `lib/shared-value.ts` | Giá trị dùng chung giữa các component, mất khi tải lại trang. `toast` và `overlay` dùng nó |
 
-Đổi trường của một dòng trong `localStorage` thì tăng `version` trong file tương ứng; dữ liệu cũ của khách sẽ bị bỏ.
+Đổi trường của một dòng trong `localStorage` thì tăng `version` trong file tương ứng và viết `upgrade` để đọc dữ liệu cũ; không có `upgrade` thì dữ liệu cũ của khách bị bỏ. Phiên bản 1 giữ ảnh là một địa chỉ, phiên bản 2 giữ các cỡ tới 320 px.
+
+Tab còn mở với code cũ thấy phiên bản mới là danh sách trống, và ghi đè khi khách thêm sản phẩm ở đó. Tab có code mới đang mở thì gộp hai danh sách rồi lưu lại; không có tab nào như vậy thì phần bị ghi đè mất.
 
 Mỗi danh sách giữ tối đa 200 sản phẩm (`MAX_ITEMS`), mỗi sản phẩm tối đa 9.999 (`MAX_QUANTITY`). `addToBasket` và `toggleSaved` trả về kết quả, và nơi gọi phải báo cho khách:
 
@@ -154,6 +157,7 @@ Cache nằm trong bộ nhớ (tối đa 256 MB mỗi instance), không ghi ra đ
 
 - **Title:** `seoTitle`, không có thì tên sản phẩm. Không thêm hậu tố.
 - **Description:** `seoDescription`, rồi `summary`, rồi 160 ký tự đầu của mô tả, cắt ở ranh giới từ. Không có gì thì bỏ thẻ.
+- **Ảnh:** `og:image` và JSON-LD dùng bản JPEG (`fallbackUrl`), chưa có thì địa chỉ gốc.
 - **Canonical và `og:url`:** `SITE_URL` cộng slug hiện tại, bỏ query. `SITE_URL` đọc lúc server chạy, không nằm trong bản build.
 - **`og:type`** là `website`: Next.js không nhận `product`. Sản phẩm không có ảnh thì không có `og:image`.
 - **JSON-LD:** `Product` và `BreadcrumbList`. Chỉ có `offers` khi trang hiện giá; `sku`, `brand`, `image`, `description` khi có dữ liệu. Giá và mã lấy từ biến thể đầu tiên, giống trang.
@@ -175,6 +179,7 @@ Có sẵn gì trong `components/ui/`, dùng khi nào:
 | `QuantityInput` | Số lượng từ 1 đến `MAX_QUANTITY` | `size`: `page` (trang sản phẩm), `row` (dòng trong giỏ) |
 | `Dialog` | Hộp thoại. Nội dung vẫn được render khi hộp đóng, để giữ chữ đã gõ; thứ nặng như ảnh lớn thì chỉ render khi mở: `{open && <img … />}` | `size`: `form`, `picture` |
 | `Toast` | Đã có sẵn trong layout và trong mỗi `Dialog` đang mở; chỉ cần gọi `notify` | |
+| `Picture` | Mọi ảnh lấy từ API. Trình duyệt chọn cỡ AVIF theo `sizes`; ảnh chưa xử lý thì dùng địa chỉ gốc | `sizes`: bề rộng ảnh được vẽ, lấy từ `lib/picture.ts` |
 | `Panel` | Khung trắng có viền | `as`, `radius` |
 | `Badge` | Nhãn nhỏ | `variant`: `brand`, `count`, `picture` |
 

@@ -14,7 +14,7 @@ export default defineConfig([
   ...nextVitals,
   ...nextTypeScript,
   globalIgnores([".next/**", ".production-test/**", ".playwright/**", "next-env.d.ts"]),
-  // Pictures come straight from their source until OKS keeps them itself (spec, section 8.5).
+  // The backend makes the sizes of the pictures; components/ui/Picture.tsx offers them to the browser.
   { rules: { "@next/next/no-img-element": "off" } },
   // Buttons, form controls and dialogs look and behave the same everywhere.
   {

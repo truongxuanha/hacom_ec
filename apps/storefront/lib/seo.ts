@@ -6,6 +6,9 @@ import { breadcrumbOf } from "./navigation";
 /** About as much as a search engine shows. */
 const DESCRIPTION_LENGTH = 160;
 
+/** The backend makes no JPEG wider than this. */
+const JPEG_WIDTH = 1200;
+
 const CHARACTERS = new Intl.Segmenter("vi");
 
 /** What the head of a product page says (spec, section 8.4). */
@@ -29,9 +32,9 @@ export function productMetadata(product: Product, siteUrl: string): Metadata {
       images: picture
         ? [
             {
-              url: picture.url,
+              url: sharedAddressOf(picture),
               alt: picture.alt ?? product.name,
-              ...(picture.width && picture.height ? { width: picture.width, height: picture.height } : {}),
+              ...sharedSizeOf(picture),
             },
           ]
         : [],
@@ -56,7 +59,7 @@ export function structuredData(product: Product, siteUrl: string): string {
       name: product.name,
       url,
       description: descriptionOf(product),
-      image: product.media.length > 0 ? product.media.map((picture) => picture.url) : undefined,
+      image: product.media.length > 0 ? product.media.map(sharedAddressOf) : undefined,
       sku: variant?.sku ?? undefined,
       brand: product.brand ? { "@type": "Brand", name: product.brand.name } : undefined,
       offers: price ? { "@type": "Offer", url, price: price.amount, priceCurrency: price.currency } : undefined,
@@ -80,6 +83,15 @@ export function structuredData(product: Product, siteUrl: string): string {
 }
 
 const addressOf = (product: Product, siteUrl: string) => `${siteUrl}/${product.slug}`;
+
+/** For other sites, not all of which read AVIF. */
+const sharedAddressOf = ({ fallbackUrl, url }: Product["media"][number]) => fallbackUrl ?? url;
+
+function sharedSizeOf({ fallbackUrl, width, height }: Product["media"][number]) {
+  if (!width || !height) return {};
+  if (fallbackUrl === null || width <= JPEG_WIDTH) return { width, height };
+  return { width: JPEG_WIDTH, height: Math.max(1, Math.round((height * JPEG_WIDTH) / width)) };
+}
 
 const oneLine = (text: string | null) => (text ?? "").replace(/\s+/g, " ").trim();
 

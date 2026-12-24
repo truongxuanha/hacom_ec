@@ -2,6 +2,16 @@ import type { FakeProduct } from "../tests/production/fake-api";
 
 export const id = (n: number) => `0197f3a0-0000-7abc-8def-${String(n).padStart(12, "0")}`;
 
+/** A picture that OKS keeps in several sizes. `url` is its address at the old shop, which nobody needs any more. */
+export function processed(name: string, width: number, height: number) {
+  const variants = [...[160, 320, 480, 640, 960, 1280].filter((size) => size < width), Math.min(width, 1280)].map((size) => ({
+    url: `https://pictures.example/i/${name}/${size}.avif`,
+    width: size,
+  }));
+  const fallbackUrl = `https://pictures.example/i/${name}/${Math.min(width, 1200)}.jpg`;
+  return { url: `https://old-shop.example/${name}.jpg`, alt: `Ảnh ${name}`, width, height, variants, fallbackUrl };
+}
+
 const GROUP = { id: id(900), name: "Thiết bị Điện & Tự động hóa", slug: "thiet-bi-dien-tu-dong-hoa" };
 const CATEGORY = {
   id: id(901),

@@ -5,6 +5,7 @@ import { useRef } from "react";
 import { flushSync } from "react-dom";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
+import { Picture } from "@/components/ui/Picture";
 import { QuantityInput } from "@/components/ui/QuantityInput";
 import {
   type BasketLine,
@@ -63,16 +64,15 @@ function Basket() {
 
 function Line({ line, onRemove }: { line: BasketLine; onRemove: () => void }) {
   const { variantId, slug, name, sku, image, quantity } = line;
+  const attributes = { width: 64, height: 64, loading: "lazy" } as const;
+  const place = "size-16 object-contain max-sm:size-[50px]";
   return (
     <li className="grid grid-cols-[64px_minmax(0,1fr)_auto] items-center gap-[13px] border-b py-3 max-sm:grid-cols-[52px_minmax(0,1fr)_auto] max-sm:gap-2">
-      <img
-        className={`size-16 object-contain max-sm:size-[50px] ${image ? "" : "opacity-60"}`}
-        src={image ?? "/assets/logo.jpg"}
-        alt=""
-        width={64}
-        height={64}
-        loading="lazy"
-      />
+      {image ? (
+        <Picture className={place} picture={image} sizes="64px" alt="" {...attributes} />
+      ) : (
+        <img className={`${place} opacity-60`} src="/assets/logo.jpg" alt="" {...attributes} />
+      )}
       <div className="text-13 text-muted">
         <Link
           className="block text-14 font-bold wrap-anywhere text-ink hover:text-brand"

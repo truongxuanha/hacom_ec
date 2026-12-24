@@ -21,8 +21,10 @@ export interface BrowserStore<T> {
 interface Options<T> {
   /** Name in localStorage. */
   key: string;
-  /** To be raised when the fields of an item change: what older code stored is then dropped. */
+  /** To be raised when the fields of an item change. What older code stored is then dropped, unless there is `upgrade`. */
   version: number;
+  /** Makes an item that older code stored, in `version`, into one for `parse`, which checks it afterwards. */
+  upgrade?(value: unknown, version: number): unknown;
   /** An item made of a stored value, or null when the value is broken. Anyone can edit localStorage. */
   parse(value: unknown): T | null;
   /** Tells items apart: a list never has two with one id. */
@@ -35,12 +37,14 @@ interface Options<T> {
  * A list kept in localStorage and shared by all components and tabs. Where the browser refuses to store it (blocked or
  * full), it lasts as long as the page.
  */
-export function createBrowserStore<T>({ key, version, parse, idOf, onLost }: Options<T>): BrowserStore<T> {
+export function createBrowserStore<T>({ key, version, upgrade, parse, idOf, onLost }: Options<T>): BrowserStore<T> {
   // One list for every render without items: useSyncExternalStore compares by identity.
   const empty: readonly T[] = [];
   let items = empty;
   /** The stored text that `items` was made of; undefined before the first look. */
   let text: string | null | undefined;
+  /** Whether code of this version wrote `text`. Tabs with older code read an empty list there. */
+  let isOurs = false;
   let isStored = true;
   const listeners = new Set<() => void>();
 
@@ -55,26 +59,58 @@ export function createBrowserStore<T>({ key, version, parse, idOf, onLost }: Opt
     if (stored === text) return;
     text = stored;
     const before = items;
-    items = stored === null ? empty : parseItems(stored);
+    const mayHaveBeenUnseen = isOurs || !isStored;
+    const content = stored === null ? null : parseContent(stored);
+    isOurs = content?.version === version;
+    items = content?.items ?? empty;
+    if (content !== null && !isOurs && mayHaveBeenUnseen && before.length > 0) {
+      // A tab with older code has begun a new list, because it could not read this one.
+      write(unique([...before, ...items]));
+      return;
+    }
     if (!isStored && JSON.stringify(items) !== JSON.stringify(before)) onLost();
     isStored = true;
   }
 
-  function parseItems(stored: string): readonly T[] {
+  /** Null when there is nothing that this code can read. */
+  function parseContent(stored: string): { version: number; items: readonly T[] } | null {
     let content: { version?: unknown; items?: unknown } | null;
     try {
       content = JSON.parse(stored) as typeof content;
     } catch {
-      return empty;
+      return null;
     }
-    if (content?.version !== version || !Array.isArray(content.items)) return empty;
+    const from = content?.version;
+    if (typeof from !== "number" || !Array.isArray(content?.items)) return null;
+    const values: unknown[] = content.items;
+    if (from === version) return { version, items: unique(values.map(parse)) };
+    if (upgrade === undefined || !Number.isInteger(from) || from < 1 || from > version) return null;
+    return { version: from, items: unique(values.map((value) => parse(upgrade(value, from)))) };
+  }
+
+  /** The first MAX_ITEMS of those that are there, and of two with one id the first. */
+  function unique(candidates: readonly (T | null)[]): readonly T[] {
     const byId = new Map<string, T>();
-    for (const value of content.items) {
+    for (const item of candidates) {
       if (byId.size === MAX_ITEMS) break;
-      const item = parse(value);
       if (item !== null && !byId.has(idOf(item))) byId.set(idOf(item), item);
     }
     return [...byId.values()];
+  }
+
+  /** Takes over the items, and stores them if the browser lets it. */
+  function write(next: readonly T[]): void {
+    items = next;
+    const newText = JSON.stringify({ version, items });
+    try {
+      localStorage.setItem(key, newText);
+      text = newText;
+      isOurs = true;
+      isStored = true;
+    } catch {
+      // `text` still names what is stored, so the next refresh keeps our items.
+      isStored = false;
+    }
   }
 
   function notify(): void {
@@ -129,16 +165,7 @@ export function createBrowserStore<T>({ key, version, parse, idOf, onLost }: Opt
       const next = change(items);
       if (next.length > MAX_ITEMS) return "full";
       if (next === items) return outcome();
-      items = next;
-      const newText = JSON.stringify({ version, items });
-      try {
-        localStorage.setItem(key, newText);
-        text = newText;
-        isStored = true;
-      } catch {
-        // `text` still names what is stored, so the next refresh keeps our items.
-        isStored = false;
-      }
+      write(next);
       notify();
       return outcome();
     },

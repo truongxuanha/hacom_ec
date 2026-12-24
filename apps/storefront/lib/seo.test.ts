@@ -121,6 +121,37 @@ describe("Open Graph", () => {
     });
   });
 
+  describe("of a processed picture shows the JPEG", () => {
+    const JPEG = "https://pictures.example/i/abc/1200.jpg";
+    const imageOf = (width: number | null, height: number | null) =>
+      metadata({
+        media: [
+          {
+            url: "https://cdn.example/a.jpg",
+            alt: "Mặt trước",
+            width,
+            height,
+            variants: [{ url: "https://pictures.example/i/abc/160.avif", width: 160 }],
+            fallbackUrl: JPEG,
+          },
+        ],
+      }).openGraph?.images;
+
+    it.each([
+      [1280, 853, 1200, 800],
+      [1280, 3, 1200, 3],
+      [2000, 1, 1200, 1],
+      [1200, 900, 1200, 900],
+      [300, 200, 300, 200],
+    ])("%i × %i as %i × %i", (width, height, shownWidth, shownHeight) => {
+      expect(imageOf(width, height)).toEqual([{ url: JPEG, alt: "Mặt trước", width: shownWidth, height: shownHeight }]);
+    });
+
+    it("without its size when that is not known", () => {
+      expect(imageOf(null, null)).toEqual([{ url: JPEG, alt: "Mặt trước" }]);
+    });
+  });
+
   it("does without the size of the picture, and names it after the product when it has no text", () => {
     const media = [{ url: "https://cdn.example/b.jpg", alt: null, width: null, height: null, variants: [], fallbackUrl: null }];
     expect(metadata({ media }).openGraph?.images).toEqual([
@@ -171,6 +202,16 @@ describe("the structured data", () => {
         { "@type": "ListItem", position: 4, name: "Passbox phòng sạch", item: "https://www.oks.com.vn/passbox" },
       ],
     });
+  });
+
+  it("names the JPEG of a picture that is processed, and the first address of one that is not", () => {
+    const { product } = read({
+      media: [
+        { url: "https://cdn.example/a.jpg", alt: null, width: 300, height: 300, variants: [], fallbackUrl: "https://pictures.example/i/abc/300.jpg" },
+        { url: "https://cdn.example/b.jpg", alt: null, width: null, height: null, variants: [], fallbackUrl: null },
+      ],
+    });
+    expect(product.image).toEqual(["https://pictures.example/i/abc/300.jpg", "https://cdn.example/b.jpg"]);
   });
 
   it("of a product that only has a name leaves everything else out", () => {

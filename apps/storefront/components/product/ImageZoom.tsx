@@ -6,7 +6,9 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { IconButton } from "@/components/ui/IconButton";
+import { Picture } from "@/components/ui/Picture";
 import type { Product } from "@/lib/api";
+import { largeSizes, mainSizes } from "@/lib/picture";
 import { pictureFrame, pictureHeight } from "./styles";
 
 interface Props {
@@ -23,7 +25,7 @@ export function ImageZoom({ name, images, index, onChange }: Props) {
   const image = images[index]!;
   const alt = image.alt ?? name;
   const attributes = {
-    src: image.url,
+    picture: image,
     width: image.width ?? undefined,
     height: image.height ?? undefined,
   };
@@ -39,9 +41,10 @@ export function ImageZoom({ name, images, index, onChange }: Props) {
         data-frame
         onClick={() => setIsOpen(true)}
       >
-        <img
+        <Picture
           className={`${pictureHeight} w-full object-contain mix-blend-multiply transition-transform duration-280 group-hover:scale-[1.025]`}
           {...attributes}
+          sizes={mainSizes(image)}
           alt={alt}
           fetchPriority="high"
         />
@@ -56,9 +59,10 @@ export function ImageZoom({ name, images, index, onChange }: Props) {
             <div
               className={`flex items-center justify-center rounded-[8px] bg-picture-large p-4 ${hasMore ? "h-[min(65dvh,90vw)]" : ""}`}
             >
-              <img
+              <Picture
                 className={`w-auto object-contain ${hasMore ? "max-h-full" : "max-h-[65dvh]"}`}
                 {...attributes}
+                sizes={largeSizes(image)}
                 alt={alt}
               />
             </div>
