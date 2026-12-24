@@ -13,7 +13,7 @@ Profile còn lại: môi trường `local` (máy dev) và `prod`; `aot-training`
 Tài liệu liên quan:
 - Thiết kế và các quyết định kiến trúc (ADR): [docs/technical-design.md](../../docs/technical-design.md).
 - Vận hành (thứ tự deploy, biến môi trường theo vai trò, Valkey, proxy, mô hình đe dọa, CI, các quyết định của chủ dự án): [docs/runbook.md](../../docs/runbook.md).
-- Spec: [nền móng backend](../../docs/superpowers/specs/2026-12-19-backend-foundation-design.md), [lát cắt trang sản phẩm](../../docs/superpowers/specs/2026-12-24-product-detail-slice-design.md).
+- Spec: [nền móng backend](../../docs/superpowers/specs/2026-12-19-backend-foundation-design.md), [lát cắt trang sản phẩm](../../docs/superpowers/specs/2026-12-24-product-detail-slice-design.md), [lát cắt ảnh](../../docs/superpowers/specs/2026-12-24-media-slice-design.md).
 
 ## Lệnh build
 
@@ -66,6 +66,8 @@ Quy ước:
 |---|---|
 | PostgreSQL 18 | `5434` |
 | Valkey 9.2 | `6380` |
+| Kho ảnh (SeaweedFS, giao thức S3) | `8333` |
+| `imgproxy` | `8082` |
 | Grafana (`grafana/otel-lgtm`) | `3000` |
 | OTLP gRPC / HTTP | `4317` / `4318` |
 
@@ -82,7 +84,7 @@ Sửa script khởi tạo hoặc muốn làm lại database từ đầu: `docker
 ./mvnw spring-boot:run
 
 # Máy chỉ có Docker: container Maven không có lệnh docker, nên bật dịch vụ trước và tắt tính năng tự khởi động
-docker compose up -d --wait postgres valkey
+docker compose up -d --wait postgres valkey object-storage imgproxy
 $MVN spring-boot:run -Dspring-boot.run.arguments=--spring.docker.compose.enabled=false
 
 # Kiểm tra (cổng 8080, management 8081)
@@ -91,6 +93,8 @@ open http://localhost:8080/swagger-ui.html
 ```
 
 **Cổng 3000:** Grafana (`otel-lgtm`) và storefront dùng chung cổng này. Cách thứ nhất ở trên bật mọi dịch vụ, kể cả Grafana. Cần chạy storefront ở cổng 3000 thì dùng cách thứ hai (có JDK 25 cũng dùng được, với `$MVN` là `./mvnw`). Cần cả trace thì `docker compose up -d --wait` và [cho storefront cổng khác](../storefront/README.md#chạy).
+
+**Ảnh sản phẩm** cần `object-storage` và `imgproxy`; không bật thì ứng dụng vẫn chạy và trang dùng địa chỉ nguồn. Bật hai dịch vụ này là `worker` tải ảnh thật từ Sapo, tối đa 2 ảnh cùng lúc. Container kho ảnh tự tạo hai bucket `oks-originals` (riêng tư) và `oks-pictures` (công khai, `http://localhost:8333/oks-pictures`); dữ liệu nằm ở volume `oks-object-data`.
 
 Profile `local` chạy Flyway ở chế độ `migrate`. Các profile khác mặc định `validate`: ứng dụng dừng ngay khi schema cũ hơn code.
 
@@ -161,6 +165,7 @@ $MVN verify
 - `ObservabilityTests`, `OtelProfileConfigurationTests`, `TraceIdsTests`: `trace.id` trong log JSON, readiness và liveness, endpoint Prometheus ở cổng quản trị, cấu hình OTLP theo profile.
 - Package `vn.oks.identity`: test của domain, use case (không cần Spring), adapter jOOQ với PostgreSQL thật, và luồng web (`AuthFlowTests`, `PasswordFlowTests`, `SessionCookieTests` chạy server thật). `ValkeyLoginAttemptGuardTests` chứng minh bộ đếm đăng nhập sai không bị vượt khi nhiều request đến cùng lúc; `BootstrapAdminRunnerTests` chứng minh hai instance khởi động cùng lúc chỉ tạo một admin.
 - Package `vn.oks.catalog`: domain, repository và read model `product_page_view` trên PostgreSQL thật, API công khai (`ProductApiTests`), API admin (`AdminProductApiTests`), ghi cùng nhau hoặc không ghi gì và hai người sửa cùng lúc (`AdminProductTransactionTests`), làm sạch HTML (`JsoupHtmlSanitizerTests`). `ConcurrentPageRebuildTests` chứng minh sửa sản phẩm và đổi tên thương hiệu cùng lúc thì trang vẫn có cả hai thay đổi. `JsoupDescriptionPicturesTests`, `PagePicturesTests`, `RebuildAllPagesTests`, `PictureProblemApiTests`: ảnh của kho riêng trên trang, dựng lại trang khi ảnh xong hoặc theo lệnh, báo cáo ảnh lỗi. `CatalogImportTests`: nhập lại không đổi gì, bản ghi hỏng không chặn bản khác, hai lần nhập cùng lúc.
+- Package `vn.oks.media`: đọc kích thước từ đầu file, tải an toàn với server giả (`HttpPictureSourceTests`: host lạ, chuyển hướng, quá 20 MB, quá giờ), hàng đợi trên PostgreSQL thật (`JooqPictureQueueTests`), một lượt xử lý và việc báo ảnh xong (`ProcessPicturesTests`). `S3PictureStoreTests`, `ImgproxyRendererTests` và `MediaPipelineTests` chạy với SeaweedFS và `imgproxy` thật (`vn.oks.testsupport.MediaContainers`, chỉ khởi động khi có test cần).
 - Package `vn.oks.migration`: đọc file nhập (`CatalogFileTests`), và chạy runner với cả file dữ liệu dev `tools/seed/catalog-dev.json` (`CatalogFileRunnerTests`).
 - Package `vn.oks.delivery`: chia tag thành job (`EnqueueRefreshTests`), job tạo trong transaction của thay đổi (`ProductsChangedListenerTests`), và cả job chạy với hai storefront giả và một Cloudflare giả (`RefreshPagesJobHandlerTests`): thứ tự, lỗi từng bước, key và token không lọt vào lỗi hay log.
 - `OpenApiContractTest`: tài liệu OpenAPI sinh ra khớp file đã commit (mục [Hợp đồng OpenAPI và api-client](#hợp-đồng-openapi-và-api-client)).
@@ -449,7 +454,7 @@ class ReindexProductJobHandler implements BackgroundJobHandler<ReindexProductJob
 - `shared` chỉ có `BackgroundJob` (marker), `BackgroundJobHandler<T>` và port `BackgroundJobs`; JobRunr nằm trong `platform` (`DispatchJobRequest` gói job rồi điều phối tới handler của module). Nhờ vậy tầng application và domain không phụ thuộc framework.
 - **Handler phải idempotent.** JobRunr chạy lại sau lỗi (tối đa 10 lần, backoff tăng dần) và có thể chạy lại khi worker dừng giữa chừng.
 - **Job đã lưu nhớ tên đầy đủ của class.** Đổi tên, đổi package hoặc đổi thành phần của record sẽ làm các job đang chờ không đọc được: giữ chúng đọc được, hoặc chờ hàng đợi rỗng trước khi đổi.
-- **Job định kỳ:** `BackgroundJobs.scheduleRecurring(id, cron, job)`, id dạng `<module>.<tên-kebab>`, cron 5 trường đọc theo giờ `Asia/Ho_Chi_Minh` (kể cả khi container chạy UTC). Đăng ký ở một `ApplicationRunner` gắn `@WorkerRole` (mẫu: `RecurringJobsRegistrar`, đang đăng ký `platform.idempotency-cleanup` mỗi giờ). Đăng ký lại cùng id thì thay lịch. **Xóa hoặc đổi tên một job định kỳ trong code không xóa lịch cũ**: xóa nó ở dashboard hoặc bằng `BackgroundJob.deleteRecurringJob(id)`.
+- **Job định kỳ:** `BackgroundJobs.scheduleRecurring(id, cron, job)`, id dạng `<module>.<tên-kebab>`, cron 5 trường đọc theo giờ `Asia/Ho_Chi_Minh` (kể cả khi container chạy UTC). Đăng ký ở một `ApplicationRunner` gắn `@WorkerRole` (mẫu: `RecurringJobsRegistrar`, đang đăng ký `platform.idempotency-cleanup` mỗi giờ; `MediaStartup` đăng ký `media.process-pictures` mỗi 5 phút). Đăng ký lại cùng id thì thay lịch. **Xóa hoặc đổi tên một job định kỳ trong code không xóa lịch cũ**: xóa nó ở dashboard hoặc bằng `BackgroundJob.deleteRecurringJob(id)`.
 - **Dashboard** ở cổng `8000` của `worker`, có basic auth lấy từ `JOBRUNR_DASHBOARD_USERNAME` và `JOBRUNR_DASHBOARD_PASSWORD`. Thiếu hai biến này thì `worker` không khởi động. Ở `local` hai biến là `admin`/`admin` (`application-local.yml`). Cổng nghe trên mọi địa chỉ: không publish ra ngoài (runbook, mục 6).
 - `JOBRUNR_WORKER_COUNT` (mặc định 5) là số job chạy đồng thời; mỗi job có thể giữ một kết nối, nên giữ thấp hơn `DB_POOL_SIZE`. Metric của JobRunr được bật (`jobrunr.jobs.metrics.enabled=true`); tên metric trên Prometheus chưa được kiểm.
 
@@ -558,6 +563,26 @@ python3 -I tools/sapo/make_seed.py --pages <thư-mục-*.html> --collections <co
 python3 -I -m unittest discover -s tools/sapo -p 'test_*.py'
 ```
 
+## Ảnh
+
+Module `media` giữ hàng đợi ảnh và kho ảnh. Module khác chỉ dùng hai thứ:
+
+- **`PictureLibrary.pictures(địa chỉ nguồn)`**, gọi trong transaction dựng trang: ghi nhận địa chỉ mới, tạo job, và trả về các ảnh đã xong. Địa chỉ không có trong câu trả lời thì hiện nguyên như cũ. Gọi **một lần cho mỗi transaction**, sau khi khóa các dòng của mình, để không deadlock.
+- **Event `PicturesReady`**: các ảnh vừa xong, tối đa 500 địa chỉ mỗi event. Listener chạy trong transaction của việc báo, nên listener lỗi thì ảnh được báo lại ở lượt sau. `media` không phụ thuộc `catalog`.
+
+| Class | Việc |
+|---|---|
+| `ProcessPictures` | Một lượt: nhận ảnh cho tới khi hết việc, quá 30 giây hoặc một dịch vụ ngừng; rồi báo ảnh xong |
+| `ProcessPicture` | Một ảnh: tải, kiểm, lưu gốc, tạo các cỡ. Chạy lại vô hại vì tên file lấy từ nội dung |
+| `AnnouncePictures` | Báo theo lô 500; lô lỗi thì báo từng ảnh, để một sản phẩm hỏng không cản các sản phẩm khác |
+| `JooqPictureQueue` | Trạng thái `PENDING`, `READY`, `REJECTED`. Tối đa 2 ảnh được giữ chỗ cùng lúc cho mọi `worker`, mỗi chỗ 5 phút |
+| `SapoPictures` | Mọi điều chỉ đúng với Sapo (đổi sang `https`, bỏ `/thumb/<cỡ>/` để lấy ảnh gốc). Xóa cùng Sapo |
+
+- **Lỗi của một ảnh** có ba loại: `RejectedPicture` (không bao giờ được, dừng), `IOException` (lần này hỏng, thử lại sau 1, 2, 4… phút, tối đa 6 giờ), `UnavailableService` (dịch vụ ngừng, dừng cả lượt).
+- **Giới hạn thời gian đi cùng nhau:** tổng trong trường hợp xấu nhất là 280 giây, phải dưới 5 phút giữ chỗ. Đổi một giới hạn hay thêm một cỡ ảnh thì tính lại theo Javadoc của `MediaProperties`.
+- `media.assets.width` và `height` là của bản AVIF rộng nhất, không phải ảnh gốc.
+- Vận hành, danh sách ảnh lỗi (`GET /api/v1/admin/picture-problems`), thử lại: [runbook, mục 13](../../docs/runbook.md#13-ảnh-sản-phẩm).
+
 ## Quan sát hệ thống
 
 | Gì | Cách |
@@ -597,7 +622,7 @@ pnpm -F @oks/api-client check
 
 ## Cấu trúc module
 
-Đã có code: `catalog`, `routing`, `identity`, `delivery`, `migration`, `shared`, `platform`. Các module còn lại mới có `package-info.java`.
+Đã có code: `catalog`, `media`, `routing`, `identity`, `delivery`, `migration`, `shared`, `platform`. Các module còn lại mới có `package-info.java`.
 
 | Package | Trách nhiệm |
 |---|---|
@@ -606,7 +631,7 @@ pnpm -F @oks/api-client check
 | `quotation` | Yêu cầu báo giá (RFQ) |
 | `search` | `SearchPort`, Meilisearch, fallback PostgreSQL |
 | `routing` | Slug một cấp dùng chung toàn site, slug cũ chuyển hướng về slug hiện tại |
-| `media` | Upload, presigned URL, biến thể ảnh |
+| `media` | Tải ảnh về kho riêng, tạo các cỡ (mục [Ảnh](#ảnh)); sau này: upload, presigned URL |
 | `identity` | Tài khoản admin, phân quyền, bảo mật web, audit log |
 | `notification` | Email, Zalo OA, Telegram |
 | `delivery` | Revalidate Next.js, warm-up, purge Cloudflare |
@@ -713,6 +738,9 @@ Biến môi trường dùng ở staging/production. Bảng theo từng vai trò,
 | `OKS_CATALOG_FILE` | Chỉ cho `worker`: file nhập khi khởi động (mục [Nhập danh mục và sản phẩm từ file](#nhập-danh-mục-và-sản-phẩm-từ-file)); rỗng là không nhập. **Gỡ sau khi nhập xong** |
 | `OKS_STOREFRONT_ORIGINS`, `OKS_REVALIDATE_KEY` | Chỉ cho `worker`: địa chỉ từng instance storefront và key để làm mới cache của chúng. Bắt buộc ở `prod`; để trống ở máy dev thì `worker` bỏ qua việc làm mới. Giới hạn thời gian warm-up cho mỗi instance là `oks.delivery.warm-up-limit`, mặc định `30s` ([runbook, mục 8](../../docs/runbook.md#làm-mới-trang-sau-khi-sửa-sản-phẩm)) |
 | `OKS_REBUILD_PAGES` | Chỉ cho `worker`: `true` thì dựng lại mọi trang sản phẩm một lần mỗi khi khởi động (mục [Quy ước jOOQ](#quy-ước-jooq)). **Gỡ sau khi dựng xong** |
+| `OKS_MEDIA_PUBLIC_BASE_URL` | Địa chỉ công khai của kho ảnh, cho cả `api` và `worker`. Bắt buộc ở `prod`; để trống ở nơi khác thì trang dùng địa chỉ nguồn |
+| `OKS_MEDIA_STORAGE_*`, `OKS_MEDIA_IMGPROXY_*`, `OKS_MEDIA_ALLOWED_HOSTS` | Chỉ cho `worker`: kho ảnh, `imgproxy`, host được phép tải ảnh ([từng biến](../../docs/runbook.md#2-biến-môi-trường-theo-vai-trò)). Bắt buộc ở `prod`, trừ `OKS_MEDIA_STORAGE_REGION` và `OKS_MEDIA_ALLOWED_HOSTS` có mặc định |
+| `OKS_RETRY_PICTURES` | Chỉ cho `worker`: `true` thì đưa ảnh bị từ chối vào hàng đợi lại, một lần mỗi khi khởi động. **Gỡ sau khi xong** |
 | `CLOUDFLARE_ZONE_ID`, `CLOUDFLARE_API_TOKEN`, `OKS_PUBLIC_BASE_URL` | Chỉ cho `worker`: purge Cloudflare. Đặt cả ba hoặc không đặt |
 | `SERVER_PORT`, `MANAGEMENT_PORT` | Mặc định 8080 và 8081 |
 
@@ -720,7 +748,7 @@ Profile `prod` tắt Swagger/OpenAPI, đặt cookie session `Secure` và ghi log
 
 ## Migration và vai trò `migrate`
 
-- File migration: `src/main/resources/db/migration/<module>/V<yyyy>_<MM>_<dd>_<HHmm>__<module>_<mô_tả>.sql`. Version theo thời gian để nhiều module thêm migration song song không đụng số. Mỗi module một schema (`platform`, `identity`, `routing`, `catalog`, `jobrunr`), và migration đầu tiên của schema mới phải tự `CREATE SCHEMA IF NOT EXISTS` (mẫu: `routing`), vì Flyway chỉ tạo schema khai trong `spring.flyway.schemas` ở database chưa migrate lần nào; bảng lịch sử Flyway ở `platform.flyway_schema_history`. Không có khóa ngoại giữa các schema. Câu `GRANT` dùng placeholder `${app_role}`.
+- File migration: `src/main/resources/db/migration/<module>/V<yyyy>_<MM>_<dd>_<HHmm>__<module>_<mô_tả>.sql`. Version theo thời gian để nhiều module thêm migration song song không đụng số. Mỗi module một schema (`platform`, `identity`, `routing`, `catalog`, `media`, `jobrunr`), và migration đầu tiên của schema mới phải tự `CREATE SCHEMA IF NOT EXISTS` (mẫu: `routing`), vì Flyway chỉ tạo schema khai trong `spring.flyway.schemas` ở database chưa migrate lần nào; bảng lịch sử Flyway ở `platform.flyway_schema_history`. Không có khóa ngoại giữa các schema. Câu `GRANT` dùng placeholder `${app_role}`.
 - Đã chạy ở môi trường thật thì **không sửa**; thay đổi phá tương thích làm theo expand → migrate → contract (technical-design mục 9.5).
 - Cột chung của bảng aggregate: `id uuid` (UUIDv7 do domain sinh bằng `UuidCreator.getTimeOrderedEpoch()`), `version bigint`, `created_at`/`updated_at timestamptz`, `created_by`/`updated_by uuid null`. Mọi cột thời gian là `timestamptz`; code lấy giờ từ bean `Clock`.
 - **Chạy `migrate`:** cùng image, `SPRING_PROFILES_ACTIVE=prod,migrate`, ba biến `DB_URL`, `DB_MIGRATOR_USERNAME`, `DB_MIGRATOR_PASSWORD` (ví dụ ở mục Image). Tiến trình chạy Flyway rồi thoát: mã `0` là thành công, khác `0` thì dừng deploy. Nó không mở cổng và không cần Valkey hay OpenTelemetry. `MigrateRoleTests` kiểm: mã thoát `0`, `api` và `worker` ở `prod` dừng khi schema cũ hơn code, `oks_app` chạy DDL bị từ chối.
@@ -808,7 +836,7 @@ Hai workflow GitHub Actions của backend và client ở `.github/workflows/` (c
 | `api-client.yml` | Job `check`: `pnpm install --frozen-lockfile`, sinh client, kiểm file sinh ra không lệch bản đã commit, typecheck, chạy test của client |
 
 - Cả hai có bộ lọc `paths:`: PR không đụng tới đường dẫn nào thì workflow không chạy.
-- CI chạy `./mvnw -B verify` một fork, không `-DforkCount` (spec 14.1): bộ test lúc đó (859 test) chạy hết khoảng 2 phút ở máy dev, và một fork cho kết quả ổn định. Ở máy dev có thể thêm `-DforkCount=3` cho nhanh. Job `verify` không bật dịch vụ nào, vì test tự dựng PostgreSQL và Valkey; **đừng thêm Valkey ở cổng 6380** vào job này.
+- CI chạy `./mvnw -B verify` một fork, không `-DforkCount` (spec 14.1): bộ test lúc đó (859 test) chạy hết khoảng 2 phút ở máy dev, và một fork cho kết quả ổn định. Ở máy dev có thể thêm `-DforkCount=3` cho nhanh. Job `verify` không bật dịch vụ nào, vì test tự dựng PostgreSQL, Valkey, kho ảnh và `imgproxy`; **đừng thêm Valkey ở cổng 6380** vào job này.
 - Mọi action ghim bằng mã commit đầy đủ (ghi phiên bản trong comment); Dependabot cập nhật hằng tuần.
 - **Cổng Trivy** giữ nguyên (HIGH và CRITICAL, chỉ lỗ hổng đã có bản vá, mã thoát 1). Hai thứ làm nó xanh: `apt-get upgrade` ở stage chạy (mục Image) xóa 6 lỗ hổng gói hệ điều hành; và `apps/backend/.trivyignore.yaml` (đầu vào `trivyignores` của action) bỏ qua đúng 5 lỗ hổng HIGH của thư viện Go trong `/usr/bin/pebble` (Go 1.27.3, sửa ở 1.27.5; không phải gói dpkg nên `apt` không sửa được; không có gì trong image khởi động nó), mỗi mục giới hạn ở file đó. **Ngoại lệ hết hạn 05/01/2027**: sau ngày đó cổng đỏ trở lại, đúng như thiết kế. Việc phải làm khi đó: [runbook, mục 10](../../docs/runbook.md#cổng-trivy-và-ngoại-lệ-pebble).
 - Job `image` truyền `PACKAGE_UPGRADE_STAMP` (ngày UTC) cho `docker build`, nên một lần chạy lại sau nửa đêm UTC có thể có gói mới hơn lần chạy trước của cùng commit.

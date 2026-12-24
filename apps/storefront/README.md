@@ -1,6 +1,6 @@
 # Storefront
 
-Website công khai của OKS: Next.js 16 (App Router, ISR), React 19, Tailwind 4. Thiết kế: [spec lát cắt trang sản phẩm](../../docs/superpowers/specs/2026-12-24-product-detail-slice-design.md).
+Website công khai của OKS: Next.js 16 (App Router, ISR), React 19, Tailwind 4. Thiết kế: [spec lát cắt trang sản phẩm](../../docs/superpowers/specs/2026-12-24-product-detail-slice-design.md), [spec lát cắt ảnh](../../docs/superpowers/specs/2026-12-24-media-slice-design.md).
 
 ## Chạy
 
@@ -15,7 +15,7 @@ pnpm test:production         # build, chạy bản production với API giả (k
 ```
 
 - **Phải có backend đang chạy:** không có thì mọi địa chỉ sản phẩm trả `500`. Cách chạy ở [mục dưới](#chạy-với-backend-thật). `typecheck`, `lint`, `test`, `build` và `test:production` không cần backend.
-- **Cổng 3000 trùng với Grafana** của `docker-compose.yml`. `docker compose up` không nêu tên dịch vụ, hay `./mvnw spring-boot:run` (tự bật compose), đều mở Grafana ở đó. Chỉ bật `postgres` và `valkey` như mục dưới, hoặc cho storefront cổng khác: `pnpm dev -p 3100` (`pnpm start -p 3100`), rồi sửa cổng trong `SITE_URL` của `.env.local` và trong `OKS_STOREFRONT_ORIGINS` của backend.
+- **Cổng 3000 trùng với Grafana** của `docker-compose.yml`. `docker compose up` không nêu tên dịch vụ, hay `./mvnw spring-boot:run` (tự bật compose), đều mở Grafana ở đó. Chỉ bật các dịch vụ nêu tên ở mục dưới, hoặc cho storefront cổng khác: `pnpm dev -p 3100` (`pnpm start -p 3100`), rồi sửa cổng trong `SITE_URL` của `.env.local` và trong `OKS_STOREFRONT_ORIGINS` của backend.
 
 `next dev` có thể mất giới hạn 5 giây của request tới backend sau khi nạp lại code (hot reload). Khởi động lại `pnpm dev` là có lại; bản production không bị.
 
@@ -24,9 +24,10 @@ pnpm test:production         # build, chạy bản production với API giả (k
 Backend và storefront phải có cùng hai key, và backend phải biết địa chỉ storefront. Thiếu địa chỉ thì sửa sản phẩm xong, trang vẫn cũ tới 1 giờ.
 
 ```bash
-# Ở gốc repo. Nêu tên hai dịch vụ, để không bật Grafana (cổng 3000).
+# Ở gốc repo. Nêu tên dịch vụ, để không bật Grafana (cổng 3000).
+# Không có object-storage và imgproxy thì trang dùng ảnh ở địa chỉ nguồn.
 # Grafana đang chạy từ trước thì tắt: docker compose stop otel-lgtm
-docker compose up -d --wait postgres valkey
+docker compose up -d --wait postgres valkey object-storage imgproxy
 
 # Trong apps/backend; hai key giống trong .env.local của storefront. $MVN: xem README backend
 $MVN spring-boot:run '-Dspring-boot.run.arguments=--spring.docker.compose.enabled=false --oks.migration.catalog-file=../../tools/seed/catalog-dev.json --OKS_STOREFRONT_ORIGINS=http://127.0.0.1:3000 --OKS_INTERNAL_KEY=<key-1> --OKS_REVALIDATE_KEY=<key-2>'
@@ -81,9 +82,9 @@ pnpm check:lighthouse
 | `check:lighthouse` | Lighthouse giả lập điện thoại, 5 lượt, lấy trung vị. Báo cáo từng lượt ở `.lighthouse/` | LCP 2,0 s, CLS 0,05 |
 
 - Thử với giới hạn khác: `check:bundle 100`, `check:lighthouse --lcp 1.5 --cls 0.01`.
-- Trang đo có đủ mọi phần, đã nằm trong cache, dùng API giả. Ảnh nặng 35 KB: 9 trên 10 ảnh chính của site hiện tại không nặng hơn. Dung lượng ảnh quyết định phần lớn LCP: ảnh 14 KB (trung vị của site) cho 1,35 s, 35 KB cho 1,88 s, 90 KB cho 2,86 s.
+- Trang đo có đủ mọi phần, đã nằm trong cache, dùng API giả. Ảnh là file AVIF thật trong `scripts/pictures/`, có các cỡ như ảnh đã xử lý. Điện thoại lấy bản 20 KB cho ảnh chính, nặng hơn ảnh chính của mọi sản phẩm trong dữ liệu mẫu (trung vị 6 KB, nặng nhất 19 KB). Ảnh nào không tải được thì lệnh báo lỗi, vì số đo khi đó không đúng. Dung lượng ảnh quyết định phần lớn LCP.
 - **Check nên bắt buộc trên GitHub:** `storefront-check` và `storefront-browser` (có `check:bundle`). Workflow chỉ chạy khi PR sửa các đường dẫn khai trong file đó; PR khác sẽ chờ mãi một check bắt buộc không chạy, nên phải xử lý bộ lọc `paths` trước khi bật.
-- **Chưa đặt `storefront-lighthouse` làm check bắt buộc** cho tới khi có đủ hai điều kiện: 10 đến 20 lượt chạy trên GitHub để biết số dao động bao nhiêu, và ảnh thu nhỏ từ lát cắt `media` (dung lượng ảnh quyết định phần lớn LCP). Job này vẫn báo đỏ khi vượt giới hạn. Số đo trong CI không phải số của mọi trang: với ảnh thật từ CDN của Sapo, bốn trang đo ngày 24/12/2026 có LCP 1,97 đến 3,53 s. Trung vị LCP là 1,88 đến 1,95 s trên máy 12 nhân, khoảng 1,97 s với 2 nhân và có lần 2,02 s (vượt giới hạn) khi CPU bị siết còn nửa nhân.
+- **Chưa đặt `storefront-lighthouse` làm check bắt buộc** cho tới khi có 10 đến 20 lượt chạy trên GitHub để biết số dao động bao nhiêu. Job này vẫn báo đỏ khi vượt giới hạn. Số đo trong CI không phải số của mọi trang. Ở máy dev 12 nhân ngày 25/12/2026, LCP trung vị 5 lượt của bốn trang thật là 1,50, 1,58, 1,73 và 1,73 s (ảnh từ kho riêng, cùng máy); trung vị của trang trong CI là 1,58 s.
 - Không chấm điểm SEO của Lighthouse, vì bản build này có `noindex`.
 
 ## Biến môi trường

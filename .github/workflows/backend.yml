@@ -2,8 +2,9 @@
 #
 # - Every third-party action is pinned by commit SHA; the comment names the release (Dependabot keeps both current).
 # - Nothing here needs a repository secret: the registry login uses the workflow's own GITHUB_TOKEN.
-# - The tests start their own PostgreSQL and Valkey (Testcontainers), so the job starts no service of its own. Do not add a
-#   Valkey on port 6380 here: a local profile run would read it instead of the test's unreachable address (RateLimitSwitchTests).
+# - The tests start their own PostgreSQL, Valkey, object storage (SeaweedFS) and imgproxy (Testcontainers), so the job starts
+#   no service of its own. Do not add a Valkey on port 6380 here: a local profile run would read it instead of the test's
+#   unreachable address (RateLimitSwitchTests).
 name: backend
 
 on:
@@ -17,7 +18,7 @@ on:
       # CatalogFileRunnerTests imports the development data set.
       - "tools/seed/**"
       - "tools/sapo/**"
-      # The tests read the role script from here (TestContainers).
+      # The tests read the role script and the keys of the object storage from here (TestContainers, MediaContainers).
       - "infra/**"
       - ".github/workflows/backend.yml"
   push:

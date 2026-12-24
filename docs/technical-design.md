@@ -2,13 +2,14 @@
 
 | Mục | Nội dung |
 |---|---|
-| Phiên bản | 0.6 (bản nháp) |
+| Phiên bản | 0.7 (bản nháp) |
+| Thay đổi 0.7 | Khớp với [lát cắt ảnh](superpowers/specs/2026-12-24-media-slice-design.md): chỉ AVIF và một bản JPEG, bỏ WebP; `imgproxy` nội bộ; hai bucket (mục 3, 4, 6.2, 6.3, 7.5, 9.3, 15, ADR-011); số đo LCP mới (mục 11) |
 | Thay đổi 0.6 | Khớp với [lát cắt trang sản phẩm](superpowers/specs/2026-12-24-product-detail-slice-design.md): storefront dùng ISR, cache trong bộ nhớ từng instance (mục 3, 7.1, 7.4, ADR-018); module `routing`, slug cũ và mới chung một bảng (mục 5, 9.2, ADR-017); trang sản phẩm không cache ở Valkey (mục 6.4); tag và cách làm mới (mục 8); ngân sách JavaScript 165 KB (mục 11); trả lời câu hỏi số 6 |
 | Thay đổi 0.5 | Khớp với nền móng backend đã dựng (spec `docs/superpowers/specs/2026-12-19-backend-foundation-design.md`): phiên bản cụ thể (mục 3); job tạo trong cùng transaction, bỏ Event Publication Registry (mục 6.2, 6.3, 8); UUIDv7 thay `bigint` (mục 9.1); trace/metric qua OTLP, log ECS (mục 12); CI, image có AOT cache, vai trò `migrate` (mục 6.1, 15); thêm ADR-014, 015, 016 |
 | Thay đổi 0.4 | Sửa cách chuyển việc từ event sang worker (mục 6.2, 6.3, 8); khung backend đã dựng tại `apps/backend` |
 | Thay đổi 0.3 | Giữ giỏ hàng và đặt hàng nhưng làm sau giai đoạn 1; chừa sẵn thiết kế (mục 9.7, ADR-013) |
 | Thay đổi 0.2 | Chốt admin dùng React SPA (mục 7.6, ADR-008); cập nhật giới hạn purge của Cloudflare Free đã kiểm tra (mục 8) |
-| Ngày | 24/12/2026 (bản 0.6; bản đầu 19/12/2026) |
+| Ngày | 25/12/2026 (bản 0.7; bản đầu 19/12/2026) |
 | Trạng thái | Đề xuất, chờ duyệt |
 | Tài liệu liên quan | [Overview.md](../Overview.md) (tổng quan nghiệp vụ, phạm vi, lộ trình); [runbook.md](runbook.md) (vận hành backend); [README backend](../apps/backend/README.md) và [README storefront](../apps/storefront/README.md) (quy ước code) |
 | Người đọc | Đội phát triển, người duyệt kỹ thuật |
@@ -64,6 +65,9 @@ Phiên bản của backend được kiểm ngày 19/12/2026, của storefront ng
 | Flyway | 12.11.0 | Do Boot 4.2.1 quản lý; chỉ kiểm thử tới PostgreSQL 18 |
 | JobRunr | 9.1.1 | `jobrunr-spring-boot-4-starter` |
 | jsoup | 1.24.1 | Làm sạch HTML của mô tả sản phẩm |
+| AWS SDK cho Java (S3) | 2.46.7 | Chỉ dùng lệnh ghi file của giao thức S3, nên đổi kho ảnh không phải sửa code |
+| imgproxy | 4.0.28 | `darthsim/imgproxy`; tạo các cỡ ảnh, chỉ `worker` gọi (mục 7.5) |
+| SeaweedFS cho dev và test | 4.59 | `chrislusf/seaweedfs`; thay R2. Không dùng MinIO vì bản cộng đồng đã ngừng phát hành image |
 | Bucket4j, Caffeine | 8.23.0 (Lettuce), 3.3.1 | Rate limit; cache L1 |
 | PostgreSQL | 18 | `postgres:18-alpine`. Có sẵn `uuidv7()`, nhưng ID do domain sinh (ADR-015) |
 | Valkey | 9.2 | `valkey/valkey:9.2-alpine`, license BSD; thay Redis (Redis 8 dùng license AGPL/kép). Client Lettuce chạy được với cả hai |
@@ -95,11 +99,13 @@ flowchart TD
     API --> DB[(PostgreSQL)]
     API --> R[(Redis<br/>session, rate limit, cache L2)]
     API --> MS[(Meilisearch)]
-    API --> S3[(R2 / S3<br/>ảnh, tài liệu)]
+    S3[(R2 / S3<br/>ảnh gốc, ảnh công khai)]
 
     WK[Spring Boot - vai trò worker × M] --> DB
     WK --> MS
     WK --> S3
+    WK -->|tạo các cỡ ảnh| IMG[imgproxy<br/>nội bộ]
+    IMG -->|đọc ảnh gốc| S3
     WK -->|revalidate + warm-up| WEB
     WK -->|purge theo URL / tag| CF
     WK --> MAIL[Email / Zalo OA]
@@ -183,7 +189,7 @@ Cùng một file jar và một image Docker. Vai trò `api` không chạy job n�
 - Module chỉ gọi nhau qua API công khai của module hoặc qua **domain event**.
 - Event nghiệp vụ dùng `ApplicationEventPublisher`, và listener chạy **đồng bộ, trong cùng transaction** với thao tác. Việc của listener là cập nhật dữ liệu liên quan (ví dụ read model), hoặc **tạo job** nếu việc cần chạy nền.
 - **Không dùng Event Publication Registry** (bảng `event_publication`, listener bất đồng bộ sau commit, staleness monitor). Registry chỉ gửi event cho listener có mặt trong tiến trình phát event, nên worker không đọc được; cách đó cần thêm một bước (listener tạo job sau commit). Tạo job trong cùng transaction bỏ được cả bước đó (ADR-007).
-- Event đã có: `ProductsChanged` (một event cho mỗi lần sửa hoặc mỗi lô nhập, module `delivery` nghe để tạo job làm mới trang). Ví dụ sẽ thêm: `ArticlePublished`, `QuoteRequestSubmitted`.
+- Event đã có: `ProductsChanged` (một event cho mỗi lần sửa hoặc mỗi lô nhập, module `delivery` nghe để tạo job làm mới trang); `PicturesReady` (ảnh đã ở kho riêng, module `catalog` nghe để dựng lại các trang dùng ảnh đó). Ví dụ sẽ thêm: `ArticlePublished`, `QuoteRequestSubmitted`.
 
 ### 6.3. Job nền
 
@@ -194,7 +200,7 @@ Cùng một file jar và một image Docker. Vai trò `api` không chạy job n�
 - Bảng JobRunr nằm ở schema `jobrunr`, do migration Flyway tạo (script sinh bằng công cụ chính thức của JobRunr), không do JobRunr tự tạo: nhờ vậy `oks_app` không cần quyền DDL (ADR-016).
 - Chuỗi đảm bảo không mất việc: dữ liệu và job commit cùng nhau → job nằm trong DB → worker lấy job, retry nếu lỗi.
 - Mọi job phải **idempotent**: chạy lại không tạo dữ liệu trùng. Retry mặc định 10 lần với backoff tăng dần, quá số lần thì chuyển vào trạng thái lỗi để xử lý thủ công.
-- Giới hạn số job chạy đồng thời (`JOBRUNR_WORKER_COUNT`, thấp hơn pool DB). Giới hạn riêng theo loại job (import, ảnh, AI) làm khi có job loại đó.
+- Giới hạn số job chạy đồng thời (`JOBRUNR_WORKER_COUNT`, thấp hơn pool DB). Giới hạn riêng theo loại job làm khi có job loại đó: ảnh đã có, tối đa 2 ảnh cùng lúc cho mọi `worker` cộng lại, giữ bằng chỗ có thời hạn trong database.
 - Job định kỳ dùng recurring job của JobRunr, không dùng `@Scheduled`, vì chỉ JobRunr bảo đảm job chạy đúng một nơi khi có nhiều worker. Job định kỳ đầu tiên dọn khóa idempotency hết hạn.
 
 ### 6.4. Cache trong backend
@@ -264,10 +270,15 @@ Hiện mới có trang sản phẩm. Không dùng `"use cache"`: đã thử, slu
 
 ### 7.5. Ảnh
 
-- Ảnh gốc upload lên R2. Worker tạo sẵn biến thể WebP và AVIF theo bộ kích thước cố định (ví dụ 160, 320, 640, 960, 1280 px).
-- Next.js dùng custom image loader trỏ thẳng tới các biến thể trên CDN. Không dùng tính năng tối ưu ảnh tại chỗ của Next.js, để tránh tốn CPU của VPS.
-- Mọi ảnh có `width` và `height` cố định để tránh layout shift. Ảnh banner đầu trang được ưu tiên tải (`priority`), các ảnh dưới màn hình tải lazy.
-- **Chưa làm (lát cắt `media`).** Hiện trang dùng thẳng ảnh gốc trên CDN của Sapo, nên trang có ảnh nặng vượt mục tiêu LCP (mục 11). Phải chuyển ảnh về kho của mình trước khi hủy Sapo.
+**Đã có cho sản phẩm** ([spec](superpowers/specs/2026-12-24-media-slice-design.md), [vận hành](runbook.md#13-ảnh-sản-phẩm)). Upload từ admin, ảnh bài viết và trang chủ đi cùng các lát cắt đó, dùng lại phần xử lý này.
+
+- **Các cỡ:** AVIF rộng 160, 320, 480, 640, 960, 1280 px, không phóng to ảnh gốc; và một JPEG rộng tối đa 1200 px cho ảnh chia sẻ link và trình duyệt không đọc được AVIF. Không có WebP: mọi trình duyệt website hỗ trợ đều đọc được AVIF, nên bỏ nó giảm gần nửa số file.
+- **Hai bucket:** ảnh gốc ở bucket riêng tư, để tạo lại khi đổi cỡ hay định dạng; các cỡ ở bucket công khai qua CDN. Ảnh công khai không còn thông tin ẩn như vị trí chụp.
+- **Địa chỉ** là `<địa chỉ kho ảnh>/i/<SHA-256 của ảnh gốc>/<rộng>.avif`. Nội dung đổi thì địa chỉ đổi, nên CDN và trình duyệt giữ một năm và không bao giờ phải purge ảnh.
+- **Luồng:** lưu sản phẩm → `media` ghi địa chỉ nguồn và tạo job trong cùng transaction → `worker` tải, kiểm, lưu gốc, nhờ `imgproxy` tạo các cỡ → event `PicturesReady` → `catalog` dựng lại các trang dùng ảnh → làm mới website (mục 8). Chưa xong hoặc bị từ chối thì trang dùng địa chỉ nguồn.
+- **`imgproxy`** chạy trong mạng nội bộ, chỉ `worker` gọi, chỉ đọc bucket ảnh gốc. Thư viện giải mã ảnh nằm ngoài tiến trình Java, nên ảnh hỏng không làm sập `worker`.
+- **An toàn:** chỉ tải qua `https` từ danh sách host cho phép, kể cả khi bị chuyển hướng; tối đa 20 MB và 50 triệu điểm ảnh; nhận JPEG, PNG, WebP, GIF theo nội dung file, không nhận SVG.
+- **Website** dùng `<picture>` với `srcset` và `sizes`, trình duyệt tự chọn cỡ. Không dùng tính năng tối ưu ảnh của Next.js, để không tốn CPU của VPS. Ảnh có `width` và `height` thật; ảnh dưới màn hình tải lazy.
 
 ### 7.6. Admin (React SPA) — đã chốt
 
@@ -373,7 +384,7 @@ sequenceDiagram
 
 ### 9.3. Read model cho storefront
 
-- Bảng denormalize theo từng trang. Đã có `catalog.product_page_view`: một dòng JSON cho mỗi sản phẩm đang hiện, gồm breadcrumb, thương hiệu, ảnh, thông số. Bản nháp không có dòng nào.
+- Bảng denormalize theo từng trang. Đã có `catalog.product_page_view`: một dòng JSON cho mỗi sản phẩm đang hiện, gồm breadcrumb, thương hiệu, ảnh và các cỡ của nó, thông số. Cột `picture_urls` giữ địa chỉ nguồn của mọi ảnh trên trang, để tìm ra trang phải dựng lại khi ảnh xong. Bản nháp không có dòng nào.
 - Read model được dựng lại trong cùng transaction với dữ liệu gốc. `revision` chỉ tăng khi nội dung thật sự đổi, và là `ETag` của API công khai. Giá đang ẩn không được ghi vào đây.
 
 ### 9.4. Thông số kỹ thuật
@@ -450,9 +461,9 @@ Giỏ hàng và đặt hàng (không thanh toán online) vẫn nằm trong đị
 | Tỷ lệ cache hit ở edge cho HTML | ≥ 90% | Cloudflare Analytics | Theo dõi |
 | Kiểm thử tải | Chịu gấp 10 lần lưu lượng đỉnh dự kiến, không lỗi, p95 trong ngân sách | k6 | Chạy trước mỗi release lớn |
 
-**JavaScript:** trang Next.js gần như trống đã tải 140 KB, nên mục tiêu 120 KB trước đây không đạt được với App Router. Chủ dự án chốt 165 KB ngày 24/12/2026. Trang sản phẩm hiện là 151,0 KB.
+**JavaScript:** trang Next.js gần như trống đã tải 140 KB, nên mục tiêu 120 KB trước đây không đạt được với App Router. Chủ dự án chốt 165 KB ngày 24/12/2026. Trang sản phẩm hiện là 151,9 KB.
 
-**LCP hiện chỉ đạt trong CI, chưa đạt với ảnh thật.** Đo ngày 24/12/2026 ở máy dev, Lighthouse giả lập điện thoại, trung vị 5 lượt: CI dùng ảnh 35 KB đạt 1,88 đến 1,97 s; bốn trang thật với ảnh từ CDN của Sapo là 1,97 đến 3,53 s, chậm nhất ở trang có ảnh chính khoảng 200 KB. CLS không quá 0,004. Cần ảnh thu nhỏ của lát cắt `media`; `storefront-lighthouse` chưa phải check bắt buộc cho tới lúc đó.
+**LCP đạt ở máy dev, chưa đo ở production.** Đo ngày 25/12/2026, Lighthouse giả lập điện thoại: LCP trung vị 5 lượt của bốn trang thật là 1,50, 1,58, 1,73 và 1,73 s, CLS không quá 0,004. Trước khi có kho ảnh riêng, cũng bốn trang đó là 1,97 đến 3,53 s. Trong lần đo này kho ảnh nằm cùng máy, nên phải đo lại khi ảnh đi qua CDN thật. `storefront-lighthouse` chưa phải check bắt buộc cho tới khi biết độ dao động trên GitHub (runbook, mục 10).
 
 Các con số trong bảng là **mục tiêu**, chưa phải kết quả đo. Lưu lượng đỉnh dự kiến cần lấy từ GA hoặc Search Console hiện tại (mục 18).
 
@@ -504,7 +515,7 @@ Bổ sung cho mục 9 của Overview:
 
 | Môi trường | Mục đích | Ghi chú |
 |---|---|---|
-| Local | Phát triển | Docker Compose (`docker-compose.yml` ở thư mục gốc) cho PostgreSQL 18, Valkey 9.2 và Grafana LGTM, chỉ bind `127.0.0.1`; Meilisearch thêm khi module search có |
+| Local | Phát triển | Docker Compose (`docker-compose.yml` ở thư mục gốc) cho PostgreSQL 18, Valkey 9.2, kho ảnh SeaweedFS, imgproxy và Grafana LGTM, chỉ bind `127.0.0.1`; Meilisearch thêm khi module search có |
 | Staging | Nghiệm thu, kiểm thử tải | Dữ liệu import thật đã ẩn thông tin cá nhân. Header `X-Robots-Tag: noindex`, có basic auth. Storefront cần **bản build riêng** cho staging và production, vì header này được ghi lúc build |
 | Production | Chạy thật | Image đã build và quét ở CI, gắn tag theo commit |
 
@@ -537,7 +548,7 @@ Mỗi ADR sẽ tách thành file riêng trong `docs/adr/` khi được duyệt.
 | 008 | Admin là React SPA (Vite + Refine + Ant Design) | Cùng hệ sinh thái React/TypeScript với storefront; Refine sinh sẵn khung CRUD; admin không cần SSR/SEO | Không dùng chung code render với storefront | **Đã chốt** (19/12/2026) |
 | 009 | Giỏ RFQ và sản phẩm đã lưu ở phía client | HTML giống nhau cho mọi khách nên cache được ở edge | Giỏ không đồng bộ giữa các thiết bị nếu chưa đăng nhập | Đề xuất |
 | 010 | Java 25 + virtual threads | Throughput I/O cao, code đồng bộ dễ đọc | Phải giới hạn pool DB đúng cách | Đề xuất |
-| 011 | Tạo sẵn biến thể ảnh, phục vụ từ R2 qua CDN | Không tốn CPU VPS cho tối ưu ảnh | Cần job xử lý ảnh và quản lý dung lượng | Đề xuất |
+| 011 | `worker` tạo sẵn các cỡ ảnh bằng container `imgproxy` nội bộ, lưu vào R2 và phục vụ qua CDN. Chỉ AVIF và một bản JPEG, không có WebP. Hai bucket: ảnh gốc riêng tư, ảnh công khai | Khách chỉ tải file tĩnh. Thư viện giải mã ảnh nằm ngoài tiến trình Java. Dev, test và production dùng cùng một công cụ; code chỉ dùng API S3 nên đổi kho không phải sửa. Đã loại: `libvips` trong image backend (lỗi của nó làm sập JVM), Cloudflare đổi cỡ lúc khách tải (phụ thuộc gói, không chạy ở máy dev) | Thêm một container, job xử lý ảnh và hàng đợi riêng. Chưa có việc dọn ảnh không còn dùng | **Đã duyệt** theo spec lát cắt ảnh (24/12/2026) |
 | 012 | OpenAPI sinh từ code, client TypeScript sinh tự động | Không lệch kiểu giữa frontend và backend | CI phải kiểm tra client luôn mới | Đề xuất |
 | 013 | Giỏ hàng và đặt hàng làm sau giai đoạn 1; giai đoạn 1 chừa sẵn (giá cho phép null, dòng hàng dùng chung, giỏ phía client, idempotency key) | Go-live sớm hơn mà không phải sửa schema khi thêm giỏ hàng | Có vài trường chưa dùng ngay ở giai đoạn 1 | **Đã chốt** (19/12/2026) |
 | 014 | jOOQ cho toàn bộ truy cập dữ liệu (đọc và ghi), bỏ JPA/Hibernate. Code sinh từ schema thật lúc `generate-sources` (Testcontainers + Flyway) | Hệ thống đọc nhiều, nhiều truy vấn phức tạp (bộ lọc, JSONB, keyset, `MULTISET`); SQL kiểm lúc biên dịch; với hexagonal, domain đã tách khỏi model lưu trữ nên ưu điểm chính của Hibernate (tự theo dõi thay đổi, cascade) gần như không còn giá trị | Build cần Docker để sinh code (test vốn đã cần Docker); phải viết SQL, khóa lạc quan (cột `version`) và đồng bộ danh sách con (`ChildRowsSynchronizer`, thay cho cascade) bằng tay. Bản mã nguồn mở chỉ hỗ trợ PostgreSQL mới nhất: nâng jOOQ phải kiểm lại yêu cầu tối thiểu (3.21 cần PostgreSQL 18) | **Đã chốt** (19/12/2026) |

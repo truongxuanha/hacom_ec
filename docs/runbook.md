@@ -2,7 +2,7 @@
 
 | Mục | Nội dung |
 |---|---|
-| Phạm vi | Backend `apps/backend` (vai trò `api`, `worker`, `migrate`), hai dịch vụ nó dùng (PostgreSQL, Valkey), và website công khai `apps/storefront` ([mục 12](#12-storefront)) |
+| Phạm vi | Backend `apps/backend` (vai trò `api`, `worker`, `migrate`), các dịch vụ nó dùng (PostgreSQL, Valkey, kho ảnh S3, `imgproxy`), và website công khai `apps/storefront` ([mục 12](#12-storefront)) |
 | Ngoài phạm vi | Nginx, Compose production, nơi lưu log/metric/trace và backup (thuộc task triển khai). Tài liệu này chỉ nêu điều ứng dụng đòi hỏi ở hạ tầng đó |
 | Người đọc | Người deploy và người trực vận hành |
 | Liên quan | [apps/backend/README.md](../apps/backend/README.md) và [apps/storefront/README.md](../apps/storefront/README.md) (quy ước code, lệnh build), [technical-design.md](technical-design.md) (thiết kế, ADR) |
@@ -18,6 +18,7 @@ Môi trường mới thì tạo role và database trước ([mục ngay dưới]
 1. Chạy `migrate` cho xong (mã thoát `0`).
 2. Rồi mới khởi động hoặc thay `api` và `worker`.
 3. Thay storefront sau `api`, vì nó đọc API mới. Instance mới có cache trống, nên thay từng instance một.
+4. Bản mới đổi cấu trúc trang sản phẩm thì [dựng lại mọi trang](#dựng-lại-mọi-trang-sản-phẩm), **sau khi instance cũ cuối cùng đã dừng**. Lần đưa ảnh về kho riêng là một lần như vậy; việc phải làm trước đó: [mục 13](#13-ảnh-sản-phẩm).
 
 ```bash
 docker run --rm -e SPRING_PROFILES_ACTIVE=prod,migrate \
@@ -46,14 +47,14 @@ GRANT CONNECT ON DATABASE oks TO oks_app;
 - Mật khẩu là giá trị giữ chỗ: sinh ngẫu nhiên, đặt trong nơi giữ secret của hạ tầng. `oks_migrator` chỉ đưa cho bước `migrate`; `oks_app` đưa cho `api` và `worker` (bảng ở mục 2).
 - Nếu user của ứng dụng không tên `oks_app`, đặt `DB_APP_ROLE` cho bước `migrate`: câu `GRANT` trong migration dùng biến đó (`spring.flyway.placeholders.app_role`).
 
-**`oks_migrator` phải là chủ của database.** Flyway tạo các schema `platform`, `identity`, `routing`, `catalog`, `jobrunr` (`spring.flyway.schemas`), và migration đầu tiên chạy `CREATE EXTENSION pg_trgm SCHEMA public`: cả hai cần quyền `CREATE` trên database, mà chủ database có sẵn. Đã thử với database do `postgres` làm chủ: `migrate` thoát mã `1` ngay ở bước tạo schema, `permission denied for database <tên>`.
+**`oks_migrator` phải là chủ của database.** Flyway tạo các schema `platform`, `identity`, `routing`, `catalog`, `media`, `jobrunr` (`spring.flyway.schemas`), và migration đầu tiên chạy `CREATE EXTENSION pg_trgm SCHEMA public`: cả hai cần quyền `CREATE` trên database, mà chủ database có sẵn. Đã thử với database do `postgres` làm chủ: `migrate` thoát mã `1` ngay ở bước tạo schema, `permission denied for database <tên>`.
 
 **Mọi migration, từ cái đầu tiên, phải chạy bằng đúng role `oks_migrator`.** Migration đầu (`V2026_12_19_0900__platform_baseline.sql`) chạy `ALTER DEFAULT PRIVILEGES IN SCHEMA ... GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO oks_app` (và quyền trên sequence). Câu này chỉ áp cho đối tượng do **chính role đã chạy nó** tạo sau đó. Hệ quả, đã thử trên PostgreSQL 18.7:
 - Một bảng được tạo bằng role khác (ví dụ chạy `migrate` bằng `postgres` cho một migration sau này) không có quyền nào cho `oks_app`: truy vấn đầu tiên chạm bảng đó, `api` lỗi `permission denied for table <tên>`. Kiểm bằng câu SQL ở dưới.
 - Chạy cả chuỗi migration bằng `postgres` trên database trống thì chạy được, nhưng schema và bảng thuộc `postgres` thay vì `oks_migrator`; `01-roles.sql`, README và các test đều giả định chủ là `oks_migrator`, và một migration sau chạy bằng `oks_migrator` không còn là chủ để sửa chúng. Đừng làm vậy.
 
 **`oks_app` được và không được** (từ `01-roles.sql`, các migration và `DatabaseRolesTests`; đã thử bằng chính role này):
-- Được: kết nối; `USAGE` trên năm schema đó; `SELECT, INSERT, UPDATE, DELETE` trên bảng của chúng và `USAGE, SELECT` trên sequence (default privileges); `SELECT` trên `platform.flyway_schema_history` (đọc lúc khởi động để `validate`, không bao giờ ghi); dùng hàm của `pg_trgm` trong `public`.
+- Được: kết nối; `USAGE` trên sáu schema đó; `SELECT, INSERT, UPDATE, DELETE` trên bảng của chúng và `USAGE, SELECT` trên sequence (default privileges); `SELECT` trên `platform.flyway_schema_history` (đọc lúc khởi động để `validate`, không bao giờ ghi); dùng hàm của `pg_trgm` trong `public`.
 - Không được: `CREATE` bảng ở bất kỳ schema nào, kể cả `public` (`permission denied for schema ...`); `CREATE SCHEMA` (`permission denied for database ...`); `CREATE EXTENSION`; `DROP` hay `TRUNCATE` bảng; ghi vào `platform.flyway_schema_history`; `UPDATE` hay `DELETE` trên `identity.audit_log` (migration `V2026_12_19_1020` thu hồi hai quyền này: bảng chỉ thêm).
 
 **Kiểm sau lần `migrate` đầu tiên (và khi nghi ngờ).** Bằng `oks_migrator` (hoặc superuser), kết nối vào database `oks`:
@@ -61,12 +62,12 @@ GRANT CONNECT ON DATABASE oks TO oks_app;
 ```sql
 -- Chủ database: oks_migrator.
 SELECT pg_get_userbyid(datdba) AS database_owner FROM pg_database WHERE datname = current_database();
--- Năm dòng, chủ đều là oks_migrator.
+-- Sáu dòng, chủ đều là oks_migrator.
 SELECT nspname, pg_get_userbyid(nspowner) AS owner FROM pg_namespace
-WHERE nspname IN ('platform', 'identity', 'routing', 'catalog', 'jobrunr') ORDER BY nspname;
+WHERE nspname IN ('platform', 'identity', 'routing', 'catalog', 'media', 'jobrunr') ORDER BY nspname;
 -- Phải trả 0 dòng: bảng không do oks_migrator tạo, hoặc oks_app không đọc được.
 SELECT schemaname || '.' || tablename AS wrong_table, tableowner FROM pg_tables
-WHERE schemaname IN ('platform', 'identity', 'routing', 'catalog', 'jobrunr')
+WHERE schemaname IN ('platform', 'identity', 'routing', 'catalog', 'media', 'jobrunr')
   AND (tableowner <> 'oks_migrator'
        OR NOT has_table_privilege('oks_app', format('%I.%I', schemaname, tablename), 'SELECT'));
 ```
@@ -102,6 +103,14 @@ psql "postgresql://oks_app@<host>:5432/oks" \
 | `OKS_REVALIDATE_KEY` (key để yêu cầu storefront làm mới cache; mục 8) | không dùng | **bắt buộc** | không dùng | không |
 | `CLOUDFLARE_ZONE_ID`, `CLOUDFLARE_API_TOKEN` | không dùng | khi có Cloudflare; đặt cả hai hoặc không đặt | không dùng | rỗng: không purge |
 | `OKS_PUBLIC_BASE_URL` (địa chỉ khách dùng, ví dụ `https://example.com`) | không dùng | bắt buộc khi có Cloudflare | không dùng | rỗng |
+| `OKS_MEDIA_PUBLIC_BASE_URL` (địa chỉ công khai của kho ảnh, ví dụ `https://anh.example.com`; mục 13) | **bắt buộc** | **bắt buộc**, cùng giá trị | không dùng | không |
+| `OKS_MEDIA_STORAGE_ENDPOINT`, `OKS_MEDIA_STORAGE_ACCESS_KEY`, `OKS_MEDIA_STORAGE_SECRET_KEY` | **không đưa** | **bắt buộc** | không dùng | không |
+| `OKS_MEDIA_STORAGE_ORIGINALS_BUCKET`, `OKS_MEDIA_STORAGE_PICTURES_BUCKET` (hai bucket khác nhau) | không dùng | **bắt buộc** | không dùng | không |
+| `OKS_MEDIA_STORAGE_REGION` | không dùng | tùy chọn | không dùng | `auto`, đúng với R2 |
+| `OKS_MEDIA_IMGPROXY_URL`, `OKS_MEDIA_IMGPROXY_SECRET` | **không đưa** | **bắt buộc** | không dùng | không |
+| `OKS_MEDIA_ALLOWED_HOSTS` (host được phép tải ảnh, cách nhau bằng dấu phẩy) | không dùng | tùy chọn | không dùng | `bizweb.dktcdn.net` |
+| `OKS_REBUILD_PAGES` ([dựng lại mọi trang](#dựng-lại-mọi-trang-sản-phẩm)) | không dùng | `true` khi cần, gỡ sau khi xong | không dùng | `false` |
+| `OKS_RETRY_PICTURES` ([thử lại ảnh bị từ chối](#xem-ảnh-lỗi-và-thử-lại)) | không dùng | `true` khi cần, gỡ sau khi xong | không dùng | `false` |
 | `SERVER_PORT`, `MANAGEMENT_PORT` | tùy chọn | tùy chọn | không dùng | `8080`, `8081` |
 
 - `worker` không có thông tin đăng nhập dashboard thì **không khởi động** (`DashboardCredentialsCheck`): dashboard JobRunr không bao giờ chạy với mật khẩu mặc định ở `prod`.
@@ -109,6 +118,10 @@ psql "postgresql://oks_app@<host>:5432/oks" \
 - `OKS_REVALIDATE_KEY`: cùng quy tắc và cách tạo như `OKS_INTERNAL_KEY`, nhưng là **một giá trị khác**; đặt cho `worker` và mọi instance Next.js. Ai có key này và tới được `/internal/revalidate` thì xóa được cache của storefront.
 - `OKS_STOREFRONT_ORIGINS`: mỗi địa chỉ chỉ gồm `http(s)://host[:port]`, không có dấu `/` ở cuối, ví dụ `http://storefront-1:3000,http://storefront-2:3000`. Phải là địa chỉ của **từng instance** trong mạng nội bộ, không phải địa chỉ qua Nginx hay cân bằng tải: mỗi instance có cache riêng. Thêm, bớt instance thì sửa biến này và khởi động lại `worker`.
 - Giá trị sai ở các biến storefront và Cloudflare làm `worker` **không khởi động**; thông báo nêu tên biến, không in giá trị.
+- `OKS_MEDIA_PUBLIC_BASE_URL`: `https://host[:port][/đường-dẫn]`, không có `/` ở cuối. `http` chỉ được với host `localhost`. `api` và `worker` đều dựng trang, nên lệch nhau thì trang có lúc trỏ sai chỗ.
+- `OKS_MEDIA_STORAGE_ENDPOINT`, `OKS_MEDIA_IMGPROXY_URL`: chỉ gồm `http(s)://host[:port]`. `OKS_MEDIA_IMGPROXY_SECRET` theo cùng quy tắc và cách tạo như `OKS_INTERNAL_KEY`, là giá trị riêng, và bằng `IMGPROXY_SECRET` của container `imgproxy`.
+- `OKS_MEDIA_ALLOWED_HOSTS`: tên miền, không phải địa chỉ IP. Ứng dụng không biết tên nào trỏ vào mạng nội bộ, nên chỉ thêm host mình tin.
+- Biến ảnh thiếu ở `prod` hoặc sai ở bất kỳ môi trường nào thì ứng dụng **không khởi động**; thông báo nêu tên biến, không in giá trị.
 - `CLOUDFLARE_API_TOKEN`: tạo API token chỉ có quyền *Cache Purge* cho đúng một zone, không dùng Global API Key.
 - Biến của storefront: [mục 12](#12-storefront).
 - `JOBRUNR_WORKER_COUNT` phải thấp hơn `DB_POOL_SIZE`: mỗi job đang chạy có thể giữ một kết nối.
@@ -204,6 +217,9 @@ Valkey giữ session admin (`oks:session:*`), bucket rate limit (`oks:rl:*`), b�
 | `X-Forwarded-Proto: https` | Nginx phải gửi. Thiếu thì cookie `XSRF-TOKEN` không có `Secure` (đã kiểm: có header từ proxy tin cậy thì cookie có `Secure`, không có thì không). Cookie `OKS_SESSION` luôn `Secure` ở `prod` |
 | `X-OKS-Internal-Key` | **Nginx phải xóa header này khỏi mọi request từ bên ngoài:** `proxy_set_header X-OKS-Internal-Key "";` ở mọi `location` chuyển tới `api` hoặc Next.js (`location` có `proxy_set_header` riêng thì không kế thừa dòng ở cấp trên). Chỉ Next.js, gọi thẳng `api` trong mạng nội bộ, được gửi header này. Không ghi header vào access log |
 | `/internal/*` của Next.js | **Không mở ra ngoài:** Nginx trả `404` cho mọi đường dẫn bắt đầu bằng `/internal/`, không chuyển tới Next.js. Chỉ `worker`, gọi thẳng từng instance trong mạng nội bộ, dùng `/internal/revalidate`. Key là lớp bảo vệ thứ hai, không thay cho việc chặn này |
+| `imgproxy` (cổng 8080 của container) | **Không mở ra ngoài, không đi qua Nginx.** Chỉ `worker` tới được, và nó chỉ cần tới kho ảnh. Đặt `IMGPROXY_SECRET`, thiếu thì ai tới được cũng dùng được |
+| Kho ảnh | Chỉ bucket ảnh công khai, qua tên miền ảnh; bucket ảnh gốc không bao giờ. Khách tải ảnh từ CDN, không qua Nginx |
+| `worker` đi ra internet | HTTPS tới các host trong `OKS_MEDIA_ALLOWED_HOSTS` và tới kho ảnh |
 | Nén response (Nginx `gzip`, Cloudflare) | **Tắt cho `/api/v1/admin/**`.** Nén biến ETag mạnh thành `W/"…"`, khiến `If-Match` bị từ chối với `412` |
 | Kích thước body | `client_max_body_size 2m;` cho `/api/`. Ứng dụng nhận tới 2 MB, còn mặc định của Nginx là 1 MB: sản phẩm có mô tả dài sẽ bị Nginx từ chối bằng `413` dạng HTML |
 | Cache của Cloudflare | Bypass cho `/api/*` và `/admin/*` (technical-design mục 7.6, 8) |
@@ -285,7 +301,8 @@ Kiểm lại sau khi triển khai, qua địa chỉ khách dùng: `curl -sI http
 
 - Chỉ `worker` chạy job. `api` chỉ tạo job, trong cùng transaction với dữ liệu nghiệp vụ (commit thì có job, rollback thì không).
 - Muốn chạy được job phải có ít nhất một `worker` đang chạy. Tiến trình chỉ có `api` thì job nằm trong hàng đợi.
-- Job định kỳ đăng ký ở `worker` (hiện có job dọn `idempotency_keys` hết hạn). Chạy theo giờ Việt Nam (`Asia/Ho_Chi_Minh`) dù container chạy giờ UTC.
+- Job định kỳ đăng ký ở `worker` (`platform.idempotency-cleanup` dọn `idempotency_keys` hết hạn mỗi giờ; `media.process-pictures` xử lý ảnh mỗi 5 phút, [mục 13](#13-ảnh-sản-phẩm)). Chạy theo giờ Việt Nam (`Asia/Ho_Chi_Minh`) dù container chạy giờ UTC.
+- **Hai `worker` cùng khởi động ở lần đầu tiên có một job định kỳ mới** thì có thể đụng nhau khi đăng ký lịch, và một `worker` dừng khởi động. Khởi động lại nó là xong; lịch đã có thì không bị nữa.
 - **Xóa hoặc đổi tên một job định kỳ trong code không xóa lịch cũ** trong bảng JobRunr: lịch cũ vẫn kích hoạt rồi lỗi vì thiếu handler. Xóa lịch đó ở dashboard (mục Recurring Jobs) hoặc bằng `BackgroundJob.deleteRecurringJob(id)` trong một bản vá.
 - Handler phải idempotent: JobRunr thử lại tối đa 10 lần với backoff tăng dần rồi chuyển job vào trạng thái lỗi để xử lý tay.
 - JobRunr coi một `worker` đã chết khi nó không báo hiệu trong 20 giây (4 lần khoảng hỏi 5 giây), và job đang chạy ở đó được `worker` khác chạy lại. `worker` bị treo quá 20 giây (GC dài, máy bị tạm dừng) rồi chạy tiếp thì một job có thể chạy hai lần cùng lúc: thêm một lý do để handler phải idempotent.
@@ -319,8 +336,6 @@ Mỗi lần sửa hoặc nhập sản phẩm tạo job `RefreshPagesJob` trong c
 
 Mỗi lần sửa còn ghi vào `identity.audit_log` cả nội dung trước và sau, gồm hai bản mô tả đầy đủ. Mô tả có thể dài tới 200.000 ký tự nên bảng lớn nhanh. **Phải chốt quy tắc lưu giữ (giữ bao lâu, ai xóa) trước khi chạy thật.** `oks_app` không có quyền xóa ở bảng này, nên việc xóa phải chạy bằng `oks_migrator`.
 
-**Trước lần đầu đổi `ProductPageView` hoặc `ProductCardView`** phải có lệnh dựng lại mọi dòng `catalog.product_page_view`; hiện chưa có. JSON đang lưu giữ định dạng cũ cho tới khi sản phẩm được sửa.
-
 Ở máy dev, chưa đặt `OKS_STOREFRONT_ORIGINS` thì `worker` bỏ qua job và ghi một dòng `No storefront to refresh ...`.
 
 **Dấu hiệu job lỗi:** khách vẫn thấy nội dung cũ sau khi sửa (tối đa 1 giờ, là hạn dự phòng của trang).
@@ -342,6 +357,23 @@ Mỗi lần sửa còn ghi vào `identity.audit_log` cả nội dung trước v�
 | `Cloudflare ... status 401`, `403` | Token sai, hết hạn hoặc thiếu quyền *Cache Purge* |
 
 Đổi key: đặt giá trị mới cho cả hai phía rồi khởi động lại. Trong lúc hai phía lệch nhau, job lỗi `401` rồi tự chạy lại.
+
+### Dựng lại mọi trang sản phẩm
+
+Trang sản phẩm lưu sẵn trong `catalog.product_page_view`, và chỉ được dựng lại khi sản phẩm hay ảnh của nó đổi. Phải dựng lại tất cả khi:
+
+- bản mới đổi cấu trúc trang (`ProductPageView`, `ProductCardView`), như lần đưa ảnh về kho riêng;
+- `OKS_MEDIA_PUBLIC_BASE_URL` đổi;
+- đã quay về bản cũ rồi deploy lại bản mới: bản cũ ghi trang theo cấu trúc cũ trong lúc nó chạy.
+
+Cách làm:
+
+1. **Chờ instance cũ cuối cùng dừng**, cả `api` lẫn `worker`. Instance cũ còn chạy có thể ghi đè trang vừa dựng bằng cấu trúc cũ.
+2. Đặt `OKS_REBUILD_PAGES=true` cho một `worker` rồi khởi động lại nó. Nó tạo một `RebuildPagesJob`, đi qua mọi sản phẩm đang bán, mỗi 100 sản phẩm một transaction.
+3. Xong khi log có dòng `The pages of <số> products are up to date`. Trang nào đổi thì tự được làm mới ở storefront và Cloudflare; trang không đổi thì để yên.
+4. Gỡ `OKS_REBUILD_PAGES`. Để lại thì mỗi lần khởi động đều chạy lại, vô hại nhưng tốn công.
+
+Sản phẩm không dựng được có một dòng `ERROR` kèm id; các sản phẩm khác vẫn xong, và job báo lỗi rồi tự chạy lại.
 
 **Cloudflare: chưa thử với dịch vụ thật.** Phần purge được viết theo tài liệu ([API](https://developers.cloudflare.com/api/resources/cache/methods/purge/), [hạn mức](https://developers.cloudflare.com/cache/how-to/purge-cache/), [purge theo URL](https://developers.cloudflare.com/cache/how-to/purge-cache/purge-by-single-file/), đọc ngày 24/12/2026) và chỉ được test với server giả. Khi bật lần đầu, phải kiểm:
 
@@ -370,14 +402,14 @@ Ba workflow trong `.github/workflows/`:
 | `api-client` | `check` | `apps/packages/**`, `package.json`, `pnpm-*.yaml`, `.nvmrc`, chính workflow | `pnpm install --frozen-lockfile`, sinh client, typecheck, kiểm file sinh ra không lệch bản đã commit, chạy test của client |
 | `storefront` | `storefront-check` | `apps/storefront/**`, `apps/packages/**`, `docs/baseline/url-inventory.csv`, `tools/seed/catalog-dev.json`, `package.json`, `pnpm-*.yaml`, `.nvmrc`, chính workflow | typecheck, lint, Vitest, build không có biến nào, test trên bản production |
 | `storefront` | `storefront-browser` | như trên | Playwright, và ngân sách JavaScript 165 KB (`check:bundle`) |
-| `storefront` | `storefront-lighthouse` | như trên | LCP ≤ 2,0 s, CLS ≤ 0,05 với API giả và ảnh 35 KB |
+| `storefront` | `storefront-lighthouse` | như trên | LCP ≤ 2,0 s, CLS ≤ 0,05 với API giả và ảnh đã xử lý, ảnh chính 20 KB |
 
 - Không cần repository secret: đăng nhập GHCR dùng `GITHUB_TOKEN` của workflow. Chủ repo chỉ cần bật Actions. Gói image được tạo ở lần đẩy đầu; quyền truy cập và độ hiển thị đặt trong cài đặt gói.
 - Mọi action được ghim bằng mã commit đầy đủ, ghi phiên bản trong comment; Dependabot (Maven, npm, GitHub Actions, Docker; hằng tuần) cập nhật cả hai. Dependabot bỏ qua bản major của `typescript` (openapi-typescript 7 cần `typescript ^5`), `@types/node` (theo major của Node trong `.nvmrc`) và `eclipse-temurin` (major của JDK đổi cùng `java.version` và `setup-java`).
-- **Branch protection (cài đặt của chủ repo, chưa làm):** tên check là `verify` và `image` (workflow `backend`), `check` (workflow `api-client`), `storefront-check` và `storefront-browser` (workflow `storefront`). **Chưa đặt `storefront-lighthouse` làm bắt buộc** cho tới khi có cả hai: 10 đến 20 lượt chạy trên GitHub để biết độ dao động, và ảnh thu nhỏ của lát cắt `media`. Cả ba workflow có bộ lọc `paths:`, nên PR không đụng tới đường dẫn nào thì **không có check nào được tạo**. Đánh dấu chúng là bắt buộc như hiện tại sẽ chặn vĩnh viễn các PR chỉ sửa tài liệu. Chọn một: không đánh dấu bắt buộc; hoặc thêm một job luôn chạy làm cổng gộp rồi đánh dấu job đó.
+- **Branch protection (cài đặt của chủ repo, chưa làm):** tên check là `verify` và `image` (workflow `backend`), `check` (workflow `api-client`), `storefront-check` và `storefront-browser` (workflow `storefront`). **Chưa đặt `storefront-lighthouse` làm bắt buộc** cho tới khi có 10 đến 20 lượt chạy trên GitHub để biết độ dao động. Cả ba workflow có bộ lọc `paths:`, nên PR không đụng tới đường dẫn nào thì **không có check nào được tạo**. Đánh dấu chúng là bắt buộc như hiện tại sẽ chặn vĩnh viễn các PR chỉ sửa tài liệu. Chọn một: không đánh dấu bắt buộc; hoặc thêm một job luôn chạy làm cổng gộp rồi đánh dấu job đó.
 - **Cổng Trivy của `image` (R107, đã quyết 22/12/2026):** xanh nhờ hai việc, mô tả ở mục con ngay dưới. Đo ngày 22/12/2026 trên `eclipse-temurin:25-jre` mới nhất: 6 lỗ hổng HIGH ở gói hệ điều hành (glibc `CVE-2026-136270`, `passwd`/`login.defs` `CVE-2026-150246`) do `apt-get upgrade` ở stage chạy xóa, và 5 lỗ hổng HIGH trong thư viện Go của `/usr/bin/pebble` (CVE-2026-97044, 97048, 97049, 97050, 97053; sửa ở Go 1.27.5) do ngoại lệ có hạn bỏ qua. Phần phụ thuộc Java của ứng dụng: 0 lỗ hổng. **Ngoại lệ hết hạn 05/01/2027.**
 - Quét theo lịch chưa có: lỗ hổng mới xuất hiện không cần commit mới. Nên thêm job chạy hằng tuần (build lại và quét).
-- Test của backend (Testcontainers) kéo `postgres` và `valkey` từ Docker Hub không đăng nhập. Nếu gặp giới hạn tốc độ thì thêm `docker/login-action` với token Docker Hub (một secret chủ repo phải tạo).
+- Test của backend (Testcontainers) kéo `postgres`, `valkey`, `chrislusf/seaweedfs` và `darthsim/imgproxy` từ Docker Hub không đăng nhập. Nếu gặp giới hạn tốc độ thì thêm `docker/login-action` với token Docker Hub (một secret chủ repo phải tạo).
 
 ### Cổng Trivy và ngoại lệ pebble
 
@@ -440,7 +472,7 @@ Next.js chạy bằng `next start`, đọc mọi dữ liệu từ `api` trong m�
   - Trước khi có biểu mẫu báo giá: `nosniff` và `frame-ancestors 'self'`.
 - **Cảnh báo** khi job làm mới trang lỗi ([mục 8](#làm-mới-trang-sau-khi-sửa-sản-phẩm)).
 - **Khai địa chỉ từng instance** trong `OKS_STOREFRONT_ORIGINS` của `worker`. Sót một instance thì instance đó hiện nội dung cũ tới 1 giờ.
-- **Ảnh nằm trên CDN của Sapo.** Chuyển ảnh sang kho của mình và đổi địa chỉ trong dữ liệu **trước khi hủy Sapo**, nếu không mọi ảnh sản phẩm mất.
+- **Trước khi hủy Sapo**, mọi ảnh phải ở trong kho riêng: xem [mục 13](#trước-khi-hủy-sapo).
 
 **Bộ nhớ và tải.** Cache trang tối đa 256 MB, nhưng tiến trình dùng nhiều hơn. Đo ở máy dev 12 nhân ngày 24/12/2026, một instance, 60 giây, 50 kết nối, 10% slug lạ, 20 tag sản phẩm hết hạn mỗi giây:
 
@@ -476,3 +508,89 @@ Hai lần đo có tải khác nhau nên không so trực tiếp được với n
 | Chưa có trong cache, hoặc vừa bị làm mới | `500` với trang lỗi có số điện thoại, không bị cache |
 
 Khởi động lại storefront lúc backend ngừng thì cache trống, và mọi trang sản phẩm trả `500`. Đợi backend chạy lại rồi mới khởi động lại storefront.
+
+## 13. Ảnh sản phẩm
+
+`worker` tải ảnh gốc về bucket riêng, nhờ `imgproxy` tạo các cỡ AVIF và một bản JPEG, rồi đưa lên bucket công khai. Khách tải file tĩnh từ CDN, không chạm tới server của mình. Ảnh chưa xử lý xong hoặc bị từ chối thì trang dùng địa chỉ nguồn, nên không lúc nào trang mất ảnh vì việc này. Thiết kế: [technical-design, mục 7.5](technical-design.md#75-ảnh).
+
+### Chuẩn bị kho ảnh và `imgproxy`
+
+Làm một lần cho mỗi môi trường, trước khi deploy bản có module `media`. Ứng dụng **không** tự tạo bucket. **Chưa thử với R2 thật**: máy dev và test dùng SeaweedFS; các bước dưới đây theo tài liệu Cloudflare đọc ngày 25/12/2026 ([khóa](https://developers.cloudflare.com/r2/api/tokens/), [bucket công khai](https://developers.cloudflare.com/r2/buckets/public-buckets/)).
+
+1. Tạo hai bucket R2, ví dụ `oks-originals` và `oks-pictures`. Bucket mới mặc định là riêng tư. **Bucket ảnh gốc phải giữ riêng tư**: ảnh gốc còn vị trí chụp và thông tin máy ảnh.
+2. Gắn tên miền cho bucket ảnh: *Settings* → *Custom Domains* → *Add*. Tên miền phải thuộc một zone trong cùng tài khoản Cloudflare. Không dùng `r2.dev` cho production: bị giới hạn tốc độ và không có cache. Địa chỉ này là `OKS_MEDIA_PUBLIC_BASE_URL`.
+3. Tạo hai khóa S3, mỗi khóa chỉ cho đúng bucket cần:
+
+| Khóa | Quyền | Bucket | Đưa cho |
+|---|---|---|---|
+| của `worker` | *Object Read & Write* | cả hai | `OKS_MEDIA_STORAGE_ACCESS_KEY`, `OKS_MEDIA_STORAGE_SECRET_KEY` |
+| của `imgproxy` | *Object Read only* | chỉ ảnh gốc | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` của container `imgproxy` |
+
+4. `OKS_MEDIA_STORAGE_ENDPOINT` là `https://<account-id>.r2.cloudflarestorage.com`, không kèm tên bucket.
+5. Chạy `imgproxy` trong mạng nội bộ, đúng phiên bản và các biến như trong `docker-compose.yml`, đổi địa chỉ, khóa và secret:
+
+| Biến của `imgproxy` | Giá trị |
+|---|---|
+| `IMGPROXY_USE_S3`, `IMGPROXY_S3_ENDPOINT_USE_PATH_STYLE` | `true` |
+| `IMGPROXY_S3_ENDPOINT`, `IMGPROXY_S3_REGION` | như của `worker`; `auto` |
+| `IMGPROXY_ALLOWED_SOURCES` | `s3://<bucket-ảnh-gốc>/`, để nó không đọc nơi nào khác |
+| `IMGPROXY_MAX_SRC_RESOLUTION` | `50` (triệu điểm ảnh) |
+| `IMGPROXY_ENABLE_DEBUG_HEADERS` | `true`, **bắt buộc**: `worker` đọc kích thước ảnh từ các header này |
+| `IMGPROXY_SECRET` | bằng `OKS_MEDIA_IMGPROXY_SECRET` |
+
+Kiểm sau khi chạy: một file `<địa-chỉ-ảnh>/i/<mã>/<rộng>.avif` trả `200` với `Cache-Control: public, max-age=31536000, immutable`; cùng `<mã>` ở bucket ảnh gốc không mở được khi không có khóa.
+
+### Lần đầu đưa ảnh về kho riêng
+
+1. Chuẩn bị xong như trên, đặt các biến ở [mục 2](#2-biến-môi-trường-theo-vai-trò), rồi deploy theo [mục 1](#1-thứ-tự-deploy).
+2. [Dựng lại mọi trang](#dựng-lại-mọi-trang-sản-phẩm). Lần dựng này ghi nhận địa chỉ của mọi ảnh; chưa làm thì ảnh của sản phẩm cũ không được tải.
+3. `worker` tải dần, **tối đa 2 ảnh cùng lúc cho mọi `worker` cộng lại**, để không làm nặng server của Sapo. Ở máy dev, 109 ảnh của dữ liệu mẫu xong trong khoảng 13 giây; ảnh lớn hơn thì lâu hơn.
+4. Theo dõi bằng dòng `Pictures: <số> ready, <số> rejected, <số> to be tried again` trong log, và danh sách ảnh lỗi.
+
+### Lịch chạy
+
+- Lưu sản phẩm có ảnh mới thì có ngay một job xử lý ảnh. Ngoài ra lịch `media.process-pictures` chạy mỗi 5 phút, để thử lại và làm nốt phần dở.
+- Ảnh lỗi tạm thời được thử lại sau 1, 2, 4 phút và cứ thế gấp đôi, tối đa 6 giờ một lần, không bao giờ tự bỏ.
+- **`worker` bị dừng đột ngột** (hết bộ nhớ, mất điện) giữ chỗ của ảnh nó đang làm tới 5 phút. Mất cả hai chỗ thì không `worker` nào nhận ảnh mới trong lúc đó, rồi lịch 5 phút chạy tiếp. Vì vậy có thể chờ tới khoảng 10 phút; không ảnh nào bị mất.
+- **Kho ảnh hoặc `imgproxy` ngừng:** lượt chạy dừng ở ảnh đầu tiên gặp lỗi (`...; stopped by ...` trong log), lịch thử lại sau. Trang vẫn mở được. Kho ảnh ngừng thì ảnh chưa có trong cache của CDN hay trình duyệt không hiện.
+- **Một ảnh luôn làm `imgproxy` quá giờ** (20 giây) trông giống `imgproxy` ngừng, nên lần nào tới lượt nó cũng kết thúc lượt chạy đó. Các ảnh khác được làm ở lượt sau. Dấu hiệu: cùng một địa chỉ trong danh sách ảnh lỗi với lý do `imgproxy: no answer (...)`, trong khi ảnh khác vẫn xong. Thay ảnh đó ở sản phẩm.
+
+### Xem ảnh lỗi và thử lại
+
+`GET /api/v1/admin/picture-problems` (cần đăng nhập và quyền `catalog:read`) liệt kê ảnh bị từ chối và ảnh đã lỗi từ 3 lần, kèm lý do và sản phẩm dùng ảnh. `rejected: true` là không tự thử lại nữa.
+
+| Lý do | Nghĩa và việc cần làm |
+|---|---|
+| `The address is not one of an allowed host ...` | Ảnh ở site khác, **cố ý không chép vì có thể vướng bản quyền**. Thay bằng ảnh của OKS. Dữ liệu mẫu có 3 ảnh của `keochinhhang.com`, đã mất ở chính site đó (`404`) |
+| `The address it redirects to is not one of an allowed host ...` | Ảnh chuyển hướng ra ngoài danh sách. Thay ảnh |
+| `There is no picture at this address (status 404)` | Ảnh đã mất ở nguồn. Thay ảnh |
+| `The file is not a JPEG, PNG, WebP or GIF picture`, `The file is larger than 20 MB`, `The picture has more than 50 million pixels`, `The file is damaged, or has too many pixels` | Đổi sang file khác |
+| `Failed this time: ...`, `imgproxy: ...`, `Object storage: ...` | Lỗi tạm thời, tự thử lại. Kéo dài thì xem dịch vụ được nêu tên |
+
+Ảnh của `vesinhkhuon.com` trong dữ liệu mẫu **không có trong danh sách này**: địa chỉ của chúng là `http://`, nên đã bị bỏ khỏi mô tả lúc nhập. Tìm chúng ở dòng `WARN` của lần nhập (`... loses <số> picture(s) that cannot be shown`), có tên sản phẩm và địa chỉ.
+
+Đã sửa nguyên nhân (ví dụ thêm host vào `OKS_MEDIA_ALLOWED_HOSTS`) thì cho chạy lại các ảnh **bị từ chối**: đặt `OKS_RETRY_PICTURES=true` cho một `worker`, khởi động lại, thấy dòng `<số> rejected pictures are tried again` thì gỡ biến. Ảnh lỗi tạm thời không cần việc này. Thay ảnh trong sản phẩm cũng không cần.
+
+**Ảnh đã xong mà trang vẫn dùng địa chỉ cũ:** tìm dòng `ERROR ... pictures could not be announced and are tried again in the next pass`. Phần dựng trang đang lỗi; dòng đó nêu một ảnh và nguyên nhân. Ảnh lỗi được thử lại ở mỗi lượt và thường không cản ảnh khác. Riêng khi có từ 500 ảnh cũ nhất cùng lỗi mãi thì ảnh mới hơn phải chờ tới khi sửa xong; dòng `ERROR` lặp lại ở mỗi lượt.
+
+### Đổi tên miền ảnh
+
+1. Gắn tên miền mới vào bucket ảnh, **giữ tên miền cũ**: trang trong cache và giỏ của khách còn dùng nó.
+2. Đổi `OKS_MEDIA_PUBLIC_BASE_URL` ở `api` và `worker`, deploy, rồi [dựng lại mọi trang](#dựng-lại-mọi-trang-sản-phẩm).
+
+Không phải tải hay xử lý lại ảnh nào.
+
+### Trước khi hủy Sapo
+
+- Danh sách ảnh lỗi không còn ảnh nào ở `bizweb.dktcdn.net`, và không còn ảnh đang chờ:
+
+```sql
+SELECT status, count(*) FROM media.sources WHERE url LIKE 'https://bizweb.dktcdn.net/%' GROUP BY status;
+```
+
+- Sao lưu bucket ảnh gốc: sau khi hủy Sapo, đó là bản duy nhất.
+- Giỏ và danh sách đã lưu từ trước khi có kho ảnh vẫn giữ địa chỉ Sapo trong trình duyệt của khách, tới khi khách thêm lại sản phẩm đó. Hủy Sapo thì các dòng này mất ảnh, còn sản phẩm và số lượng vẫn đúng.
+
+### Cột dễ hiểu nhầm
+
+`media.assets.width` và `height` là kích thước của **bản AVIF rộng nhất** (tối đa 1280 px), không phải của ảnh gốc. Ghi chú trong file migration nói là của ảnh gốc; file đó không sửa được nữa vì Flyway giữ checksum.

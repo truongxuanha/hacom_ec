@@ -221,7 +221,7 @@ Không render động toàn bộ website ở mọi request. Không lưu dữ li�
 
 ### 6.2. Các tối ưu cụ thể
 
-- Ảnh: tạo sẵn biến thể WebP/AVIF theo nhiều kích thước khi upload, phục vụ từ R2 qua CDN (không tối ưu ảnh tại chỗ trên VPS); khai báo kích thước cố định để giảm layout shift.
+- Ảnh: tạo sẵn các cỡ AVIF và một bản JPEG, phục vụ từ R2 qua CDN (không tối ưu ảnh tại chỗ trên VPS); khai báo kích thước cố định để giảm layout shift.
 - Ưu tiên tải banner chính; lazy-load ảnh ở dưới màn hình.
 - Dùng Server Components cho nội dung tĩnh; Client Components chỉ ở phần cần tương tác như kéo carousel, bộ lọc, quote list.
 - Giữ JavaScript phía khách nhẹ; không tải bundle admin vào storefront.
@@ -353,9 +353,9 @@ Thứ tự: **dữ liệu và backend trước, storefront trước admin**. Sto
   - Đọc file export của Sapo. Hiện nhập từ một file JSON trung gian, dữ liệu dev lấy từ 63 trang công khai.
   - Purge Cloudflare mới thử với server giả.
   - Chưa có Compose production, Nginx và monitoring.
-- **Chưa đạt:** LCP ≤ 2,0 s ở trang có ảnh thật nặng (tới 3,53 s ở máy dev). Cần ảnh thu nhỏ của lát cắt `media`.
+- **Ảnh ở kho riêng, đã xong ở máy dev:** ảnh sản phẩm được chép về, tạo các cỡ và dùng trên trang. LCP của bốn trang đã đo giảm từ 1,97–3,53 s xuống 1,50–1,73 s (mục tiêu 2,0 s). Chưa chạy với R2 thật.
 - **Chưa có:** gửi yêu cầu báo giá (giỏ chỉ lưu trên trình duyệt), trang danh mục, tìm kiếm, bài viết, trang chủ, giao diện admin.
-- **Trước khi hủy Sapo** phải chuyển ảnh sang kho của mình: trang đang dùng thẳng ảnh trên CDN của Sapo.
+- **Trước khi hủy Sapo:** phần chuyển ảnh sang kho của mình đã có, còn phải bật R2 và chạy nó với dữ liệu thật ([runbook, mục 13](docs/runbook.md#13-ảnh-sản-phẩm)).
 
 **Tổng giai đoạn 1: khoảng 7–11 tuần** cho một lập trình viên. So với ước lượng trước, phần hiệu năng/scale (Meilisearch, cache ở edge, monitoring, kiểm thử tải) thêm khoảng 1–2 tuần, còn AI Content Studio chuyển sang giai đoạn 2. Một số việc có thể song song nếu có thêm nhân sự.
 
