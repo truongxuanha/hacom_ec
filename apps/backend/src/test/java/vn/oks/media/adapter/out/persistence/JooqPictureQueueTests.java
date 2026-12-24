@@ -12,6 +12,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -448,26 +449,41 @@ class JooqPictureQueueTests {
         clock.advance(Duration.ofSeconds(1));
         queue.finish(first, asset('b'));
 
-        tx.executeWithoutResult(status -> {
-            assertThat(queue.unannounced(10))
-                    .containsExactly(Map.entry(second.id(), second.url()), Map.entry(first.id(), first.url()));
-            assertThat(queue.unannounced(1)).containsOnlyKeys(second.id());
-            queue.announced(List.of(second.id()));
-        });
+        assertThat(unannounced())
+                .containsExactly(Map.entry(second.id(), second.url()), Map.entry(first.id(), first.url()));
+        assertThat(queue.unannounced(1, Set.of())).containsOnlyKeys(second.id());
+        assertThat(queue.unannounced(1, Set.of(second.id()))).containsOnlyKeys(first.id());
 
+        assertThat(announced(second.id())).containsExactly(second.id());
         assertThat(unannounced()).containsOnlyKeys(first.id());
-        tx.executeWithoutResult(status -> queue.announced(List.of()));
-        assertThat(unannounced()).hasSize(1);
+        assertThat(announced()).isEmpty();
+        assertThat(announced(second.id(), first.id())).containsExactly(first.id());
+        assertThat(unannounced()).isEmpty();
     }
 
     @Test
     void whoeverAnnouncesAtTheSameTimeWaitsAndFindsNothingLeft() throws Exception {
         register(A);
-        queue.finish(claimed(), asset('a'));
+        ClaimedSource claimed = claimed();
+        queue.finish(claimed, asset('a'));
 
         whileUncommitted(
-                () -> queue.announced(queue.unannounced(10).keySet()),
-                () -> assertThat(queue.unannounced(10)).isEmpty());
+                () -> assertThat(queue.announced(Set.of(claimed.id()))).containsExactly(claimed.id()),
+                () -> assertThat(queue.announced(Set.of(claimed.id()))).isEmpty());
+    }
+
+    /** Even with other pictures: the listeners of both could want the same products, in another order. */
+    @Test
+    void oneAnnouncesAtATime() throws Exception {
+        register(A, B);
+        ClaimedSource one = claimed();
+        ClaimedSource other = claimed();
+        queue.finish(one, asset('a'));
+        queue.finish(other, asset('a'));
+
+        whileUncommitted(
+                () -> queue.announced(Set.of(one.id())),
+                () -> assertThat(queue.announced(Set.of(other.id()))).containsExactly(other.id()));
     }
 
     /** Building a page holds products and then pictures; a listener asks for products. */
@@ -477,7 +493,7 @@ class JooqPictureQueueTests {
         queue.finish(claimed(), asset('a'));
 
         tx.executeWithoutResult(status -> {
-            queue.announced(queue.unannounced(10).keySet());
+            assertThat(queue.announced(unannounced().keySet())).hasSize(1);
 
             assertThat(elsewhere(() ->
                             dsl.selectFrom(SOURCES).forUpdate().skipLocked().fetch()))
@@ -505,7 +521,6 @@ class JooqPictureQueueTests {
 
     @Test
     void announcingNeedsATransaction() {
-        assertThatThrownBy(() -> queue.unannounced(1)).isInstanceOf(IllegalTransactionStateException.class);
         assertThatThrownBy(() -> queue.announced(List.of())).isInstanceOf(IllegalTransactionStateException.class);
     }
 
@@ -561,9 +576,13 @@ class JooqPictureQueueTests {
     }
 
     private Map<UUID, String> unannounced() {
-        Map<UUID, String> unannounced = tx.execute(status -> queue.unannounced(10));
-        assertThat(unannounced).isNotNull();
-        return unannounced;
+        return queue.unannounced(10, Set.of());
+    }
+
+    private Set<UUID> announced(UUID... ids) {
+        Set<UUID> announced = tx.execute(status -> queue.announced(List.of(ids)));
+        assertThat(announced).isNotNull();
+        return announced;
     }
 
     private ClaimedSource claimed() {

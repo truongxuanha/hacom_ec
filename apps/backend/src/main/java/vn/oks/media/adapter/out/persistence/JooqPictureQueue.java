@@ -13,6 +13,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
@@ -185,15 +186,13 @@ class JooqPictureQueue implements PictureQueue {
     }
 
     @Override
-    @Transactional(propagation = Propagation.MANDATORY)
-    public Map<UUID, String> unannounced(int limit) {
-        // In a statement of its own: the next one sees what the one before us has deleted.
-        AdvisoryLock.MEDIA_ANNOUNCE.acquire(dsl);
-        // A picture that is ready does not change any more, so that is when it became ready.
+    public Map<UUID, String> unannounced(int limit, Collection<UUID> except) {
+        // A picture that is ready does not change any more, so the last change is when it became ready.
         return dsl.select(UNANNOUNCED.SOURCE_ID, SOURCES.URL)
                 .from(UNANNOUNCED)
                 .join(SOURCES)
                 .on(SOURCES.ID.eq(UNANNOUNCED.SOURCE_ID))
+                .where(UNANNOUNCED.SOURCE_ID.ne(DSL.all(except.toArray(UUID[]::new))))
                 .orderBy(SOURCES.UPDATED_AT, UNANNOUNCED.SOURCE_ID)
                 .limit(limit)
                 .fetchMap(UNANNOUNCED.SOURCE_ID, SOURCES.URL);
@@ -201,8 +200,13 @@ class JooqPictureQueue implements PictureQueue {
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
-    public void announced(Collection<UUID> sourceIds) {
-        dsl.deleteFrom(UNANNOUNCED).where(UNANNOUNCED.SOURCE_ID.in(sourceIds)).execute();
+    public Set<UUID> announced(Collection<UUID> sourceIds) {
+        // In a statement of its own: the next one sees what the one before us has deleted.
+        AdvisoryLock.MEDIA_ANNOUNCE.acquire(dsl);
+        return dsl.deleteFrom(UNANNOUNCED)
+                .where(UNANNOUNCED.SOURCE_ID.in(sourceIds))
+                .returningResult(UNANNOUNCED.SOURCE_ID)
+                .fetchSet(UNANNOUNCED.SOURCE_ID);
     }
 
     /**

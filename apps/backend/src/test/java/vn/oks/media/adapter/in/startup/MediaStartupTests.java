@@ -4,6 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -44,9 +47,7 @@ class MediaStartupTests {
     @BeforeEach
     void aRejectedPicture() {
         data.clear();
-        new TransactionTemplate(transactions)
-                .executeWithoutResult(status -> queue.register(List.of("https://source.example/a.jpg")));
-        queue.reject(queue.claim().orElseThrow(), "Not a picture");
+        reject("https://source.example/a.jpg");
     }
 
     @AfterEach
@@ -56,7 +57,7 @@ class MediaStartupTests {
 
     @Test
     void theQueueIsWorkedOnEveryFiveMinutes() {
-        Schedules schedules = new Schedules();
+        Schedules schedules = new Schedules(new CyclicBarrier(1));
 
         start(schedules, "false");
 
@@ -68,10 +69,35 @@ class MediaStartupTests {
 
     @Test
     void rejectedPicturesAreTriedAgainWhenTheSettingSaysSo() {
-        start(new Schedules(), "true");
+        start(new Schedules(new CyclicBarrier(1)), "true");
 
         assertThat(queue.claim()).map(ClaimedSource::attempts).contains(1);
         assertThat(data.jobs()).isOne();
+    }
+
+    /** As in a deployment with two instances. */
+    @Test
+    void twoWorkersThatStartAtOnceResetThePicturesOnce() throws Exception {
+        for (int round = 0; round < 10; round++) {
+            data.clear();
+            reject("https://source.example/a.jpg", "https://source.example/b.jpg", "https://source.example/c.jpg");
+            CyclicBarrier together = new CyclicBarrier(2);
+            Runnable worker = () -> start(new Schedules(together), "true");
+
+            CompletableFuture<Void> other = CompletableFuture.runAsync(worker);
+            worker.run();
+            other.get(30, TimeUnit.SECONDS);
+
+            assertThat(data.count("sources where status = 'PENDING' and attempts = 0 and reason is null"))
+                    .isEqualTo(3);
+            assertThat(data.jobs()).isBetween(1, 2);
+            for (int i = 0; i < 3; i++) {
+                ClaimedSource claimed = queue.claim().orElseThrow();
+                assertThat(claimed.attempts()).isOne();
+                queue.finish(claimed, MediaTestData.asset('a'));
+            }
+            assertThat(queue.claim()).isEmpty();
+        }
     }
 
     /** Deployment tools pass a variable that is not set as an empty one. */
@@ -82,6 +108,13 @@ class MediaStartupTests {
                 .run(context -> assertThat(
                                 context.getBean(MediaProperties.class).retryRejected())
                         .isEqualTo(expected));
+    }
+
+    private void reject(String... urls) {
+        new TransactionTemplate(transactions).executeWithoutResult(status -> queue.register(List.of(urls)));
+        for (int i = 0; i < urls.length; i++) {
+            queue.reject(queue.claim().orElseThrow(), "Not a picture");
+        }
     }
 
     private void start(BackgroundJobs schedules, String retry) {
@@ -103,6 +136,12 @@ class MediaStartupTests {
     private static final class Schedules implements BackgroundJobs {
 
         private final List<String> scheduled = new ArrayList<>();
+        private final CyclicBarrier together;
+
+        /** @param together where a worker waits for the others that start with it */
+        Schedules(CyclicBarrier together) {
+            this.together = together;
+        }
 
         @Override
         public void enqueue(BackgroundJob job) {
@@ -112,6 +151,11 @@ class MediaStartupTests {
         @Override
         public void scheduleRecurring(String id, String cron, BackgroundJob job) {
             scheduled.add(id + " " + cron + " " + job);
+            try {
+                together.await(10, TimeUnit.SECONDS);
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
         }
     }
 }

@@ -5,10 +5,11 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
-import java.util.regex.Pattern;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.event.Level;
 import org.springframework.stereotype.Service;
 import vn.oks.media.application.ClaimedSource;
 import vn.oks.media.application.ProcessPicturesJob;
@@ -39,9 +40,6 @@ public class ProcessPictures {
     /** Looked at between two pictures. Then the pages of those that are ready do not have to wait for thousands of others. */
     private static final Duration LIMIT = Duration.ofSeconds(30);
 
-    /** An address ends up in the log, where a line break would start a line that looks like one of ours. */
-    private static final Pattern CONTROL = Pattern.compile("\\p{Cntrl}+");
-
     private static final Logger log = LoggerFactory.getLogger(ProcessPictures.class);
 
     private final PictureSource source;
@@ -52,6 +50,7 @@ public class ProcessPictures {
     private final AnnouncePictures announcePictures;
     private final BackgroundJobs jobs;
     private final Clock clock;
+    private final AtomicBoolean saidNotConfigured = new AtomicBoolean();
 
     ProcessPictures(
             PictureSource source,
@@ -72,11 +71,17 @@ public class ProcessPictures {
         this.clock = clock;
     }
 
-    /** What a listener of the announcement throws is passed on, once the pictures are done: the job is to run again. */
+    /**
+     * Ends normally when pictures fail or cannot be announced. A job that failed would wait for its next attempt, for hours in
+     * the end, and the schedule starts no other one meanwhile.
+     */
     public void execute() {
         if (!source.configured() || !store.configured() || !renderer.configured()) {
-            log.info(
-                    "No pictures are fetched: oks.media.allowed-hosts, oks.media.storage or oks.media.imgproxy is not set");
+            // The schedule comes back every few minutes, and the settings stay as they are until the next start.
+            log.atLevel(saidNotConfigured.getAndSet(true) ? Level.DEBUG : Level.INFO)
+                    .log(
+                            "No pictures are fetched: oks.media.allowed-hosts, oks.media.storage or oks.media.imgproxy is not"
+                                    + " set");
             return;
         }
         Pass pass = new Pass(clock.instant());
@@ -90,12 +95,13 @@ public class ProcessPictures {
         report(pass);
 
         boolean over = isOver(pass);
-        if (over || !queue.othersAreWorking()) {
-            announceAll();
-        }
-        // After an outage the schedule brings the next pass, which gives the service some time.
+        // Before the announcement, so that the queue goes on whatever becomes of that. Not after an outage:
+        // the schedule brings the next pass, which gives the service some time.
         if (over && !pass.outage() && queue.anyDue()) {
             jobs.enqueue(new ProcessPicturesJob());
+        }
+        if (over || !queue.othersAreWorking()) {
+            announce();
         }
     }
 
@@ -117,10 +123,7 @@ public class ProcessPictures {
         } catch (IOException e) {
             retryLater(claimed, "Failed this time: " + messageOf(e), pass);
         } catch (RuntimeException e) {
-            log.warn(
-                    "Unexpected error with the picture {}",
-                    CONTROL.matcher(claimed.url()).replaceAll(" "),
-                    e);
+            log.warn("Unexpected error with the picture {}", LogText.oneLine(claimed.url()), e);
             retryLater(claimed, "Unexpected error (" + e.getClass().getSimpleName() + ")", pass);
         }
     }
@@ -130,10 +133,11 @@ public class ProcessPictures {
         pass.toRetry++;
     }
 
-    private void announceAll() {
-        boolean more = true;
-        while (more) {
-            more = announcePictures.announceSome();
+    private void announce() {
+        try {
+            announcePictures.execute();
+        } catch (RuntimeException e) {
+            log.error("Pictures that are ready could not be announced; the next pass tries again", e);
         }
     }
 

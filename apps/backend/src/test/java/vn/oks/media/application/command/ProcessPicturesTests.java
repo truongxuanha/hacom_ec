@@ -2,22 +2,25 @@ package vn.oks.media.application.command;
 
 import static java.nio.charset.StandardCharsets.ISO_8859_1;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 import com.zaxxer.hikari.HikariDataSource;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -31,6 +34,7 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import vn.oks.media.FakePictureSource;
@@ -48,6 +52,7 @@ import vn.oks.media.application.port.out.PictureStore;
 import vn.oks.media.domain.Asset;
 import vn.oks.media.domain.ContentHash;
 import vn.oks.platform.security.Sha256;
+import vn.oks.shared.jobs.BackgroundJobs;
 
 /** One pass of a worker with the real queue. The servers around it are fakes. */
 @MediaStorageTest(roles = "worker")
@@ -71,7 +76,16 @@ class ProcessPicturesTests {
     private ProcessPictures processPictures;
 
     @Autowired
+    private ProcessPicture processPicture;
+
+    @Autowired
+    private AnnouncePictures announcePictures;
+
+    @Autowired
     private RetryRejectedPictures retryRejected;
+
+    @Autowired
+    private BackgroundJobs jobs;
 
     @Autowired
     private PictureQueue queue;
@@ -120,6 +134,7 @@ class ProcessPicturesTests {
         data.clear();
     }
 
+    /** The schedule comes every five minutes, so it is said once. */
     @ParameterizedTest
     @ValueSource(strings = {"source", "store", "renderer"})
     void withoutOneOfTheServicesNothingIsClaimed(String missing, CapturedOutput output) {
@@ -129,10 +144,13 @@ class ProcessPicturesTests {
             case "store" -> store.configured = false;
             default -> renderer.configured = false;
         }
+        ProcessPictures justStarted =
+                new ProcessPictures(source, store, renderer, queue, processPicture, announcePictures, jobs, clock);
 
-        processPictures.execute();
+        justStarted.execute();
+        justStarted.execute();
 
-        assertThat(linesOfPasses(output)).hasSize(1);
+        assertThat(linesOfPasses(output)).singleElement().asString().contains("INFO", "No pictures are fetched");
         assertThat(source.asked()).isEmpty();
         assertThat(queue.claim()).map(ClaimedSource::attempts).contains(1);
     }
@@ -198,6 +216,44 @@ class ProcessPicturesTests {
                 .containsExactlyInAnyOrder(
                         "JPEG 1200", "AVIF 1280", "AVIF 160", "AVIF 320", "AVIF 480", "AVIF 640", "AVIF 960");
         assertThat(readyMeanwhile).hasSize(8).containsOnly(0);
+    }
+
+    /** The JPEG is narrower than the widest AVIF then. */
+    @Test
+    void aWidePictureIsMadeSmaller() {
+        register(A);
+        byte[] file = gif(4000, 2000, "");
+        source.put(A, () -> file);
+        renderer.width = 4000;
+        renderer.height = 2000;
+
+        processPictures.execute();
+
+        ContentHash hash = new ContentHash(Sha256.hex(file));
+        assertThat(ready(A))
+                .isEqualTo(Map.of(A, new Asset(hash, 1280, 640, List.of(160, 320, 480, 640, 960, 1280), 1200)));
+        assertThat(renderer.asked)
+                .containsExactlyInAnyOrder(
+                        "JPEG 1200", "AVIF 1280", "AVIF 160", "AVIF 320", "AVIF 480", "AVIF 640", "AVIF 960");
+        assertThat(store.files)
+                .hasSize(8)
+                .contains("i/" + hash + "/1200.jpg image/jpeg", "i/" + hash + "/1280.avif image/avif");
+    }
+
+    @Test
+    void aPictureAsWideAsTheNarrowestSizeHasOnlyThatOne() {
+        register(A);
+        byte[] file = gif(160, 80, "");
+        source.put(A, () -> file);
+        renderer.width = 160;
+        renderer.height = 80;
+
+        processPictures.execute();
+
+        assertThat(ready(A))
+                .isEqualTo(Map.of(A, new Asset(new ContentHash(Sha256.hex(file)), 160, 80, List.of(160), 160)));
+        assertThat(renderer.asked).containsExactly("JPEG 1200", "AVIF 1280");
+        assertThat(store.files).hasSize(3);
     }
 
     /** The other server can take half a minute. */
@@ -372,18 +428,21 @@ class ProcessPicturesTests {
         assertThat(listener.heard()).containsExactly(Set.of(A, B));
     }
 
+    /** The pass ends normally: a job that failed would keep the schedule waiting for its next attempt, for hours. */
     @Test
-    void whenAListenerFailsThePictureStaysReadyAndIsAnnouncedAgain() {
+    void whenAListenerFailsThePictureStaysReadyAndIsAnnouncedAgain(CapturedOutput output) {
         register(A);
         source.put(A, () -> gif(300, 200, A));
-        listener.first(() -> {
+        listener.first(addresses -> {
             throw new IllegalStateException("the listener fails");
         });
 
-        assertThatThrownBy(() -> processPictures.execute()).hasMessage("the listener fails");
+        processPictures.execute();
 
         assertThat(ready(A)).containsOnlyKeys(A);
         assertThat(data.count("unannounced")).isOne();
+        assertThat(errors(output)).singleElement().asString().contains("1 ", A);
+        assertThat(output).contains("the listener fails");
 
         listener.reset();
         processPictures.execute();
@@ -393,14 +452,125 @@ class ProcessPicturesTests {
     }
 
     @Test
+    void aListenerThatFailsDoesNotKeepTheRestOfTheQueueWaiting() {
+        registerInOrder(A, B);
+        source.put(A, () -> {
+            clock.advance(Duration.ofSeconds(30));
+            return gif(300, 200, A);
+        });
+        List<Integer> jobsBefore = new ArrayList<>();
+        listener.first(addresses -> {
+            jobsBefore.add(data.jobs());
+            throw new IllegalStateException("the listener fails");
+        });
+
+        processPictures.execute();
+
+        assertThat(source.asked()).containsExactly(A);
+        // Together, and then on its own.
+        assertThat(jobsBefore).containsExactly(1, 1);
+        assertThat(data.jobs()).isOne();
+        assertThat(data.count("unannounced")).isOne();
+    }
+
+    @Test
+    void onePictureAListenerFailsForDoesNotHoldBackTheOthers(CapturedOutput output) {
+        String[] urls = IntStream.range(0, 5)
+                .mapToObj(number -> "https://source.example/" + number)
+                .toArray(String[]::new);
+        finished(urls);
+        String bad = urls[2];
+        listener.first(failingFor(Set.of(bad)));
+
+        processPictures.execute();
+
+        assertThat(listener.heard())
+                .containsExactlyInAnyOrder(Set.of(urls[0]), Set.of(urls[1]), Set.of(urls[3]), Set.of(urls[4]));
+        assertThat(data.count("unannounced")).isOne();
+        assertThat(errors(output)).singleElement().asString().contains("1 ", bad);
+
+        listener.reset();
+        processPictures.execute();
+        assertThat(listener.heard()).containsExactly(Set.of(bad));
+        assertThat(data.count("unannounced")).isZero();
+    }
+
+    /** More than one event has room for, so there is a next batch to go on with. */
+    @Test
+    void moreFailuresThanOneEventHasRoomForEndTheirPass(CapturedOutput output) {
+        String[] bad = IntStream.range(0, 501)
+                .mapToObj(number -> "https://source.example/bad-" + number)
+                .toArray(String[]::new);
+        finished(bad);
+        clock.advance(Duration.ofSeconds(1));
+        finished(A, B);
+        listener.first(failingFor(Set.of(bad)));
+
+        assertTimeoutPreemptively(Duration.ofSeconds(60), () -> processPictures.execute());
+
+        assertThat(listener.heard().stream().flatMap(Set::stream)).containsExactlyInAnyOrder(A, B);
+        assertThat(data.count("unannounced")).isEqualTo(501);
+        assertThat(errors(output)).singleElement().asString().contains("501 ", bad[0]);
+    }
+
+    /** It announces one of them after the first has failed with all of them, and before that one gets to it. */
+    @Test
+    void whatAnotherWorkerHasAnnouncedMeanwhileIsNotAnnouncedAgain() throws Exception {
+        finished(A, B, C);
+        List<Set<String>> tried = new CopyOnWriteArrayList<>();
+        AtomicReference<CompletableFuture<Void>> other = new AtomicReference<>();
+        listener.first(addresses -> {
+            tried.add(addresses);
+            if (tried.size() == 1) {
+                // It has read the list and waits for the lock, which it gets as soon as this fails.
+                other.set(CompletableFuture.runAsync(processPictures::execute));
+                awaitWaitingForThisSession();
+                throw new IllegalStateException("only this time");
+            }
+        });
+
+        processPictures.execute();
+        other.get().get(10, TimeUnit.SECONDS);
+
+        assertThat(listener.heard().stream().flatMap(Set::stream)).containsExactlyInAnyOrder(A, B, C);
+        assertThat(data.count("unannounced")).isZero();
+    }
+
+    /** Each of the others would wait for a connection as well, and that takes half a minute. */
+    @Test
+    void withoutTheDatabaseTheAnnouncementIsGivenUpAtOnce(CapturedOutput output) {
+        finished(A, B, C);
+        List<Map<UUID, String>> tried = new ArrayList<>();
+        AnnounceTogether withoutDatabase = new AnnounceTogether(queue, event -> {}) {
+            @Override
+            public void execute(Map<UUID, String> pictures) {
+                tried.add(pictures);
+                throw new CannotCreateTransactionException("no connection");
+            }
+        };
+        ProcessPictures pass = new ProcessPictures(
+                source,
+                store,
+                renderer,
+                queue,
+                processPicture,
+                new AnnouncePictures(queue, withoutDatabase),
+                jobs,
+                clock);
+
+        pass.execute();
+
+        assertThat(tried).hasSize(1);
+        assertThat(data.count("unannounced")).isEqualTo(3);
+        assertThat(errors(output)).hasSize(1);
+    }
+
+    @Test
     void noEventHasMoreThanFiveHundredPictures() {
         String[] urls = IntStream.range(0, 501)
                 .mapToObj(number -> "https://source.example/" + number)
                 .toArray(String[]::new);
-        register(urls);
-        for (int i = 0; i < urls.length; i++) {
-            queue.finish(queue.claim().orElseThrow(), MediaTestData.asset('a'));
-        }
+        finished(urls);
 
         processPictures.execute();
 
@@ -415,13 +585,9 @@ class ProcessPicturesTests {
         register(A);
         source.put(A, () -> gif(300, 200, A));
         AtomicReference<CompletableFuture<Void>> other = new AtomicReference<>();
-        listener.first(() -> {
-            int session = number("select pg_backend_pid()");
+        listener.first(addresses -> {
             other.set(CompletableFuture.runAsync(processPictures::execute));
-            await().atMost(Duration.ofSeconds(10))
-                    .until(() -> number("select count(*) from pg_stat_activity where " + session
-                                    + " = any(pg_blocking_pids(pid))")
-                            == 1);
+            awaitWaitingForThisSession();
         });
 
         processPictures.execute();
@@ -567,6 +733,31 @@ class ProcessPicturesTests {
         assertThat(data.jobs()).isZero();
     }
 
+    /** Ready, and nobody was told. */
+    private void finished(String... urls) {
+        register(urls);
+        for (int i = 0; i < urls.length; i++) {
+            queue.finish(queue.claim().orElseThrow(), MediaTestData.asset('a'));
+        }
+    }
+
+    private static Consumer<Set<String>> failingFor(Set<String> bad) {
+        return addresses -> {
+            if (!Collections.disjoint(addresses, bad)) {
+                throw new IllegalStateException("the listener fails");
+            }
+        };
+    }
+
+    /** Until somebody else waits for a lock this transaction has. */
+    private void awaitWaitingForThisSession() {
+        int session = number("select pg_backend_pid()");
+        await().atMost(Duration.ofSeconds(10))
+                .until(() -> number("select count(*) from pg_stat_activity where " + session
+                                + " = any(pg_blocking_pids(pid))")
+                        == 1);
+    }
+
     private void register(String... urls) {
         tx.executeWithoutResult(status -> queue.register(List.of(urls)));
     }
@@ -603,6 +794,10 @@ class ProcessPicturesTests {
 
     private static List<String> linesOfPasses(CapturedOutput output) {
         return output.getAll().lines().filter(line -> line.contains(PASS)).toList();
+    }
+
+    private static List<String> errors(CapturedOutput output) {
+        return output.getAll().lines().filter(line -> line.contains(" ERROR ")).toList();
     }
 
     private static void awaitAt(CyclicBarrier barrier) {

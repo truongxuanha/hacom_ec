@@ -4,6 +4,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import vn.oks.media.application.ClaimedSource;
 import vn.oks.media.application.SourceProblem;
@@ -64,14 +65,20 @@ public interface PictureQueue {
     boolean anyDue();
 
     /**
-     * The pictures that became ready and were not announced yet, address by id, oldest first. Needs the transaction of the
-     * caller. Whoever else asks waits until it ends, so that nobody announces the same picture. Locks no picture: the
-     * listeners lock products, and building a page takes these two locks in the other order.
+     * Pictures that are ready and still to be announced, address by id, oldest first.
+     *
+     * @param except pictures to leave out
      */
-    Map<UUID, String> unannounced(int limit);
+    Map<UUID, String> unannounced(int limit, Collection<UUID> except);
 
-    /** Forgets that these are to be announced. Needs the transaction {@link #unannounced} was called in. */
-    void announced(Collection<UUID> sourceIds);
+    /**
+     * Notes that these are announced, unless the transaction of the caller, which must be there, is rolled back. Until it
+     * ends, everybody else who announces waits. Locks no picture: the listeners lock products, and building a page takes these
+     * two locks in the other order.
+     *
+     * @return those that were still to be announced; somebody else has announced the others
+     */
+    Set<UUID> announced(Collection<UUID> sourceIds);
 
     /**
      * Makes every rejected picture due again, as if it was new. Not to be called in a transaction: it changes one at a time.
