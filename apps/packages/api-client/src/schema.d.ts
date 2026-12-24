@@ -4,6 +4,22 @@
  */
 
 export interface paths {
+    "/api/v1/admin/products/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["productForEdit"];
+        put: operations["updateProduct"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/csrf": {
         parameters: {
             query?: never;
@@ -136,6 +152,35 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AdminProductResponse: {
+            /** Format: uuid */
+            brandId: string | null;
+            categoryIds: string[];
+            descriptionHtml: string | null;
+            documents: components["schemas"]["DocumentResponse"][];
+            /** Format: uuid */
+            id: string;
+            media: components["schemas"]["ImageResponse"][];
+            name: string;
+            /** Format: uuid */
+            primaryCategoryId: string | null;
+            seoDescription: string | null;
+            seoTitle: string | null;
+            slug: string;
+            specifications: components["schemas"]["SpecificationResponse"][];
+            /** @enum {string} */
+            status: "DRAFT" | "PUBLISHED";
+            summary: string | null;
+            variants: components["schemas"]["AdminVariantResponse"][];
+        };
+        AdminVariantResponse: {
+            /** Format: uuid */
+            id: string;
+            name: string | null;
+            price: components["schemas"]["Money"] | null;
+            priceVisible: boolean;
+            sku: string | null;
+        };
         BrandResponse: {
             /** Format: uuid */
             id: string;
@@ -155,9 +200,21 @@ export interface components {
             headerName: string;
             token: string;
         };
+        DocumentRequest: {
+            name: string;
+            url: string;
+        };
         DocumentResponse: {
             name: string;
             url: string;
+        };
+        ImageRequest: {
+            alt: string | null;
+            /** Format: int32 */
+            height: number | null;
+            url: string;
+            /** Format: int32 */
+            width: number | null;
         };
         ImageResponse: {
             alt: string | null;
@@ -261,9 +318,40 @@ export interface components {
             /** @enum {string} */
             type: "PRODUCT" | "CATEGORY";
         };
+        SpecificationRequest: {
+            label: string;
+            value: string;
+        };
         SpecificationResponse: {
             label: string;
             value: string;
+        };
+        UpdateProductRequest: {
+            /** Format: uuid */
+            brandId: string | null;
+            categoryIds: string[];
+            descriptionHtml: string | null;
+            documents: components["schemas"]["DocumentRequest"][];
+            media: components["schemas"]["ImageRequest"][];
+            name: string;
+            /** Format: uuid */
+            primaryCategoryId: string | null;
+            seoDescription: string | null;
+            seoTitle: string | null;
+            slug: string;
+            specifications: components["schemas"]["SpecificationRequest"][];
+            /** @enum {string} */
+            status: "DRAFT" | "PUBLISHED";
+            summary: string | null;
+            variants: components["schemas"]["VariantRequest"][];
+        };
+        VariantRequest: {
+            /** Format: uuid */
+            id: string | null;
+            name: string | null;
+            price: components["schemas"]["Money"] | null;
+            priceVisible: boolean;
+            sku: string | null;
         };
         VariantResponse: {
             /** Format: uuid */
@@ -281,6 +369,255 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    productForEdit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminProductResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Precondition Failed */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Precondition Required */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    updateProduct: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The ETag of the resource as the client has read it, quotes included. */
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateProductRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminProductResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Precondition Failed */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Precondition Required */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     csrf: {
         parameters: {
             query?: never;

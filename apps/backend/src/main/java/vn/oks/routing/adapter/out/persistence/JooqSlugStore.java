@@ -6,6 +6,7 @@ import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Optional;
+import java.util.Set;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
 import org.jspecify.annotations.Nullable;
@@ -43,6 +44,11 @@ class JooqSlugStore implements SlugStore {
             store(entity, slug, visible, previous);
         }
         return new SlugChange(slug.value(), previous, wasVisible != visible);
+    }
+
+    @Override
+    public Set<String> slugsOf(EntityRef entity) {
+        return dsl.select(SLUGS.SLUG).from(SLUGS).where(belongsTo(entity)).fetchSet(SLUGS.SLUG);
     }
 
     /** One statement for a slug and the page it leads to: the visibility is the one of the current slug. */

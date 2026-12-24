@@ -16,8 +16,11 @@ import vn.oks.TestcontainersConfiguration;
  */
 @Retention(RetentionPolicy.RUNTIME)
 @Target(ElementType.TYPE)
-// Platform is named for the clock and the JSON form of money, which the module uses through types of others.
-@ApplicationModuleTest(mode = BootstrapMode.DIRECT_DEPENDENCIES, extraIncludes = "platform")
+// Named, because the module uses them through types of others: platform for the clock and the JSON form of money,
+// identity for the audit trail.
+@ApplicationModuleTest(
+        mode = BootstrapMode.DIRECT_DEPENDENCIES,
+        extraIncludes = {"platform", "identity"})
 @ActiveProfiles("api")
 @Import({TestcontainersConfiguration.class, CatalogTestData.class, StatementCounter.class})
 public @interface CatalogStorageTest {}

@@ -1,5 +1,6 @@
 package vn.oks.routing.application.command;
 
+import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,5 +23,11 @@ class AssignSlug implements SlugRegistry {
     @Transactional(propagation = Propagation.MANDATORY)
     public SlugChange assign(EntityRef entity, String slug, boolean visible) {
         return slugs.assign(entity, new Slug(slug), visible);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Set<String> slugsOf(EntityRef entity) {
+        return slugs.slugsOf(entity);
     }
 }

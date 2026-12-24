@@ -244,6 +244,47 @@ class OpenApiContractTest {
                 .containsExactlyInAnyOrder("brandName", "sku", "price", "image");
     }
 
+    /** The parameter is a type of ours, which springdoc would describe as a query parameter with the name of its member. */
+    @Test
+    void anEditSendsTheEntityTagInAHeader() {
+        JsonNode parameters = JSON.readTree(apiDocs())
+                .path("paths")
+                .path("/api/v1/admin/products/{id}")
+                .path("put")
+                .path("parameters");
+
+        assertThat(parameters
+                        .valueStream()
+                        .map(parameter -> "%s %s %s"
+                                .formatted(
+                                        parameter.path("in").asString(),
+                                        parameter.path("name").asString(),
+                                        parameter.path("required").asBoolean())))
+                .containsExactlyInAnyOrder("path id true", "header If-Match true");
+    }
+
+    /** The server refuses a request that leaves a member out, null or not: the client has to be told of each one. */
+    @Test
+    void anEditHasToHaveEveryMember() {
+        JsonNode schemas = JSON.readTree(apiDocs()).path("components").path("schemas");
+
+        for (String name : List.of(
+                "UpdateProductRequest", "SpecificationRequest", "VariantRequest", "ImageRequest", "DocumentRequest")) {
+            JsonNode schema = schemas.path(name);
+            assertThat(schema.path("required").valueStream().map(JsonNode::asString))
+                    .as(name)
+                    .isNotEmpty()
+                    .containsExactlyInAnyOrderElementsOf(
+                            schema.path("properties").propertyNames());
+        }
+        assertThat(nullableMembers(schemas.path("UpdateProductRequest")))
+                .containsExactlyInAnyOrder(
+                        "brandId", "primaryCategoryId", "summary", "descriptionHtml", "seoTitle", "seoDescription");
+        assertThat(nullableMembers(schemas.path("VariantRequest")))
+                .containsExactlyInAnyOrder("id", "name", "sku", "price");
+        assertThat(nullableMembers(schemas.path("ImageRequest"))).containsExactlyInAnyOrder("alt", "width", "height");
+    }
+
     /** Those with the type null, on their own or as an alternative to a schema. */
     private static List<String> nullableMembers(JsonNode schema) {
         return schema.path("properties").properties().stream()

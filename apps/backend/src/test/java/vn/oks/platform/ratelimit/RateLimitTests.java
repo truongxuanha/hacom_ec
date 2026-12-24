@@ -29,6 +29,7 @@ import vn.oks.TestcontainersConfiguration;
 @SpringBootTest(
         properties = {
             "oks.platform.rate-limit.enabled=true",
+            "oks.platform.rate-limit.internal-key=" + RateLimitTests.INTERNAL_KEY,
             "oks.platform.rate-limit.public-submit.capacity=2",
             "oks.platform.rate-limit.public-submit.period=1m"
         })
@@ -37,6 +38,9 @@ import vn.oks.TestcontainersConfiguration;
 @Import(TestcontainersConfiguration.class)
 class RateLimitTests {
 
+    static final String INTERNAL_KEY = "kX7v2-storefront-key-of-the-tests-Qp9";
+
+    private static final String PUBLIC = "/api/v1/_fixtures/public-versioned";
     private static final String SUBMIT = "/api/v1/_fixtures/public-submit";
     private static final String ADMIN = "/api/v1/admin/_fixtures/versioned/1";
     private static final String CLIENT = "198.51.100.1";
@@ -130,6 +134,18 @@ class RateLimitTests {
 
         // The half minute until the bucket is full again, plus 15 minutes.
         assertThat(valkey.getExpire("oks:rl:public-submit:" + CLIENT)).isBetween(900L, 930L);
+    }
+
+    /** All it does is to keep a public read from being counted: whoever finds it out is not signed in with it. */
+    @Test
+    void theInternalKeyOpensNoAdminPath() throws Exception {
+        mvc.perform(get(PUBLIC).header("X-OKS-Internal-Key", INTERNAL_KEY))
+                .andExpect(status().isOk())
+                .andExpect(header().doesNotExist("RateLimit"));
+
+        mvc.perform(get(ADMIN).header("X-OKS-Internal-Key", INTERNAL_KEY))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("platform.unauthenticated"));
     }
 
     /** The limiter runs inside the security chain: it sees who is logged in, and refused requests never reach it. */

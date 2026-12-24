@@ -5,7 +5,10 @@ import vn.oks.shared.error.ErrorCode;
 public enum CatalogErrorCode implements ErrorCode {
     INVALID_PRODUCT("catalog.invalid-product", 400, "Invalid product"),
     INVALID_BRAND("catalog.invalid-brand", 400, "Invalid brand"),
-    INVALID_CATEGORY("catalog.invalid-category", 400, "Invalid category");
+    INVALID_CATEGORY("catalog.invalid-category", 400, "Invalid category"),
+    UNKNOWN_BRAND("catalog.unknown-brand", 422, "Unknown brand"),
+    UNKNOWN_CATEGORY("catalog.unknown-category", 422, "Unknown category"),
+    UNKNOWN_VARIANT("catalog.unknown-variant", 422, "Unknown variant");
 
     private final String code;
     private final int httpStatus;

@@ -193,6 +193,7 @@ Valkey giữ session admin (`oks:session:*`), bucket rate limit (`oks:rl:*`), b�
 | `X-Forwarded-Proto: https` | Nginx phải gửi. Thiếu thì cookie `XSRF-TOKEN` không có `Secure` (đã kiểm: có header từ proxy tin cậy thì cookie có `Secure`, không có thì không). Cookie `OKS_SESSION` luôn `Secure` ở `prod` |
 | `X-OKS-Internal-Key` | **Nginx phải xóa header này khỏi mọi request từ bên ngoài:** `proxy_set_header X-OKS-Internal-Key "";` ở mọi `location` chuyển tới `api` hoặc Next.js (`location` có `proxy_set_header` riêng thì không kế thừa dòng ở cấp trên). Chỉ Next.js, gọi thẳng `api` trong mạng nội bộ, được gửi header này. Không ghi header vào access log |
 | Nén response (Nginx `gzip`, Cloudflare) | **Tắt cho `/api/v1/admin/**`.** Nén biến ETag mạnh thành `W/"…"`, khiến `If-Match` bị từ chối với `412` |
+| Kích thước body | `client_max_body_size 2m;` cho `/api/`. Ứng dụng nhận tới 2 MB, còn mặc định của Nginx là 1 MB: sản phẩm có mô tả dài sẽ bị Nginx từ chối bằng `413` dạng HTML |
 | Cache của Cloudflare | Bypass cho `/api/*` và `/admin/*` (technical-design mục 7.6, 8) |
 
 **Rate limit cho lời gọi của Next.js (đã quyết ngày 24/12/2026).** Nhóm `public-read` (300 / phút, khóa theo địa chỉ khách) tính mọi `GET /api/v1/**`, còn Next.js render cho mọi khách từ một hoặc hai địa chỉ container. Vì vậy Next.js gửi `OKS_INTERNAL_KEY` trong header `X-OKS-Internal-Key`, và request có key đúng không bị tính vào nhóm này (chỉ nhóm này: đăng nhập, tìm kiếm, biểu mẫu và admin vẫn bị tính).

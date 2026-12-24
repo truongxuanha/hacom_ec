@@ -11,14 +11,18 @@ import io.swagger.v3.oas.models.media.MediaType;
 import io.swagger.v3.oas.models.media.ObjectSchema;
 import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.media.StringSchema;
+import io.swagger.v3.oas.models.parameters.HeaderParameter;
 import io.swagger.v3.oas.models.responses.ApiResponse;
 import io.swagger.v3.oas.models.responses.ApiResponses;
 import io.swagger.v3.oas.models.servers.Server;
 import java.util.List;
 import org.springdoc.core.customizers.OpenApiCustomizer;
+import org.springdoc.core.customizers.ParameterCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import vn.oks.platform.web.http.IfMatch;
 import vn.oks.shared.money.Money;
 
 /**
@@ -78,6 +82,18 @@ class OpenApiConfiguration {
                 components.addSchemas(MONEY, moneySchema());
             }
         };
+    }
+
+    /** {@link IfMatch} is read from a header, which springdoc cannot see: it would describe a query parameter. */
+    @Bean
+    ParameterCustomizer ifMatchCustomizer() {
+        return (parameter, method) -> method.getParameterType() == IfMatch.class
+                ? new HeaderParameter()
+                        .name(HttpHeaders.IF_MATCH)
+                        .required(true)
+                        .description("The ETag of the resource as the client has read it, quotes included.")
+                        .schema(new StringSchema())
+                : parameter;
     }
 
     private static Schema<?> moneySchema() {

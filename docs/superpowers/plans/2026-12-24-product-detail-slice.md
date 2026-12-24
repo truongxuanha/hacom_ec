@@ -125,16 +125,16 @@ public record ProductsChanged(List<Change> changes) {
 - Tạo: `catalog/application/command/UpdateProduct.java`, `application/query/GetProductForEdit.java`, `adapter/in/web/{AdminProductController,AdminProductDtos}.java`
 - Sửa: `pom.xml` thêm `org.jsoup:jsoup:1.24.1`
 
-- [ ] **Bước 1: Test sanitizer** trên HTML thật lấy từ mẫu (bảng, `<o:p>`, `style` nội tuyến) và các ca độc:
+- [x] **Bước 1: Test sanitizer** trên HTML thật lấy từ mẫu (bảng, `<o:p>`, `style` nội tuyến) và các ca độc:
   - `<script>`, `onerror=`, `<iframe>`, `<svg onload>`, `javascript:` (cả dạng mã hóa entity), `data:` trong `src`: đều biến mất.
   - Bảng, `colspan`, `rowspan`, danh sách, link `tel:` còn nguyên. `h1` thành `h2`.
   - Link ra ngoài có `rel="noopener nofollow"`.
   - Làm sạch hai lần cho kết quả giống một lần.
   - HTML chỉ có thẻ rỗng và khoảng trắng trả về null.
-- [ ] **Bước 2: Test `PUT`:** 200 kèm `ETag` mới; thiếu `If-Match` 428; version cũ 412; không đăng nhập 401; thiếu quyền 403; slug trùng 409 và không ghi gì; danh mục hoặc thương hiệu không tồn tại 422; body quá lớn bị từ chối.
-- [ ] **Bước 3: Test giao dịch:** listener ném lỗi thì sản phẩm, slug, read model và audit đều không đổi. Lưu nội dung giống hệt thì không phát event.
-- [ ] **Bước 4: Giới hạn đầu vào ở DTO:** tên 300 ký tự, `description_html` 200.000 ký tự, tối đa 100 thông số, 50 ảnh, 20 tài liệu, 100 biến thể.
-- [ ] **Bước 5: `verify`, cập nhật OpenAPI, commit** `feat(catalog): edit a product through the admin API`.
+- [x] **Bước 2: Test `PUT`:** 200 kèm `ETag` mới; thiếu `If-Match` 428; version cũ 412; không đăng nhập 401; thiếu quyền 403; slug trùng 409 và không ghi gì; danh mục hoặc thương hiệu không tồn tại 422; body quá lớn bị từ chối.
+- [x] **Bước 3: Test giao dịch:** listener ném lỗi thì sản phẩm, slug, read model và audit đều không đổi. Lưu nội dung giống hệt thì không phát event.
+- [x] **Bước 4: Giới hạn đầu vào ở DTO:** tên 300 ký tự, `description_html` 200.000 ký tự, tối đa 100 thông số, 50 ảnh, 20 tài liệu, 100 biến thể.
+- [x] **Bước 5: `verify`, cập nhật OpenAPI, commit** `feat(catalog): edit a product through the admin API`.
 
 ## Task 6: Nhập từ file và dữ liệu dev
 

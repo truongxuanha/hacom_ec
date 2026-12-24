@@ -1,5 +1,6 @@
 package vn.oks.catalog.events;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -15,7 +16,8 @@ public record ProductsChanged(List<Change> changes) {
     }
 
     /**
-     * @param slugs the current slug and, after a rename, the former one
+     * @param slugs the addresses that answer differently now: the current slug, and every former one as well when the slug
+     *     or the visibility of the product has changed
      * @param categoryIds primary categories before and after
      */
     public record Change(UUID productId, Set<String> slugs, Set<UUID> categoryIds) {
@@ -23,6 +25,13 @@ public record ProductsChanged(List<Change> changes) {
         public Change {
             slugs = Set.copyOf(slugs);
             categoryIds = Set.copyOf(categoryIds);
+        }
+
+        /** With these slugs in addition. */
+        public Change withSlugs(Set<String> more) {
+            Set<String> all = new HashSet<>(slugs);
+            all.addAll(more);
+            return new Change(productId, all, categoryIds);
         }
     }
 }

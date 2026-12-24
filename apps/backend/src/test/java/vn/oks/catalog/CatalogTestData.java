@@ -16,6 +16,9 @@ import vn.oks.catalog.domain.Product;
 import vn.oks.catalog.domain.ProductContent;
 import vn.oks.catalog.domain.ProductId;
 import vn.oks.catalog.events.ProductsChanged;
+import vn.oks.routing.EntityRef;
+import vn.oks.routing.EntityType;
+import vn.oks.routing.SlugRegistry;
 
 /** Stores and changes entities for tests; every one has a slug of its own. */
 @TestComponent
@@ -24,11 +27,17 @@ public class CatalogTestData {
     private final ProductRepository products;
     private final TaxonomyRepository taxonomy;
     private final ProductPageProjector projector;
+    private final SlugRegistry slugs;
 
-    CatalogTestData(ProductRepository products, TaxonomyRepository taxonomy, ProductPageProjector projector) {
+    CatalogTestData(
+            ProductRepository products,
+            TaxonomyRepository taxonomy,
+            ProductPageProjector projector,
+            SlugRegistry slugs) {
         this.products = products;
         this.taxonomy = taxonomy;
         this.projector = projector;
+        this.slugs = slugs;
     }
 
     public Brand brand(String name) {
@@ -59,6 +68,16 @@ public class CatalogTestData {
     public Product shown(ContentBuilder content) {
         Product product = product(content);
         rebuild(product);
+        return product;
+    }
+
+    /** With its page and its slug, as the use cases leave a product behind. */
+    public Product complete(ContentBuilder content) {
+        Product product = shown(content);
+        slugs.assign(
+                new EntityRef(EntityType.PRODUCT, product.id().value()),
+                product.content().slug(),
+                product.published());
         return product;
     }
 

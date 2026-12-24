@@ -1,5 +1,6 @@
 package vn.oks.routing;
 
+import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /** Gives out slugs. No two entities ever share one, current or former, whatever their type. */
@@ -14,6 +15,12 @@ public interface SlugRegistry {
      *     entity, {@code routing.invalid-slug} when it cannot be a slug
      */
     SlugChange assign(EntityRef entity, String slug, boolean visible);
+
+    /**
+     * Every slug the entity has or had, the ones assigned in this transaction included; none for an entity without one. What
+     * all of them answer changes with a new slug and with the visibility, so these are the addresses to refresh.
+     */
+    Set<String> slugsOf(EntityRef entity);
 
     /**
      * What an assignment changed.

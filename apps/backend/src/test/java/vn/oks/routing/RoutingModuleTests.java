@@ -149,6 +149,30 @@ class RoutingModuleTests {
         assertThat(routes.find(a)).contains(new Route(pump, b, true));
     }
 
+    /** For whoever has to refresh them: hidden or not, and also when nothing changed. */
+    @Test
+    void anEntityHasItsCurrentAndItsFormerSlugs() {
+        assertThat(registry.slugsOf(pump)).isEmpty();
+        assign(pump, a, true);
+        assign(pump, b, false);
+        assign(valve, c, true);
+
+        assertThat(registry.slugsOf(pump)).containsExactlyInAnyOrder(a, b);
+        assertThat(registry.slugsOf(new EntityRef(EntityType.CATEGORY, pump.id())))
+                .isEmpty();
+    }
+
+    /** Before anybody else can see it. */
+    @Test
+    void aSlugAssignedInTheSameTransactionIsAmongThem() {
+        assign(pump, a, true);
+
+        inTransaction().executeWithoutResult(status -> {
+            registry.assign(pump, b, true);
+            assertThat(registry.slugsOf(pump)).containsExactlyInAnyOrder(a, b);
+        });
+    }
+
     /** A draft was not visible before it existed, so nothing has to be refreshed. */
     @Test
     void aNewHiddenEntityChangesNoVisibility() {

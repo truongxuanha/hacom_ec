@@ -23,6 +23,7 @@ class PlatformErrorCodeTests {
                         "NOT_FOUND platform.not-found 404",
                         "CONFLICT platform.conflict 409",
                         "PRECONDITION_FAILED platform.precondition-failed 412",
+                        "CONTENT_TOO_LARGE platform.content-too-large 413",
                         "IDEMPOTENCY_KEY_REUSED platform.idempotency-key-reused 422",
                         "PRECONDITION_REQUIRED platform.precondition-required 428",
                         "IDEMPOTENCY_KEY_MISSING platform.idempotency-key-missing 400",

@@ -12,6 +12,7 @@ public enum PlatformErrorCode implements ErrorCode {
     NOT_FOUND("platform.not-found", 404, "Resource not found"),
     CONFLICT("platform.conflict", 409, "Conflict"),
     PRECONDITION_FAILED("platform.precondition-failed", 412, "Precondition failed"),
+    CONTENT_TOO_LARGE("platform.content-too-large", 413, "Content too large"),
     IDEMPOTENCY_KEY_REUSED("platform.idempotency-key-reused", 422, "Idempotency key reused"),
     PRECONDITION_REQUIRED("platform.precondition-required", 428, "Precondition required"),
     IDEMPOTENCY_KEY_MISSING("platform.idempotency-key-missing", 400, "Idempotency key missing"),

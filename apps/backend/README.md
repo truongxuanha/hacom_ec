@@ -157,7 +157,7 @@ $MVN verify
 - `MigrateRoleTests`, `FlywayModeTests`, `DatabaseRolesTests`: vai trò `migrate` thoát mã `0`, `api` ở `prod` dừng khi schema cũ hơn code, `oks_app` chạy DDL bị từ chối.
 - `ObservabilityTests`, `OtelProfileConfigurationTests`, `TraceIdsTests`: `trace.id` trong log JSON, readiness và liveness, endpoint Prometheus ở cổng quản trị, cấu hình OTLP theo profile.
 - Package `vn.oks.identity`: test của domain, use case (không cần Spring), adapter jOOQ với PostgreSQL thật, và luồng web (`AuthFlowTests`, `PasswordFlowTests`, `SessionCookieTests` chạy server thật). `ValkeyLoginAttemptGuardTests` chứng minh bộ đếm đăng nhập sai không bị vượt khi nhiều request đến cùng lúc; `BootstrapAdminRunnerTests` chứng minh hai instance khởi động cùng lúc chỉ tạo một admin.
-- Package `vn.oks.catalog`: domain, repository và read model `product_page_view` trên PostgreSQL thật, API công khai (`ProductApiTests`). `ConcurrentPageRebuildTests` chứng minh sửa sản phẩm và đổi tên thương hiệu cùng lúc thì trang vẫn có cả hai thay đổi.
+- Package `vn.oks.catalog`: domain, repository và read model `product_page_view` trên PostgreSQL thật, API công khai (`ProductApiTests`), API admin (`AdminProductApiTests`), ghi cùng nhau hoặc không ghi gì và hai người sửa cùng lúc (`AdminProductTransactionTests`), làm sạch HTML (`JsoupHtmlSanitizerTests`). `ConcurrentPageRebuildTests` chứng minh sửa sản phẩm và đổi tên thương hiệu cùng lúc thì trang vẫn có cả hai thay đổi.
 - `OpenApiContractTest`: tài liệu OpenAPI sinh ra khớp file đã commit (mục [Hợp đồng OpenAPI và api-client](#hợp-đồng-openapi-và-api-client)).
 - `AotTrainingProfileTests`: lần chạy luyện AOT của image không cần database hay Valkey (mục [Image](#image)).
 - `ValkeyDownAtStartupTests`, `SessionExpiryListenerStarterTests`: `api` và `worker` ở profile `prod` khởi động được khi địa chỉ Valkey không ai nghe (liveness `UP`, đọc công khai `200`, đăng nhập `503`), tự đăng ký nghe việc hết hạn session khi Valkey lên, và kiểm tra `notify-keyspace-events`.
@@ -204,6 +204,8 @@ if (updated == 0) {
 
 **Read model của trang sản phẩm.** `catalog.product_page_view` do `ProductPageProjector` dựng, trong cùng transaction với thao tác ghi. Repository không tự gọi nó: use case ghi xong thì gọi `rebuild…`, rồi phát `ProductsChanged` với danh sách nhận về. Đổi `ProductPageView` hoặc `ProductCardView` là đổi định dạng JSON đang lưu, nên phải dựng lại mọi trang.
 
+**Ghi sản phẩm.** `UpdateProduct` là mẫu cho thứ tự trong một transaction: kiểm dữ liệu và tham chiếu, `SlugRegistry.assign`, repository, `rebuild`, phát event, audit. Slug đi trước để người đến sau nhận `routing.slug-taken` thay vì lỗi trùng khóa. Slug hoặc trạng thái hiển thị đổi thì `Change.slugs` phải có mọi slug của sản phẩm (`SlugRegistry.slugsOf`), vì slug cũ cũng đang được cache. Mô tả HTML luôn đi qua `HtmlSanitizer` trước khi lưu, vì storefront chèn thẳng vào trang.
+
 **Danh sách con.** Aggregate sở hữu danh sách con (biến thể, ảnh…) thì ghi bằng `ChildRowsSynchronizer.sync(dsl, table, parentScope, keyFields, desired)` trong transaction của use case:
 - Thêm dòng mới, sửa dòng đổi, xóa dòng không còn trong `desired`.
 - Bảng con cần unique constraint đúng trên `keyFields`; `keyFields` nên gồm cột trỏ tới cha.
@@ -237,6 +239,7 @@ if (updated == 0) {
   - Filter gọi `sendError` hoặc ném exception: `ProblemErrorController` (`/error`) chỉ dựa vào status; message của `sendError` không được gửi đi.
   - Security firewall từ chối URL, method, header hoặc tham số đáng ngờ: `400`.
   - Tomcat từ chối ngay ở connector (`%2F`, `%00`, dòng request sai, header quá lớn): `ProblemErrorReportValve` thay trang HTML của Tomcat.
+- Body lớn hơn 2 MB: `413 platform.content-too-large` (`RequestBodyLimitFilter`), trước khi body được đọc hết, kể cả khi client không báo trước kích thước. Giới hạn từng trường vẫn đặt ở DTO.
 - `ProblemDetailsAdvice` bắt `Exception` và có độ ưu tiên thấp nhất: `@RestControllerAdvice` khác muốn xử lý exception riêng phải khai báo `@Order` cao hơn.
 - `detail` và `message` luôn bằng tiếng Anh (`spring.web.locale=en`, bỏ qua `Accept-Language`); frontend dịch theo `code`.
 

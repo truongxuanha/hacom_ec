@@ -41,6 +41,7 @@ import org.springframework.web.method.annotation.HandlerMethodValidationExceptio
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
+import vn.oks.platform.web.RequestBodyLimitFilter.BodyTooLargeException;
 import vn.oks.shared.error.DomainException;
 import vn.oks.shared.error.ErrorCode;
 import vn.oks.shared.error.PlatformErrorCode;
@@ -164,6 +165,11 @@ class ProblemDetailsAdvice extends ResponseEntityExceptionHandler {
     @Override
     protected @Nullable ResponseEntity<Object> handleHttpMessageNotReadable(
             HttpMessageNotReadableException ex, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
+        for (Throwable cause = ex.getCause(); cause != null; cause = cause.getCause()) {
+            if (cause instanceof BodyTooLargeException tooLarge) {
+                return handleDomainException(tooLarge, request);
+            }
+        }
         // The exception message quotes parser internals and Java types, so it is not passed on.
         String detail = "The request body is missing or cannot be read.";
         return respond(ex, PlatformErrorCode.MALFORMED_REQUEST, status, detail, headers, request);
