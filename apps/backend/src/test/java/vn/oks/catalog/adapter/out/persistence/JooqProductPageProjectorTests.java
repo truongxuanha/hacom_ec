@@ -21,6 +21,7 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.jooq.DSLContext;
+import org.jooq.Query;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
@@ -492,6 +493,18 @@ class JooqProductPageProjectorTests {
         assertThat(rowOf(without)).isEqualTo(untouched);
         assertThat(projector.rebuildUsing(List.of(url))).isEmpty();
         assertThat(projector.rebuildUsing(List.of())).isEmpty();
+    }
+
+    /** Of the statement that is really sent. With a few pages PostgreSQL would read them all, whatever index there is. */
+    @Test
+    void pagesAreFoundByTheirPicturesThroughTheIndex() {
+        Query lookup = statements.firstDuring(() -> projector.rebuildUsing(List.of(address("nowhere"))));
+        dsl.execute("set local enable_seqscan = off");
+        // Leaves the primary key out, which could be read from one end to the other; an index on arrays needs no such
+        // scan.
+        dsl.execute("set local enable_indexscan = off");
+
+        assertThat(dsl.explain(lookup).plan()).contains("Bitmap Index Scan on idx_product_page_view_pictures");
     }
 
     /** As with every page stored before there was the column, whose content may be the same. */

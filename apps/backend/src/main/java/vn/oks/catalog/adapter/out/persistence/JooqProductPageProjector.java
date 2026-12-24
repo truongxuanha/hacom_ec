@@ -1,6 +1,5 @@
 package vn.oks.catalog.adapter.out.persistence;
 
-import static java.nio.charset.StandardCharsets.UTF_8;
 import static vn.oks.jooq.catalog.Sequences.PRODUCT_PAGE_REVISION;
 import static vn.oks.jooq.catalog.Tables.BRANDS;
 import static vn.oks.jooq.catalog.Tables.PRODUCTS;
@@ -54,9 +53,6 @@ class JooqProductPageProjector implements ProductPageProjector {
 
     /** How many products are in memory at a time; a description alone can have 200,000 characters. */
     private static final int CHUNK = 100;
-
-    /** The media module records no longer ones; the index takes about 2,700. */
-    private static final int MAX_URL_BYTES = 2000;
 
     private static final Field<List<String>> GALLERY = DSL.multiset(
                     DSL.select(PRODUCT_MEDIA.URL).from(PRODUCT_MEDIA).where(PRODUCT_MEDIA.PRODUCT_ID.eq(PRODUCTS.ID)))
@@ -151,7 +147,7 @@ class JooqProductPageProjector implements ProductPageProjector {
     /** Without those that are too long: they never have a picture, and the index on them would refuse the page. */
     private Set<String> pictureUrls(Collection<String> gallery, @Nullable String descriptionHtml) {
         return Stream.concat(gallery.stream(), descriptions.addressesIn(descriptionHtml).stream())
-                .filter(url -> url.getBytes(UTF_8).length <= MAX_URL_BYTES)
+                .filter(PictureLibrary::canRecord)
                 .collect(Collectors.toSet());
     }
 

@@ -56,9 +56,9 @@ public class PageTestPictures {
     /** Tells of every picture that became ready. */
     public void announce() {
         transaction.executeWithoutResult(status -> {
-            Map<UUID, String> ready = queue.unannounced(500);
-            events.publishEvent(new PicturesReady(Set.copyOf(ready.values())));
+            Map<UUID, String> ready = queue.unannounced(500, Set.of());
             queue.announced(ready.keySet());
+            events.publishEvent(new PicturesReady(Set.copyOf(ready.values())));
         });
     }
 

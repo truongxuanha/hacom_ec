@@ -1,6 +1,5 @@
 package vn.oks.media.adapter.out.persistence;
 
-import static java.nio.charset.StandardCharsets.UTF_8;
 import static vn.oks.jooq.media.Tables.ASSETS;
 import static vn.oks.jooq.media.Tables.SOURCES;
 import static vn.oks.jooq.media.Tables.UNANNOUNCED;
@@ -23,6 +22,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import vn.oks.jooq.media.tables.records.AssetsRecord;
 import vn.oks.jooq.media.tables.records.SourcesRecord;
+import vn.oks.media.PictureLibrary;
 import vn.oks.media.application.ClaimedSource;
 import vn.oks.media.application.SourceProblem;
 import vn.oks.media.application.port.out.PictureQueue;
@@ -41,9 +41,6 @@ class JooqPictureQueue implements PictureQueue {
     private static final Duration LEASE = Duration.ofMinutes(5);
 
     private static final Duration LONGEST_WAIT = Duration.ofHours(6);
-
-    /** The index on the addresses takes entries of about 2,700 bytes at most, and fails the statement for a longer one. */
-    private static final int MAX_URL_BYTES = 2000;
 
     /** So many failures are no longer a passing one. */
     private static final int FAILURES_OF_A_PROBLEM = 3;
@@ -66,7 +63,7 @@ class JooqPictureQueue implements PictureQueue {
         // In the same order everywhere: two that add the same addresses wait for each other instead of ending in a
         // deadlock, which could otherwise happen within this one statement.
         List<SourcesRecord> rows = sourceUrls.stream()
-                .filter(url -> url.getBytes(UTF_8).length <= MAX_URL_BYTES)
+                .filter(PictureLibrary::canRecord)
                 .distinct()
                 .sorted()
                 .map(url -> newSource(url, now))

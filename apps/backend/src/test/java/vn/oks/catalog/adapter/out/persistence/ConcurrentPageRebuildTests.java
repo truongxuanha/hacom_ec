@@ -31,6 +31,7 @@ import vn.oks.catalog.CatalogTestData;
 import vn.oks.catalog.PageTestPictures;
 import vn.oks.catalog.application.ProductPageView;
 import vn.oks.catalog.application.ProductPageView.BrandView;
+import vn.oks.catalog.application.ProductPageView.ImageView;
 import vn.oks.catalog.application.port.out.ProductPageProjector;
 import vn.oks.catalog.application.port.out.ProductPages;
 import vn.oks.catalog.application.port.out.ProductRepository;
@@ -196,6 +197,25 @@ class ConcurrentPageRebuildTests {
         whileUncommitted(() -> pictures.finish(url, '1'), () -> showWith(shown, url));
 
         assertThat(page(shown).media().getFirst().fallbackUrl()).isEqualTo(PageTestPictures.fallbackUrl('1'));
+    }
+
+    /** It is found by the picture it had, and has to come out as the edit leaves it. */
+    @Test
+    void theEditStaysWhenItsFormerPictureIsAnnounced() throws Exception {
+        String former = address();
+        String wanted = address();
+        Product shown = shownWith(former);
+        pictures.finish(former, '1');
+
+        whileUncommitted(() -> showWith(shown, wanted), () -> projector.rebuildUsing(List.of(former)));
+
+        assertThat(page(shown).media()).extracting(ImageView::url).containsExactly(wanted);
+        assertThat(dsl.select(PRODUCT_PAGE_VIEW.PICTURE_URLS)
+                        .from(PRODUCT_PAGE_VIEW)
+                        .where(PRODUCT_PAGE_VIEW.PRODUCT_ID.eq(shown.id().value()))
+                        .fetchSingle()
+                        .value1())
+                .containsExactly(wanted);
     }
 
     /**

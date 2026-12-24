@@ -1,6 +1,8 @@
 package vn.oks.catalog.application.command;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static vn.oks.catalog.CatalogTestData.unique;
 import static vn.oks.catalog.ContentBuilder.content;
 import static vn.oks.jooq.catalog.Tables.PRODUCT_PAGE_VIEW;
@@ -12,6 +14,7 @@ import java.util.UUID;
 import java.util.stream.IntStream;
 import org.jooq.DSLContext;
 import org.jooq.JSONB;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -45,6 +48,7 @@ class RebuildAllPagesTests {
 
         private final List<Heard> heard = new ArrayList<>();
         private final DSLContext dsl;
+        private @Nullable UUID refused;
 
         Events(DSLContext dsl) {
             this.dsl = dsl;
@@ -52,6 +56,9 @@ class RebuildAllPagesTests {
 
         @EventListener
         void on(ProductsChanged event) {
+            if (event.changes().stream().anyMatch(change -> change.productId().equals(refused))) {
+                throw new IllegalStateException("refused");
+            }
             String transaction =
                     dsl.fetchSingle("select pg_current_xact_id()::text").get(0, String.class);
             heard.add(new Heard(transaction, event.changes()));
@@ -82,6 +89,7 @@ class RebuildAllPagesTests {
     void nothingHeard() {
         tx = new TransactionTemplate(transactions);
         events.heard.clear();
+        events.refused = null;
     }
 
     @Test
@@ -126,6 +134,35 @@ class RebuildAllPagesTests {
 
         assertThat(revisions()).isEqualTo(revisions);
         assertThat(events.heard).isEmpty();
+    }
+
+    @Test
+    void oneProductThatFailsDoesNotHoldBackTheOthers() {
+        List<Product> products = tx.execute(status ->
+                IntStream.range(0, 120).mapToObj(i -> data.shown(content())).toList());
+        assertThat(products).isNotNull();
+        List<UUID> ids = products.stream().map(product -> product.id().value()).toList();
+        dsl.update(PRODUCT_PAGE_VIEW)
+                .set(PRODUCT_PAGE_VIEW.CARD, JSONB.valueOf("{}"))
+                .where(PRODUCT_PAGE_VIEW.PRODUCT_ID.in(ids))
+                .execute();
+        UUID bad = ids.get(5);
+        events.refused = bad;
+
+        assertThatThrownBy(() -> handler.handle(new RebuildPagesJob())).hasMessageContaining("1 group");
+
+        assertThat(dsl.select(PRODUCT_PAGE_VIEW.PRODUCT_ID)
+                        .from(PRODUCT_PAGE_VIEW)
+                        .where(PRODUCT_PAGE_VIEW.PRODUCT_ID.in(ids))
+                        .and(PRODUCT_PAGE_VIEW.CARD.eq(JSONB.valueOf("{}")))
+                        .fetch(PRODUCT_PAGE_VIEW.PRODUCT_ID))
+                .containsExactly(bad);
+
+        events.refused = null;
+        assertThatCode(() -> handler.handle(new RebuildPagesJob())).doesNotThrowAnyException();
+        assertThat(events.heard.getLast().changes())
+                .extracting(Change::productId)
+                .containsExactly(bad);
     }
 
     private Map<UUID, Long> revisions() {
