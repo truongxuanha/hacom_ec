@@ -94,7 +94,7 @@ describe("changes", () => {
     expect(stored().items).toEqual(read());
   });
 
-  it("sets a quantity, removes a line and empties the basket", async () => {
+  it("sets a quantity and removes lines, down to none", async () => {
     const basket = await openPage();
     const { read } = show(basket);
     act(() => [1, 2, 3].forEach((n) => basket.addToBasket(product(n), 1)));
@@ -103,7 +103,7 @@ describe("changes", () => {
     expect(read().map((it) => it.quantity)).toEqual([1, 25, 1]);
     act(() => basket.removeFromBasket(product(1).variantId));
     expect(read().map((it) => it.slug)).toEqual(["product-2", "product-3"]);
-    act(() => basket.clearBasket());
+    act(() => [2, 3].forEach((n) => basket.removeFromBasket(product(n).variantId)));
     expect(read()).toEqual([]);
     expect(stored().items).toEqual([]);
   });

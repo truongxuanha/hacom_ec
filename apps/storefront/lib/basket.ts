@@ -62,7 +62,3 @@ export function removeFromBasket(variantId: string): void {
     lines.some((line) => line.variantId === variantId) ? lines.filter((line) => line.variantId !== variantId) : lines,
   );
 }
-
-export function clearBasket(): void {
-  store.update((lines) => (lines.length === 0 ? lines : []));
-}
