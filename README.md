@@ -28,9 +28,9 @@ Nền tảng website mới cho OKS Việt Nam, thay thế Sapo: storefront Next.
 
 ## Bắt đầu
 
-Backend: xem [apps/backend/README.md](apps/backend/README.md) (cài JDK 25 hoặc dùng `scripts/mvnw-docker.sh`, `docker compose up -d --wait`, chạy ứng dụng, kịch bản smoke cho identity).
+Backend: xem [apps/backend/README.md](apps/backend/README.md) (cài JDK 25 hoặc dùng `scripts/mvnw-docker.sh`, `docker compose up -d --wait postgres valkey`, chạy ứng dụng, kịch bản smoke cho identity).
 
-Storefront: xem [apps/storefront/README.md](apps/storefront/README.md). Muốn chạy cả hệ thống với dữ liệu dev: [mục Chạy với backend thật](apps/storefront/README.md#chạy-với-backend-thật).
+Storefront: xem [apps/storefront/README.md](apps/storefront/README.md). `docker compose up` không nêu tên dịch vụ sẽ mở cả Grafana ở cổng 3000, trùng cổng của storefront. Muốn chạy cả hệ thống với dữ liệu dev: [mục Chạy với backend thật](apps/storefront/README.md#chạy-với-backend-thật).
 
 Client TypeScript (cần Node 26, xem `.nvmrc`, và pnpm 12.30.1; image `node:26` không có corepack nên cài bằng `npm install -g pnpm@12.30.1`). Máy có Node khác thì thay `pnpm` bằng `./scripts/pnpm-docker.sh`; image đó không có git nên bước so sánh trong `check` phải chạy riêng (`generate`, rồi `git diff` ở ngoài):
 

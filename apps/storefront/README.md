@@ -14,6 +14,9 @@ pnpm typecheck && pnpm lint && pnpm test && pnpm build
 pnpm test:production         # build, chạy bản production với API giả (khoảng 70 giây)
 ```
 
+- **Phải có backend đang chạy:** không có thì mọi địa chỉ sản phẩm trả `500`. Cách chạy ở [mục dưới](#chạy-với-backend-thật). `typecheck`, `lint`, `test`, `build` và `test:production` không cần backend.
+- **Cổng 3000 trùng với Grafana** của `docker-compose.yml`. `docker compose up` không nêu tên dịch vụ, hay `./mvnw spring-boot:run` (tự bật compose), đều mở Grafana ở đó. Chỉ bật `postgres` và `valkey` như mục dưới, hoặc cho storefront cổng khác: `pnpm dev -p 3100` (`pnpm start -p 3100`), rồi sửa cổng trong `SITE_URL` của `.env.local` và trong `OKS_STOREFRONT_ORIGINS` của backend.
+
 `next dev` có thể mất giới hạn 5 giây của request tới backend sau khi nạp lại code (hot reload). Khởi động lại `pnpm dev` là có lại; bản production không bị.
 
 ### Chạy với backend thật
@@ -21,7 +24,8 @@ pnpm test:production         # build, chạy bản production với API giả (k
 Backend và storefront phải có cùng hai key, và backend phải biết địa chỉ storefront. Thiếu địa chỉ thì sửa sản phẩm xong, trang vẫn cũ tới 1 giờ.
 
 ```bash
-# Ở gốc repo. Không bật otel-lgtm: Grafana cũng dùng cổng 3000
+# Ở gốc repo. Nêu tên hai dịch vụ, để không bật Grafana (cổng 3000).
+# Grafana đang chạy từ trước thì tắt: docker compose stop otel-lgtm
 docker compose up -d --wait postgres valkey
 
 # Trong apps/backend; hai key giống trong .env.local của storefront. $MVN: xem README backend
@@ -30,6 +34,8 @@ $MVN spring-boot:run '-Dspring-boot.run.arguments=--spring.docker.compose.enable
 # Trong apps/storefront, ở cửa sổ khác. Muốn thử cache và làm mới trang thì chạy bản production
 pnpm build && pnpm start
 ```
+
+Dùng cổng khác 3000 thì `OKS_STOREFRONT_ORIGINS` phải có đúng cổng đó.
 
 Mở `http://127.0.0.1:3000/du-lieu-mau-day-du`. Chưa có trang chủ, nên `/` trả 404. Từ lần chạy backend thứ hai, bỏ `--oks.migration.catalog-file`: nhập lại sẽ ghi đè phần đã sửa.
 

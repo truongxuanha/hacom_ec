@@ -82,13 +82,15 @@ Sửa script khởi tạo hoặc muốn làm lại database từ đầu: `docker
 ./mvnw spring-boot:run
 
 # Máy chỉ có Docker: container Maven không có lệnh docker, nên bật dịch vụ trước và tắt tính năng tự khởi động
-docker compose up -d --wait
+docker compose up -d --wait postgres valkey
 $MVN spring-boot:run -Dspring-boot.run.arguments=--spring.docker.compose.enabled=false
 
 # Kiểm tra (cổng 8080, management 8081)
 curl localhost:8081/actuator/health
 open http://localhost:8080/swagger-ui.html
 ```
+
+**Cổng 3000:** Grafana (`otel-lgtm`) và storefront dùng chung cổng này. Cách thứ nhất ở trên bật mọi dịch vụ, kể cả Grafana. Cần chạy storefront ở cổng 3000 thì dùng cách thứ hai (có JDK 25 cũng dùng được, với `$MVN` là `./mvnw`). Cần cả trace thì `docker compose up -d --wait` và [cho storefront cổng khác](../storefront/README.md#chạy).
 
 Profile `local` chạy Flyway ở chế độ `migrate`. Các profile khác mặc định `validate`: ứng dụng dừng ngay khi schema cũ hơn code.
 
@@ -128,7 +130,7 @@ Kịch bản **đổi mật khẩu của admin và khóa tài khoản đó 30 ph
 
 ### Xem trace và log
 
-Container `grafana/otel-lgtm` nhận OTLP ở cổng `4317`/`4318`; mở Grafana ở `http://localhost:3000` → Explore → nguồn Tempo, tìm `service.name = oks-backend` (ví dụ span `http post /api/v1/auth/login`). Ở `local` mọi request đều được lấy mẫu (`probability: 1.0`); ở `prod` là 10%.
+Container `grafana/otel-lgtm` nhận OTLP ở cổng `4317`/`4318`; bật bằng `docker compose up -d --wait otel-lgtm`; mở Grafana ở `http://localhost:3000` → Explore → nguồn Tempo, tìm `service.name = oks-backend` (ví dụ span `http post /api/v1/auth/login`). Ở `local` mọi request đều được lấy mẫu (`probability: 1.0`); ở `prod` là 10%.
 
 Log ở `local` là chữ thường dễ đọc. Để xem log JSON chuẩn ECS như ở `prod`, thêm `--logging.structured.format.console=ecs` (hoặc biến `LOGGING_STRUCTURED_FORMAT_CONSOLE=ecs`): mỗi dòng log trong một request có `trace.id` và `span.id`, và `trace.id` đó chính là mã trace trên Grafana. Đã kiểm: một dòng log của `POST /api/v1/auth/login` có `trace.id` trùng với trace của span đó trong Tempo.
 
