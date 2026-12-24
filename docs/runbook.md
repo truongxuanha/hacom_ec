@@ -96,7 +96,7 @@ psql "postgresql://oks_app@<host>:5432/oks" \
 | `JOBRUNR_DASHBOARD_USERNAME`, `JOBRUNR_DASHBOARD_PASSWORD` | không dùng | **bắt buộc** | không dùng | không |
 | `JOBRUNR_WORKER_COUNT` | không dùng | tùy chọn | không dùng | `5` |
 | `OKS_BOOTSTRAP_ADMIN_EMAIL`, `OKS_BOOTSTRAP_ADMIN_PASSWORD`, `OKS_BOOTSTRAP_ADMIN_NAME` | chỉ lần khởi động đầu, mục 3 | không dùng | không dùng | rỗng; tên mặc định `Administrator` |
-| `OKS_INTERNAL_KEY` (key của storefront cho rate limit, mục 6) | đặt khi có storefront; thiếu thì storefront bị `429` khi có nhiều trang chưa cache | không dùng | không dùng | rỗng: không có key |
+| `OKS_INTERNAL_KEY` (key của storefront cho rate limit, mục 6) | đặt khi có storefront; thiếu thì storefront bị `429` khi có nhiều trang chưa cache, và `api` ghi một dòng `WARN` lúc khởi động | không dùng | không dùng | rỗng: không có key |
 | `OKS_CATALOG_FILE` ([file nhập danh mục và sản phẩm](../apps/backend/README.md#nhập-danh-mục-và-sản-phẩm-từ-file)) | không dùng | chỉ khi cần nhập, ở một instance; gỡ sau khi xong | không dùng | rỗng: không nhập |
 | `OKS_STOREFRONT_ORIGINS` (địa chỉ từng instance storefront, cách nhau bằng dấu phẩy; mục 8) | không dùng | **bắt buộc** | không dùng | không |
 | `OKS_REVALIDATE_KEY` (key để yêu cầu storefront làm mới cache; mục 8) | không dùng | **bắt buộc** | không dùng | không |
@@ -234,6 +234,7 @@ Valkey giữ session admin (`oks:session:*`), bucket rate limit (`oks:rl:*`), b�
 - Job định kỳ đăng ký ở `worker` (hiện có job dọn `idempotency_keys` hết hạn). Chạy theo giờ Việt Nam (`Asia/Ho_Chi_Minh`) dù container chạy giờ UTC.
 - **Xóa hoặc đổi tên một job định kỳ trong code không xóa lịch cũ** trong bảng JobRunr: lịch cũ vẫn kích hoạt rồi lỗi vì thiếu handler. Xóa lịch đó ở dashboard (mục Recurring Jobs) hoặc bằng `BackgroundJob.deleteRecurringJob(id)` trong một bản vá.
 - Handler phải idempotent: JobRunr thử lại tối đa 10 lần với backoff tăng dần rồi chuyển job vào trạng thái lỗi để xử lý tay.
+- JobRunr coi một `worker` đã chết khi nó không báo hiệu trong 20 giây (4 lần khoảng hỏi 5 giây), và job đang chạy ở đó được `worker` khác chạy lại. `worker` bị treo quá 20 giây (GC dài, máy bị tạm dừng) rồi chạy tiếp thì một job có thể chạy hai lần cùng lúc: thêm một lý do để handler phải idempotent.
 - `worker` hỏi database 5 giây một lần xem có job mới không (`poll-interval-in-seconds`, mức thấp nhất JobRunr cho phép), nên job bắt đầu chậm nhất khoảng 5 giây sau khi được tạo nếu còn chỗ chạy.
 - Nâng JobRunr: sinh lại script DDL và đặt phần mới vào một migration **mới** (xem [README backend, mục Việc nền](../apps/backend/README.md#việc-nền-jobrunr)).
 
@@ -242,6 +243,10 @@ Valkey giữ session admin (`oks:session:*`), bucket rate limit (`oks:rl:*`), b�
 Đặt `OKS_CATALOG_FILE` cho **một** `worker` rồi khởi động nó. Log có hai dòng tổng kết `Imported ...`, và một dòng `WARN` cho mỗi bản ghi bị từ chối.
 
 - **Gỡ `OKS_CATALOG_FILE` ngay khi nhập xong.** Còn biến này thì mỗi lần `worker` khởi động đều nhập lại, và **ghi đè mọi thứ admin đã sửa** ở các sản phẩm có trong file.
+- **Trong lúc nhập, `worker` đó chưa chạy job nào**, kể cả làm mới trang: JobRunr chỉ khởi động sau khi nhập xong. Nếu đó là `worker` duy nhất thì sửa đổi của admin trong lúc này chưa hiện ra trang; job được giữ lại và chạy sau.
+- **File hỏng làm `worker` không khởi động**, nên cũng không có job nào chạy. Sửa file, hoặc gỡ `OKS_CATALOG_FILE`, rồi khởi động lại. Bản ghi hỏng thì chỉ bị từ chối, `worker` vẫn chạy.
+- Lô 50 sản phẩm gặp deadlock hoặc chờ quá lâu được chạy lại một lần (`WARN ... is taken again`); lần hai vẫn lỗi thì `worker` dừng khởi động, các lô trước đã được lưu.
+- Cả file nằm trong bộ nhớ của `worker` suốt lúc nhập. File xuất thật lớn hơn dữ liệu dev nhiều: thử trước ở staging với đúng giới hạn bộ nhớ của container.
 - **File xuất thật từ Sapo phải nhập vào database mới.** Dữ liệu dev dùng slug làm mã nguồn, còn file thật dùng mã của Sapo, nên trên cùng một database các bản ghi sẽ bị từ chối vì trùng slug.
 - Nhập lại đúng file cũ thì không ghi gì. Đã kiểm với 66 sản phẩm: số bản ghi, `revision` và số job giữ nguyên.
 - Định dạng file và quy tắc: [README backend](../apps/backend/README.md#nhập-danh-mục-và-sản-phẩm-từ-file).
@@ -251,12 +256,16 @@ Valkey giữ session admin (`oks:session:*`), bucket rate limit (`oks:rl:*`), b�
 Mỗi lần sửa hoặc nhập sản phẩm tạo job `RefreshPagesJob` trong cùng transaction. Nhập hàng loạt gom tối đa 100 tag mỗi job. `worker` chạy từng job theo đúng thứ tự:
 
 1. `POST /internal/revalidate` tới **mọi** instance storefront. Một instance không trả `204` thì job lỗi và chạy lại sau; các instance khác vẫn được làm mới, và Cloudflare chưa bị đụng tới.
-2. Gọi lại từng trang trên từng instance. Lỗi ở bước này chỉ ghi một dòng `WARN` cho mỗi instance (`... pages were not warmed up on ...`): khách kế tiếp chờ trang dựng lại, không ai thấy bản cũ. Sau ba trang liên tiếp không có trả lời thì bỏ qua phần còn lại của instance đó.
-3. Purge các URL đó ở Cloudflare, nếu đã cấu hình. Cloudflare từ chối hoặc giới hạn (`429`) thì job lỗi và chạy lại cả ba bước; chạy lại không gây hại.
+2. Gọi lại từng trang trên từng instance. Lỗi ở bước này chỉ ghi một dòng `WARN` cho mỗi instance (`... pages were not warmed up on ...`): khách kế tiếp chờ trang dựng lại, không ai thấy bản cũ. Phần còn lại của một instance bị bỏ qua sau ba trang liên tiếp không có trả lời hoặc trả `5xx`, hoặc khi đã hết `oks.delivery.warm-up-limit` (mặc định 30 giây cho **mỗi** instance; đổi bằng biến `OKS_DELIVERY_WARMUPLIMIT`, ví dụ `60s`). Request đang chạy lúc hết giờ vẫn được chờ, thêm tối đa khoảng 10 giây. Dòng `WARN` ghi số trang chưa gọi.
+3. Purge các URL đó ở Cloudflare, nếu đã cấu hình. Bước này chờ bước 2 ở mọi instance. Cloudflare từ chối hoặc giới hạn (`429`) thì job lỗi và chạy lại cả ba bước; chạy lại không gây hại.
+
+**Trang nào được làm mới:** luôn có trang của sản phẩm vừa sửa. Các trang khác trong danh mục chỉ được làm mới khi khối sản phẩm liên quan của chúng phải đổi: sản phẩm được đăng, ẩn hoặc chuyển danh mục (cả danh mục cũ và mới), đổi tên, slug, thương hiệu, ảnh đầu, hoặc SKU và giá của biến thể đầu. Đổi tên hay chuyển chỗ một danh mục chỉ làm mới các trang có danh mục đó trên breadcrumb.
 
 **Bao lâu thì trang đổi:** `worker` hỏi hàng đợi 5 giây một lần, nên mất 0 đến 5 giây cộng thời gian chạy job. Đo ngày 24/12/2026 ở máy dev, từ lúc `PUT` trả lời tới lúc trang có nội dung mới, 10 lần: trung vị 2,96 giây, chậm nhất 4,96 giây. Hàng đợi dài hoặc nhiều instance thì lâu hơn.
 
-Mỗi lần sửa còn ghi vào `identity.audit_log` cả nội dung trước và sau, gồm hai bản mô tả đầy đủ. Bảng này chưa có quy tắc xóa bớt: theo dõi dung lượng.
+Mỗi lần sửa còn ghi vào `identity.audit_log` cả nội dung trước và sau, gồm hai bản mô tả đầy đủ. Mô tả có thể dài tới 200.000 ký tự nên bảng lớn nhanh. **Phải chốt quy tắc lưu giữ (giữ bao lâu, ai xóa) trước khi chạy thật.** `oks_app` không có quyền xóa ở bảng này, nên việc xóa phải chạy bằng `oks_migrator`.
+
+**Trước lần đầu đổi `ProductPageView` hoặc `ProductCardView`** phải có lệnh dựng lại mọi dòng `catalog.product_page_view`; hiện chưa có. JSON đang lưu giữ định dạng cũ cho tới khi sản phẩm được sửa.
 
 Ở máy dev, chưa đặt `OKS_STOREFRONT_ORIGINS` thì `worker` bỏ qua job và ghi một dòng `No storefront to refresh ...`.
 

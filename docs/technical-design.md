@@ -332,7 +332,7 @@ sequenceDiagram
 |---|---|---|
 | `slug:{slug}` | Kết quả tra slug, kể cả 404 và chuyển hướng | Slug được thêm, đổi, ẩn hoặc hiện |
 | `product:{id}` | Trang sản phẩm; sau này cả danh sách có thẻ của sản phẩm | Sửa sản phẩm |
-| `category:{id}` | Khối sản phẩm liên quan; sau này cả trang danh mục | Sản phẩm vào, ra hoặc đổi trong danh mục |
+| `category:{id}` | Khối sản phẩm liên quan; sau này cả trang danh mục | Sản phẩm vào, ra khỏi danh mục, hoặc đổi thẻ hay thương hiệu. Sửa phần khác, như mô tả, thì không |
 | `brand:{id}` | Trang thương hiệu | Sửa thương hiệu |
 | `article:{id}` | Trang bài viết | Sửa bài viết |
 | `home` | Trang chủ | Sửa nhóm trang chủ, banner |
@@ -342,7 +342,7 @@ sequenceDiagram
 
 ### Các điểm bắt buộc
 
-- **Thứ tự:** revalidate Next.js, rồi warm-up, rồi mới purge Cloudflare. Nếu purge Cloudflare trước, edge sẽ lấy lại bản cũ từ Next.js và cache tiếp.
+- **Thứ tự:** revalidate Next.js, rồi warm-up, rồi mới purge Cloudflare. Nếu purge Cloudflare trước, edge sẽ lấy lại bản cũ từ Next.js và cache tiếp. Warm-up có giới hạn thời gian cho mỗi instance (mặc định 30 giây), để purge không phải chờ lâu.
 - **Tag phải hết hạn ngay.** `/internal/revalidate` dùng `expireTags` của `lib/page-cache.ts`, không dùng `revalidateTag` của Next.js: hàm đó không chờ trang đang được làm mới dở, và bản cũ có thể được lưu lại thêm 1 giờ. Trả `204` là xong; `503` là còn trang cũ, worker gửi lại.
 - **Thời gian:** worker hỏi hàng đợi 5 giây một lần, nên trang đổi sau 0 đến 5 giây cộng thời gian chạy. Đo 10 lần sửa ở máy dev (24/12/2026): trung vị 2,96 giây, chậm nhất 4,96 giây.
 - **Giới hạn purge của Cloudflare Free** (đã kiểm tra tài liệu Cloudflare, 19/12/2026): mọi gói đều có purge theo URL, tag, hostname, prefix. Gói Free giới hạn purge theo tag/hostname/prefix ở **5 request/phút** (bucket 25), purge theo URL **800 URL/giây**, tối đa 100 mục mỗi request. Giới hạn dùng chung cho mọi zone cùng gói trong một tài khoản.

@@ -183,12 +183,13 @@ Worker chạy job, đúng thứ tự
 | Tag | Gắn vào | Làm mới khi |
 |---|---|---|
 | `slug:{slug}` | Kết quả tra slug, kể cả 404 | Slug được thêm, đổi, ẩn hoặc hiện |
-| `product:{id}` | Trang sản phẩm và mọi danh sách có thẻ của sản phẩm | Sửa sản phẩm |
-| `category:{id}` | Danh sách sản phẩm liên quan | Sản phẩm vào, ra hoặc đổi trong danh mục |
+| `product:{id}` | Trang sản phẩm, gồm cả danh sách liên quan trên trang đó | Sửa sản phẩm |
+| `category:{id}` | Danh sách sản phẩm liên quan trên mọi trang của danh mục | Sản phẩm vào hoặc ra khỏi danh mục (đăng, ẩn, chuyển danh mục chính: cả danh mục cũ và mới), đổi thẻ hoặc thương hiệu |
 
+- Sửa phần không có trên thẻ (mô tả, thông số, tài liệu, SEO) chỉ làm mới trang của chính sản phẩm. Nếu lần sửa nào cũng gửi tag `category:`, cả danh mục phải dựng lại. Đổi tên danh mục hay thương hiệu, và nhập từ file, theo cùng quy tắc.
 - Đường dẫn cần gọi lại gồm slug hiện tại và slug cũ nếu có đổi.
 - Job chạy lại an toàn. Một instance storefront lỗi thì cả job thử lại. Địa chỉ từng instance khai trong cấu hình, nên nhiều instance vẫn đúng khi chưa có cache dùng chung.
-- Lỗi ở warm-up không làm hỏng job, chỉ ghi log: trang vẫn tự dựng ở lượt xem đầu.
+- Lỗi ở warm-up không làm hỏng job, chỉ ghi log: trang vẫn tự dựng ở lượt xem đầu. Warm-up có giới hạn 30 giây cho mỗi instance, và dừng sớm sau ba lần liên tiếp không trả lời hoặc trả `5xx`, vì purge Cloudflare chờ nó.
 - Nhập hàng loạt gom tối đa 100 tag mỗi job, không tạo một job cho mỗi sản phẩm.
 - Cache của Next.js nằm trong bộ nhớ, có giới hạn dung lượng, không ghi ra đĩa. Nếu không, người gọi hàng loạt slug bừa sẽ làm đầy đĩa bằng các trang 404.
 - Mọi trang có hạn dự phòng 1 giờ, kể cả 404. Trang sản phẩm khác đang hiện thẻ của sản phẩm vừa sửa sẽ mới ngay ở Next.js, nhưng ở Cloudflare có thể cũ tới 1 giờ.
