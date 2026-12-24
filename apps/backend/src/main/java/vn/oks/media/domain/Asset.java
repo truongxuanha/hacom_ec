@@ -15,8 +15,19 @@ public record Asset(ContentHash hash, int width, int height, List<Integer> width
 
     public Asset {
         widths = List.copyOf(widths);
-        if (width < 1 || height < 1 || widths.isEmpty()) {
-            throw new IllegalArgumentException("A picture has a size, and at least one file");
+        if (width < 1 || height < 1 || fallbackWidth < 1 || widths.isEmpty() || !isAscending(widths)) {
+            throw new IllegalArgumentException("A picture has a size, and files of different widths, narrowest first");
         }
+    }
+
+    private static boolean isAscending(List<Integer> widths) {
+        int previous = 0;
+        for (int width : widths) {
+            if (width <= previous) {
+                return false;
+            }
+            previous = width;
+        }
+        return true;
     }
 }

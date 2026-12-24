@@ -37,7 +37,8 @@ public interface PictureQueue {
 
     /**
      * The next picture that is due, for five minutes. Empty when there is none, or when two are being worked on already, by
-     * all workers together. Never waits for a transaction that called {@link #ready}; it takes another picture instead.
+     * all workers together. One that nobody came back from is due again when its lease has run out. Never waits for a
+     * transaction that called {@link #ready}; it takes another picture instead.
      */
     Optional<ClaimedSource> claim();
 
@@ -59,7 +60,7 @@ public interface PictureQueue {
     boolean othersAreWorking();
 
     /**
-     * Makes every rejected picture due again, as if it was new.
+     * Makes every rejected picture due again, as if it was new. Not to be called in a transaction: it changes one at a time.
      *
      * @return how many
      */

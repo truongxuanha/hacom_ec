@@ -3,6 +3,7 @@ package vn.oks.media.adapter.out.persistence;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
+import static vn.oks.jooq.media.Tables.ASSETS;
 import static vn.oks.jooq.media.Tables.SOURCES;
 import static vn.oks.jooq.media.Tables.UNANNOUNCED;
 import static vn.oks.media.MediaTestData.asset;
@@ -16,11 +17,14 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import org.jooq.DSLContext;
+import org.jooq.Query;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -32,6 +36,7 @@ import vn.oks.media.application.ClaimedSource;
 import vn.oks.media.application.SourceProblem;
 import vn.oks.media.application.port.out.PictureQueue;
 import vn.oks.media.domain.Asset;
+import vn.oks.platform.persistence.Utc;
 
 /** The queue with real transactions, because leases and row locks are what it is made of. */
 @MediaStorageTest
@@ -84,6 +89,27 @@ class JooqPictureQueueTests {
         assertThat(data.count("sources")).isOne();
     }
 
+    /**
+     * Both have to get past an address that a third one is about to give up. In the order they were given, each would have
+     * added one by then that the other still wants.
+     */
+    @Test
+    void twoWhoAddTheSameAddressesInAnotherOrderDoNotEndInADeadlock() throws Exception {
+        List<CompletableFuture<List<String>>> both = tx.execute(status -> {
+            queue.register(List.of(B));
+            CompletableFuture<List<String>> one = CompletableFuture.supplyAsync(() -> register(A, B, C));
+            awaitWaiting(1);
+            CompletableFuture<List<String>> other = CompletableFuture.supplyAsync(() -> register(C, B, A));
+            awaitWaiting(2);
+            status.setRollbackOnly();
+            return List.of(one, other);
+        });
+
+        assertThat(both).isNotNull();
+        assertThat(both.get(0).get(10, TimeUnit.SECONDS)).containsExactlyInAnyOrder(A, B, C);
+        assertThat(both.get(1).get(10, TimeUnit.SECONDS)).isEmpty();
+    }
+
     @Test
     void twoPicturesAreWorkedOnAtOnceAndNoThird() {
         register(A, B, C);
@@ -132,6 +158,21 @@ class JooqPictureQueueTests {
         register(A);
 
         assertThat(claimed().url()).isEqualTo(B);
+    }
+
+    /** Such as two that stop the worker each time. They would take both leases again and again. */
+    @Test
+    void picturesNobodyComesBackFromDoNotHoldUpTheOthers() {
+        register(A, B);
+        claimed();
+        claimed();
+        clock.advance(Duration.ofSeconds(1));
+        register(C);
+
+        clock.advance(LEASE);
+
+        assertThat(claimed().url()).isEqualTo(C);
+        assertThat(claimed().url()).isIn(A, B);
     }
 
     @ParameterizedTest
@@ -208,6 +249,27 @@ class JooqPictureQueueTests {
 
         queue.reject(current, "Not a picture");
         assertThat(source(A).getStatus()).isEqualTo("REJECTED");
+    }
+
+    /** It has to wait for the claim: what it reads before that says the picture is still its own. */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aLateWorkerCannotEndALeaseThatIsJustBeingTaken(boolean rejecting) throws Exception {
+        register(A);
+        ClaimedSource late = claimed();
+        clock.advance(LEASE);
+
+        whileUncommitted(() -> claimed(), () -> {
+            if (rejecting) {
+                queue.reject(late, "Too late");
+            } else {
+                queue.retryLater(late, "Too late");
+            }
+        });
+
+        assertThat(queue.othersAreWorking()).isTrue();
+        assertThat(source(A).getStatus()).isEqualTo("PENDING");
+        assertThat(source(A).getReason()).isNull();
     }
 
     /** Nobody has taken over, so what the worker says is the latest there is. */
@@ -373,6 +435,38 @@ class JooqPictureQueueTests {
     void registeringAndReadingNeedTheTransactionOfTheCaller() {
         assertThatThrownBy(() -> queue.register(List.of(A))).isInstanceOf(IllegalTransactionStateException.class);
         assertThatThrownBy(() -> queue.ready(List.of(A))).isInstanceOf(IllegalTransactionStateException.class);
+    }
+
+    /** It would hold on to every row it has changed. */
+    @Test
+    void resettingRefusesATransaction() {
+        assertThatThrownBy(() -> tx.execute(status -> queue.resetRejected()))
+                .isInstanceOf(IllegalTransactionStateException.class);
+    }
+
+    @Test
+    void theDatabaseRefusesWhatMakesNoSense() {
+        register(A);
+        queue.finish(claimed(), asset('a'));
+
+        assertRefused(dsl.update(SOURCES).set(SOURCES.LEASED_UNTIL, Utc.now(clock)));
+        assertRefused(dsl.update(ASSETS).set(ASSETS.WIDTH, 0));
+        assertRefused(dsl.update(ASSETS).set(ASSETS.HEIGHT, 0));
+        assertRefused(dsl.update(ASSETS).set(ASSETS.FALLBACK_WIDTH, 0));
+        assertRefused(dsl.update(ASSETS).set(ASSETS.WIDTHS, new Integer[0]));
+    }
+
+    private static void assertRefused(Query change) {
+        assertThatThrownBy(change::execute).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    /** Until that many sessions wait for a lock of another one. */
+    private void awaitWaiting(int sessions) {
+        await().atMost(Duration.ofSeconds(10))
+                .until(() -> dsl.fetchSingle(
+                                "select count(*) from pg_stat_activity where cardinality(pg_blocking_pids(pid)) > 0")
+                        .get(0, Integer.class)
+                        .equals(sessions));
     }
 
     private void failTimes(int times) {

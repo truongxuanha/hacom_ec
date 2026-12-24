@@ -18,7 +18,9 @@ CREATE TABLE media.assets (
     fallback_width integer     NOT NULL,
     created_at     timestamptz NOT NULL,
     PRIMARY KEY (hash),
-    CONSTRAINT ck_assets_hash CHECK (hash ~ '^[0-9a-f]{64}$')
+    CONSTRAINT ck_assets_hash CHECK (hash ~ '^[0-9a-f]{64}$'),
+    CONSTRAINT ck_assets_size CHECK (width > 0 AND height > 0 AND fallback_width > 0),
+    CONSTRAINT ck_assets_widths CHECK (cardinality(widths) > 0)
 );
 
 -- An address a picture comes from, and the queue of those to fetch. Two addresses can lead to the same asset.
@@ -30,6 +32,7 @@ CREATE TABLE media.sources (
     attempts        integer     NOT NULL,
     -- Why the last attempt failed
     reason          text,
+    -- While a worker has it, the end of the lease
     next_attempt_at timestamptz NOT NULL,
     -- A worker has it until then. One that stopped in the middle never gives it back, so the time decides
     leased_until    timestamptz,
@@ -38,7 +41,8 @@ CREATE TABLE media.sources (
     updated_at      timestamptz NOT NULL,
     PRIMARY KEY (id),
     CONSTRAINT uq_sources_url UNIQUE (url),
-    CONSTRAINT ck_sources_asset CHECK ((status = 'READY') = (asset_hash IS NOT NULL))
+    CONSTRAINT ck_sources_asset CHECK ((status = 'READY') = (asset_hash IS NOT NULL)),
+    CONSTRAINT ck_sources_lease CHECK (leased_until IS NULL OR status = 'PENDING')
 );
 
 CREATE INDEX idx_sources_pending ON media.sources (next_attempt_at, id) WHERE status = 'PENDING';

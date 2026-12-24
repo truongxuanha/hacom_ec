@@ -63,7 +63,7 @@ class JooqPictureQueue implements PictureQueue {
     public List<String> register(Collection<String> sourceUrls) {
         OffsetDateTime now = Utc.now(clock);
         // In the same order everywhere: two that add the same addresses wait for each other instead of ending in a
-        // deadlock.
+        // deadlock, which could otherwise happen within this one statement.
         List<SourcesRecord> rows = sourceUrls.stream()
                 .filter(url -> url.getBytes(UTF_8).length <= MAX_URL_BYTES)
                 .distinct()
@@ -84,9 +84,9 @@ class JooqPictureQueue implements PictureQueue {
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public Map<String, Asset> ready(Collection<String> sourceUrls) {
-        // On its own, before anything is read: a statement that had to wait for a row still sees the other tables as
-        // they were
-        // when it started, and would miss the asset the row has just got. Not FOR KEY SHARE, which lets an update pass.
+        // On its own, before anything is read: a statement that had to wait for a row still sees the other tables
+        // as they were when it started, and would miss the asset the row has just got.
+        // Not FOR KEY SHARE, which lets an update pass.
         dsl.select(SOURCES.ID)
                 .from(SOURCES)
                 .where(SOURCES.URL.in(sourceUrls))
@@ -182,10 +182,11 @@ class JooqPictureQueue implements PictureQueue {
     }
 
     /**
-     * Not one transaction, on purpose: holding on to one row while waiting for the next could end in a deadlock with a
+     * Refuses a transaction, on purpose: holding on to one row while waiting for the next could end in a deadlock with a
      * transaction that builds many pages and holds the rows of their pictures.
      */
     @Override
+    @Transactional(propagation = Propagation.NEVER)
     public int resetRejected() {
         OffsetDateTime now = Utc.now(clock);
         return dsl.select(SOURCES.ID).from(SOURCES).where(hasStatus(SourceStatus.REJECTED)).fetch(SOURCES.ID).stream()
@@ -232,12 +233,18 @@ class JooqPictureQueue implements PictureQueue {
     private static ClaimedSource lease(SourcesRecord row, OffsetDateTime now) {
         row.setAttempts(row.getAttempts() + 1);
         row.setLeasedUntil(now.plus(LEASE));
+        // Should nobody come back from it, it queues behind those that are due by then. In its old place, two such
+        // pictures would take both leases again each time, and no other would ever get one.
+        row.setNextAttemptAt(now.plus(LEASE));
         row.setUpdatedAt(now);
         row.update();
         return new ClaimedSource(row.getId(), row.getUrl(), row.getAttempts());
     }
 
-    /** Waits for the pages that are being built with this picture. */
+    /**
+     * Waits for the pages that are being built with this picture, and for a claim of it that is under way: what is read here
+     * decides whether the caller still has it.
+     */
     private SourcesRecord lock(UUID sourceId) {
         return dsl.selectFrom(SOURCES)
                 .where(SOURCES.ID.eq(sourceId))
