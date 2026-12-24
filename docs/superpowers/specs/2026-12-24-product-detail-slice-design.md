@@ -3,7 +3,7 @@
 | Mục | Nội dung |
 |---|---|
 | Ngày | 24/12/2026 |
-| Trạng thái | Chờ chủ dự án duyệt (các điểm cần quyết ở mục 12) |
+| Trạng thái | Chốt, bắt đầu làm (quyết định ở mục 12) |
 | Thuộc | [Overview.md](../../../Overview.md) mục 10, giai đoạn 1, bước 1 |
 | Liên quan | [technical-design.md](../../technical-design.md) mục 6–9, 11; [baseline](../../baseline/README.md) |
 | Kế hoạch | [2026-12-24-product-detail-slice.md](../plans/2026-12-24-product-detail-slice.md) |
@@ -96,8 +96,10 @@ Chỉ lần render đầu tiên trả giá cho lần gọi thứ hai.
 
 ### 4.4. CSS
 
-- **Dùng nguyên `globals.css` của prototype (chọn).** Giao diện giữ đúng từng điểm ảnh, nén còn 20 KB.
-- Viết lại bằng Tailwind như technical-design mục 5: nhiều việc, dễ lệch giao diện và không thêm giá trị cho khách.
+- **Tailwind 4 (chủ dự án chọn),** đúng với technical-design mục 5. Màu, bo góc, bóng, cỡ chữ và điểm gãy màn hình của prototype thành token trong `@theme`; component dùng utility.
+- Dùng nguyên `globals.css` của prototype: ít việc hơn, nhưng mọi trang sau tiếp tục phụ thuộc một file CSS chung 93 KB.
+
+Rủi ro của Tailwind là lệch giao diện khi chuyển. Vì vậy mỗi component được so ảnh chụp với prototype (mục 11). CSS viết tay chỉ còn cho phần không gắn class được: HTML mô tả sản phẩm.
 
 ## 5. Dữ liệu
 
@@ -213,7 +215,7 @@ apps/storefront/
 | Prototype | Bản mới |
 |---|---|
 | Cả trang là client component, kèm dữ liệu 18 sản phẩm | Nội dung là Server Component, chỉ các phần tương tác ở mục 8.1 chạy ở trình duyệt |
-| Điều hướng bằng `<button onClick={router.push}>` | Thẻ link thật, giữ nguyên class CSS |
+| Điều hướng bằng `<button onClick={router.push}>` | Thẻ link thật, giữ nguyên kiểu dáng |
 | URL `/products/{id}` | `/{slug}` |
 | Một store chung, đổi gì cũng render lại tất cả | `basket` và `saved` là hai store nhỏ, đọc bằng `useSyncExternalStore` |
 | Giỏ lưu `{id: số lượng}`, cần toàn bộ danh sách sản phẩm để hiển thị | Mỗi dòng lưu `productId, variantId, slug, name, sku, image, quantity`, có số phiên bản |
@@ -241,8 +243,24 @@ apps/storefront/
 ### 8.5. Phần tạm trong lát cắt này
 
 - Hộp thoại báo giá cho xem và sửa danh sách, kèm số điện thoại và email. Form gửi chưa có, vì chưa có nơi nhận. Site chưa ra ngoài trước khi có lát cắt `quotation`.
-- Menu danh mục lấy từ `lib/navigation.ts`. Link tới trang chưa làm sẽ ra 404 ở máy dev cho tới khi có trang đó.
+- Menu lấy từ `lib/navigation.ts` (mục 8.6) cho tới khi có API danh mục. Link tới trang chưa làm sẽ ra 404 ở máy dev cho tới khi có trang đó.
 - Ảnh dùng thẳng URL nguồn (CDN của Sapo). **Phải chuyển ảnh sang R2 trước khi hủy Sapo**, nếu không ảnh mất. Việc này thuộc lát cắt `media`.
+
+### 8.6. Menu danh mục
+
+Lấy đúng cây danh mục, tên và thứ tự ở trang `/collections/all` của site hiện tại (đọc ngày 24/12/2026). Prototype chỉ có một cấp, nên giữ kiểu dáng menu của prototype và thêm danh sách con khi mở một nhóm.
+
+| Nhóm | Danh mục con |
+|---|---|
+| Thiết bị Điện & Tự động hóa (`thiet-bi-dien-tu-dong-hoa`) | `thiet-bi-bao-ve-dong-cat-mccb-contactor-meter`, `bo-nguon-va-phu-kien-cap-dau-noi-phu-kien-lap-dat`, `dieu-khien-tu-dong-hoa-plc-bien-tan-cam-bien-timer`, `chieu-sang-va-den-bao-den-chi-thi-den-uv-den-exit` |
+| Phụ tùng & Vật tư Cơ khí (`phu-tung-vat-tu-co-khi`) | `phu-tung-du-phong-thay-the-vong-bi-dai-xich-bang-tai`, `vat-tu-tieu-hao-dau-mo-boi-tron-keo-silicon-son`, `thiet-bi-nganh-nuoc-bom-van-ong-phu-kien-lap-dat`, `thiet-bi-nganh-khi-nen-hoi-van-xy-lanh-dau-noi-loc`, `thiet-bi-thuy-luc-xy-lanh-ong-tuy-o-roang-phot` |
+| Dụng cụ Cơ & Điện (Tools) (`dung-cu-co-dien-tools`) | `dung-cu-co-khi-cam-tay`, `dung-cu-dung-dien`, `dung-khi-nen-thuy-luc`, `dung-cu-do-co-dien`, `dung-cu-thiet-bi-han`, `tieu-hao-mai-mon`, `hop-bo-thung-dung-cu` |
+| Phòng sạch - Cleanroom (`phong-sach-cleanroom`) | `thiet-ke-thi-cong-phong-sach-panel-hvac-san-epoxy`, `trang-thiet-bi-phong-sach-quan-ao-mu-giay-dung-cu-inox` |
+| Dịch vụ kỹ thuật Cơ Điện (`dich-vu-ky-thuat-co-dien`) | `gia-cong-che-tao-do-ga-thiet-bi-dung-cu-phu-tro-san-xuat`, `thiet-ke-gia-cong-chi-tiet-nhua-cao-su-cong-nghiep`, `thiet-ke-gia-cong-che-tao-khuon-mau-chi-tiet-kim-loai`, `thi-cong-bao-tri-he-thong-co-dien-m-e` |
+
+7 danh mục còn lại (sản phẩm mới, nổi bật, khuyến mãi, các nhóm "top 10") không nằm trong menu này của Sapo nhưng vẫn giữ URL.
+
+Thanh điều hướng ngang giữ các mục của prototype, link trỏ tới URL thật đang có: `/gioi-thieu`, `/dich-vu-ky-thuat-co-dien`, `/doi-tac-nha-cung-cap-cua-oks`, `/thong-so-ky-thuat-catalogue-tu-nha-san-xuat`.
 
 ## 9. Lỗi
 
@@ -282,11 +300,11 @@ apps/storefront/
 | 9 | JS mỗi trang không quá 165 KB gzip |
 | 10 | Lighthouse mobile: LCP ≤ 2,0 s, CLS ≤ 0,05 |
 
-## 12. Cần chủ dự án quyết
+## 12. Quyết định của chủ dự án (24/12/2026)
 
 1. **Ngân sách JS 165 KB** thay cho 120 KB (mục 10).
-2. **Giữ CSS của prototype**, không dùng Tailwind (mục 4.4).
-3. **Nhóm danh mục trên menu.** Prototype có menu nhóm riêng, Sapo có 34 danh mục khác tên. Lát cắt này tạm trỏ mỗi nhóm tới danh mục Sapo gần nhất. Cần bạn chốt bảng ghép trước khi làm trang danh mục.
-4. **Tên công ty ở chân trang.** Prototype ghi "Công ty TNHH Phụ Tùng Công Nghiệp OKS Việt Nam", site hiện tại ghi "Công ty cổ phần OKS". Tạm giữ theo prototype.
+2. **Dùng Tailwind** cho storefront (mục 4.4). Giao diện vẫn phải giống prototype.
+3. **Tên công ty ở chân trang:** "Công ty TNHH Phụ Tùng Công Nghiệp OKS Việt Nam".
+4. **Menu danh mục giống Sapo** (mục 8.6).
 
 Mình tự quyết, bạn xem lại nếu thấy không ổn: ISR thay `"use cache"` (4.1), module `routing` (4.3), key nội bộ cho rate limit (6), không cache read model ở Valkey (5.3), bỏ link "Quản trị" (8.2).

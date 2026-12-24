@@ -180,7 +180,7 @@ public interface CatalogImport {
 
 - [ ] **Bước 1: Test import:** tạo mới; chạy lại cùng file thì tất cả là `unchanged`, `revision` không đổi, không có job mới; một bản ghi hỏng không chặn bản khác; giá 0 thành null; danh mục cha đứng sau con trong file vẫn nhập được.
 - [ ] **Bước 2: Viết runner** `@WorkerRole`, chỉ chạy khi có `oks.migration.catalog-file`. Mỗi lô 50 sản phẩm một transaction. In tổng kết; có bản ghi bị từ chối thì ghi `WARN` từng dòng.
-- [ ] **Bước 3: Dữ liệu dev.** `make_seed.py` (stdlib, chạy `python3 -I`) đọc các trang HTML đã lưu ở một thư mục, xuất JSON đúng định dạng nhập. Tải lại 63 trang mẫu bằng `Fetcher` của `tools/baseline/crawl.py` để giữ nhịp lịch sự. Danh mục lấy từ breadcrumb.
+- [ ] **Bước 3: Dữ liệu dev.** `make_seed.py` (stdlib, chạy `python3 -I`) đọc các trang HTML đã lưu ở một thư mục, xuất JSON đúng định dạng nhập. Tải lại 63 trang mẫu bằng `Fetcher` của `tools/baseline/crawl.py` để giữ nhịp lịch sự. Sản phẩm gắn danh mục theo breadcrumb; cây danh mục theo spec 8.6.
   - Bổ sung bằng tay 3 sản phẩm **ghi rõ là dữ liệu mẫu**: đủ mọi trường kể cả giá và tài liệu, thiếu mọi trường tùy chọn, và mô tả rất dài có bảng rộng.
 - [ ] **Bước 4: Chạy thật** với `docker compose` dev. Database `oks-dev` là của chủ dự án: chỉ thêm dữ liệu, không xóa volume. Expected: 66 sản phẩm, 0 bị từ chối; chạy lần hai báo 66 `unchanged`.
 - [ ] **Bước 5: `verify`, commit** `feat(migration): import a catalogue file and a development data set`.
@@ -216,14 +216,15 @@ oks:
 ## Task 8: Khung `apps/storefront`
 
 **File**
-- Tạo: `apps/storefront/{package.json,next.config.ts,tsconfig.json,vitest.config.ts,eslint.config.mjs,.env.example}`, `app/{layout,not-found,error}.tsx`, `app/globals.css`, `app/internal/revalidate/route.ts`, `lib/{api,basket,saved,env}.ts`, `public/assets/` (logo, font)
+- Tạo: `apps/storefront/{package.json,next.config.ts,tsconfig.json,vitest.config.ts,eslint.config.mjs,.env.example}`, `app/{layout,not-found,error}.tsx`, `app/globals.css`, `postcss.config.mjs`, `app/internal/revalidate/route.ts`, `lib/{api,basket,saved,env}.ts`, `public/assets/` (logo, font)
 - Tạo: `scripts/pnpm-docker.sh`
 - Sửa: `pnpm-workspace.yaml` thêm `apps/storefront`; `.gitignore` thêm `.next/`
 
-Phiên bản ghim chính xác: `next` 16.5.3, `react` và `react-dom` 19.3.1, `vitest` 5.1.2, `@playwright/test` 1.66.1, `typescript` 5.9.3.
+Phiên bản ghim chính xác: `next` 16.5.3, `react` và `react-dom` 19.3.1, `vitest` 5.1.2, `@playwright/test` 1.66.1, `typescript` 5.9.3, `tailwindcss` và `@tailwindcss/postcss` 4.3.5.
 
 - [ ] **Bước 1: `next.config.ts`:** `transpilePackages: ["@oks/api-client"]`, không bật `cacheComponents`, không ghi ISR ra đĩa, giới hạn bộ nhớ cache, tắt `x-powered-by`, `X-Robots-Tag: noindex` khi `SITE_ENV` khác `production`. Tra tên tùy chọn trong `node_modules/next/dist/docs` của đúng bản đã cài, không dựa vào trí nhớ.
-- [ ] **Bước 2: `lib/api.ts`** là nơi duy nhất gọi backend. Dùng thẳng `fetch` với kiểu lấy từ `@oks/api-client`, vì cần truyền `next: { tags, revalidate }`:
+- [ ] **Bước 2: Token Tailwind.** `globals.css` chỉ có `@import "tailwindcss"`, `@font-face`, `@theme` và style nền. Lấy giá trị token từ `:root` và các giá trị lặp lại trong CSS của prototype. Preflight của Tailwind khác style nền của prototype: đối chiếu cỡ chữ, `line-height`, viền và `button`.
+- [ ] **Bước 3: `lib/api.ts`** là nơi duy nhất gọi backend. Dùng thẳng `fetch` với kiểu lấy từ `@oks/api-client`, vì cần truyền `next: { tags, revalidate }`:
 
 ```ts
 import "server-only";
@@ -244,10 +245,10 @@ async function read<T>(path: string, tags: string[]): Promise<T | null> {
 ```
 
   Test: tag đúng cho từng hàm, slug sai định dạng không gọi backend, 404 thành `null`, 500 ném lỗi.
-- [ ] **Bước 3: `lib/basket.ts`.** Test: cộng dồn chặn ở 9.999; JSON hỏng, sai phiên bản, dòng thiếu trường bị bỏ mà không ném lỗi; sự kiện `storage` cập nhật tab khác; `localStorage` bị chặn thì vẫn dùng được trong phiên; ảnh chụp phía server luôn rỗng để không lệch hydration.
-- [ ] **Bước 4: `/internal/revalidate`.** Test: thiếu hoặc sai key 401; tag lạ hoặc quá 100 tag 400; đúng thì gọi `revalidateTag(tag, { expire: 0 })` cho từng tag. So key theo thời gian cố định.
-- [ ] **Bước 5: Chạy** `pnpm -F @oks/storefront typecheck`, `lint`, `test`, `build`. Expected: đều qua, và build **không cần** backend đang chạy.
-- [ ] **Bước 6: Commit** `feat(storefront): Next.js skeleton, API access and browser stores`.
+- [ ] **Bước 4: `lib/basket.ts`.** Test: cộng dồn chặn ở 9.999; JSON hỏng, sai phiên bản, dòng thiếu trường bị bỏ mà không ném lỗi; sự kiện `storage` cập nhật tab khác; `localStorage` bị chặn thì vẫn dùng được trong phiên; ảnh chụp phía server luôn rỗng để không lệch hydration.
+- [ ] **Bước 5: `/internal/revalidate`.** Test: thiếu hoặc sai key 401; tag lạ hoặc quá 100 tag 400; đúng thì gọi `revalidateTag(tag, { expire: 0 })` cho từng tag. So key theo thời gian cố định.
+- [ ] **Bước 6: Chạy** `pnpm -F @oks/storefront typecheck`, `lint`, `test`, `build`. Expected: đều qua, và build **không cần** backend đang chạy.
+- [ ] **Bước 7: Commit** `feat(storefront): Next.js skeleton, API access and browser stores`.
 
 ## Task 9: Trang sản phẩm, phần server
 
@@ -279,9 +280,9 @@ export default async function SlugPage({ params }: Props) {
   - Lượt hai có `x-nextjs-cache: HIT`, API giả không nhận thêm request.
   - Sau khi gọi `/internal/revalidate`, request kế tiếp có nội dung mới. Sản phẩm vừa tạo với slug từng 404 hiện ngay.
   - Mọi biến thể thiếu dữ liệu ở spec 8.3.
-- [ ] **Bước 2: Chuyển component** từ prototype, giữ nguyên cấu trúc thẻ và class, đổi `<button>` điều hướng thành link. Chỗ CSS đang chọn theo thẻ `button` thì bổ sung selector cho `a`, không sửa giá trị.
-- [ ] **Bước 3: Bảng ghép menu** ở `lib/navigation.ts`, tạm thời theo spec mục 12, để một chỗ kèm comment là chờ chủ dự án chốt.
-- [ ] **Bước 4: Mô tả HTML** đặt trong `.pd-richtext`. Bổ sung CSS cho bảng (bọc cuộn ngang trên mobile), ảnh và `h4`, vì prototype chưa có.
+- [ ] **Bước 2: Chuyển component** từ prototype, giữ cấu trúc thẻ, thay class bằng utility Tailwind, đổi `<button>` điều hướng thành link. Mỗi component xong thì so ảnh với prototype ở 390, 768 và 1440 px, kể cả trạng thái hover và focus, rồi mới sang component kế tiếp. Prototype có nhiều lớp CSS ghi đè nhau: lấy giá trị từ computed style của trình duyệt, không đọc từ file CSS.
+- [ ] **Bước 3: `lib/navigation.ts`** đúng cây danh mục Sapo ở spec 8.6. Test kiểm mọi link trong menu có trong `docs/baseline/url-inventory.csv`.
+- [ ] **Bước 4: Mô tả HTML** đặt trong một lớp riêng viết tay ở `globals.css`, vì HTML này không gắn utility được. Bổ sung CSS cho bảng (bọc cuộn ngang trên mobile), ảnh và `h4`, vì prototype chưa có.
 - [ ] **Bước 5: Chạy test, commit** `feat(storefront): server-rendered product page`.
 
 ## Task 10: Phần tương tác
@@ -315,7 +316,7 @@ export default async function SlugPage({ params }: Props) {
 - [ ] **Bước 2: Kiểm 10 tiêu chí** ở spec mục 11, ghi số đo thật cho từng mục. Tiêu chí 3: đăng nhập, `PUT`, rồi đo thời gian tới khi trang đổi, lặp 10 lần, ghi trung vị và lần chậm nhất.
 - [ ] **Bước 3: So giao diện.** Chụp prototype và bản mới ở 390, 768 và 1440 px với cùng một sản phẩm. Liệt kê mọi khác biệt; khác biệt ngoài spec thì sửa.
 - [ ] **Bước 4: Đo tải nhẹ** 60 giây, 50 kết nối, trộn trang đã cache và chưa cache. Expected: không có 5xx hay 429. Chỉ chạy ở máy dev.
-- [ ] **Bước 5: Tài liệu.** `technical-design.md`: mục 3 và 7.1 (ISR), 5 (CSS, module `routing`), 6.4, 11 (ngân sách), 9.2, thêm ADR-017 (`routing`) và ADR-018 (ISR), trả lời câu hỏi số 6 ở mục 18. README của backend và storefront, runbook (biến mới, header Nginx phải xóa, `/internal` không mở ra ngoài), trạng thái ở Overview mục 10.
+- [ ] **Bước 5: Tài liệu.** `technical-design.md`: mục 3 và 7.1 (ISR), 5 (module `routing`), 6.4, 11 (ngân sách), 9.2, thêm ADR-017 (`routing`) và ADR-018 (ISR), trả lời câu hỏi số 6 ở mục 18. README của backend và storefront, runbook (biến mới, header Nginx phải xóa, `/internal` không mở ra ngoài), trạng thái ở Overview mục 10.
 - [ ] **Bước 6: Tự rà toàn bộ diff**, chạy lại `$MVN verify` và mọi kiểm tra của storefront, commit `docs: product detail slice`. Báo kết quả và hỏi trước khi push.
 
 ---
