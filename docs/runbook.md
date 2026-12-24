@@ -207,10 +207,64 @@ Valkey giữ session admin (`oks:session:*`), bucket rate limit (`oks:rl:*`), b�
 | Nén response (Nginx `gzip`, Cloudflare) | **Tắt cho `/api/v1/admin/**`.** Nén biến ETag mạnh thành `W/"…"`, khiến `If-Match` bị từ chối với `412` |
 | Kích thước body | `client_max_body_size 2m;` cho `/api/`. Ứng dụng nhận tới 2 MB, còn mặc định của Nginx là 1 MB: sản phẩm có mô tả dài sẽ bị Nginx từ chối bằng `413` dạng HTML |
 | Cache của Cloudflare | Bypass cho `/api/*` và `/admin/*` (technical-design mục 7.6, 8) |
+| `Cache-Control` của trang storefront | **Bắt buộc trước khi mở công khai:** Nginx viết lại header này, xem [cuối mục](#cache-control-của-trang-storefront) |
+| Giới hạn tốc độ cho storefront | **Bắt buộc trước khi mở công khai:** `limit_req` theo địa chỉ khách thật. Mỗi slug lạ là một lần dựng trang, một lần gọi `api` và một mục trong cache; khoảng 60 địa chỉ lạ mỗi giây là đủ chiếm hết một instance |
+| Header bảo mật của storefront | `X-Content-Type-Options: nosniff` và `Content-Security-Policy: frame-ancestors 'self'`. **Bắt buộc trước khi có biểu mẫu báo giá** (trang khác nhúng biểu mẫu vào khung để lừa khách bấm). Có sẵn trong cùng cấu hình đó |
 
 **Rate limit cho lời gọi của Next.js (đã quyết ngày 24/12/2026).** Nhóm `public-read` (300 / phút, khóa theo địa chỉ khách) tính mọi `GET /api/v1/**`, còn Next.js render cho mọi khách từ một hoặc hai địa chỉ container. Vì vậy Next.js gửi `OKS_INTERNAL_KEY` trong header `X-OKS-Internal-Key`, và request có key đúng không bị tính vào nhóm này (chỉ nhóm này: đăng nhập, tìm kiếm, biểu mẫu và admin vẫn bị tính).
 - Key sai hoặc thiếu ở một trong hai phía **không gây lỗi ngay**: request vẫn chạy và bị tính như của một khách, nên storefront chỉ hỏng (`429`) khi có nhiều trang chưa cache. Dấu hiệu: response cho Next.js có header `RateLimit`, hoặc counter `oks.ratelimit.rejected` với `group=public-read` tăng.
 - Đổi key: đặt giá trị mới cho cả hai phía rồi khởi động lại. Trong lúc hai phía lệch nhau, lời gọi của Next.js bị tính như thường.
+
+### Cache-Control của trang storefront
+
+Next.js trả `s-maxage=3600, stale-while-revalidate=31532400`, không có `max-age`. Trình duyệt bỏ qua `s-maxage`, nên tự quyết định giữ bao lâu. Hai lỗi, đã thấy bằng trình duyệt thật ngày 24/12/2026:
+
+- **Chromium giữ `308` vô thời hạn.** Đổi slug A thành B rồi đổi lại A: khách đã mở A trong lúc đó gặp `ERR_TOO_MANY_REDIRECTS`.
+- **Firefox hiện trang cũ một lần** cho khách quay lại sau khi sản phẩm đã sửa, tới gần một năm sau.
+
+Purge Cloudflare không chữa được, vì bản cũ nằm trong máy khách. Cấu hình sửa cả hai:
+
+```nginx
+# Trong http { }
+map $upstream_http_cache_control $page_cc {
+  default                  $upstream_http_cache_control;
+  "~^s-maxage=(?<ttl>\d+)" "public, max-age=0, s-maxage=$ttl";
+}
+
+# Trong server { } của storefront
+location /internal/ {
+  return 404;
+}
+
+location / {
+  proxy_pass http://storefront;   # upstream gồm các instance Next.js
+  proxy_set_header Host $host;
+  proxy_set_header X-OKS-Internal-Key "";
+
+  proxy_hide_header Cache-Control;
+  add_header Cache-Control $page_cc always;
+  add_header X-Content-Type-Options nosniff always;
+  add_header Content-Security-Policy "frame-ancestors 'self'" always;
+}
+```
+
+- `max-age=0`: trình duyệt hỏi lại mỗi lần, và nhận `304` khi trang chưa đổi. `s-maxage` giữ nguyên thời hạn của Next.js cho Cloudflare.
+- `always`: thiếu thì Nginx không thêm header vào `404` và `500`, mà `proxy_hide_header` đã xóa header gốc.
+- `location` nào có `add_header` riêng thì **không kế thừa** `add_header` ở cấp trên: phải chép đủ cả ba dòng.
+- Không hạ `expireTime` trong `next.config.ts` để thay cho việc này: trang quá hạn sẽ trả `500` khi backend ngừng, thay vì hiện bản cũ.
+- Cloudflare: đặt *Browser Cache TTL* là *Respect Existing Headers*. Theo tài liệu, giá trị lớn hơn `max-age` của mình sẽ được dùng thay cho nó, và hai lỗi trên trở lại.
+
+Đã thử với nginx 1.30.9 trước bản production của storefront:
+
+| Request | Next.js trả | Khách nhận |
+|---|---|---|
+| Trang, `404` của slug lạ, `308` của slug cũ, `304`; cả HTML lẫn RSC | `s-maxage=3600, stale-while-revalidate=31532400` | `public, max-age=0, s-maxage=3600` |
+| Trang thiếu sản phẩm liên quan | `s-maxage=60, stale-while-revalidate=31535940` | `public, max-age=0, s-maxage=60` |
+| `/_next/static/*` | `public, max-age=31536000, immutable` | giữ nguyên |
+| `500`, `404` của đường dẫn không có route | `private, no-cache, no-store, ...` | giữ nguyên |
+| Response không có `Cache-Control` | không có | không có |
+
+Kiểm lại sau khi triển khai, qua địa chỉ khách dùng: `curl -sI https://<site>/<slug>` phải có `max-age=0`, và một file `/_next/static/` phải còn `immutable`.
 
 ## 7. Mô hình đe dọa (tóm tắt)
 
@@ -271,6 +325,8 @@ Mỗi lần sửa còn ghi vào `identity.audit_log` cả nội dung trước v�
 
 **Dấu hiệu job lỗi:** khách vẫn thấy nội dung cũ sau khi sửa (tối đa 1 giờ, là hạn dự phòng của trang).
 
+**Phải có cảnh báo khi `RefreshPagesJob` lỗi.** Chỉ cần một instance storefront trong `OKS_STOREFRONT_ORIGINS` ngừng là bước 1 lỗi ở mọi job, nên **không URL nào được purge ở Cloudflare**, kể cả khi các instance khác vẫn chạy tốt. Không có cảnh báo thì chỉ biết khi có người thấy nội dung cũ. Chưa có cảnh báo này; nó thuộc phần giám sát của task triển khai.
+
 **Xem và chạy lại job lỗi:**
 
 1. Mở dashboard JobRunr của `worker` (cổng 8000, mục 6), vào *Jobs*. Job đang chờ thử lại nằm ở *Scheduled*; đã hết 10 lần thử thì nằm ở *Failed*.
@@ -292,7 +348,7 @@ Mỗi lần sửa còn ghi vào `identity.audit_log` cả nội dung trước v�
 - Mở một trang hai lần để có `CF-Cache-Status: HIT`, sửa sản phẩm, đợi job xong: lần mở kế tiếp phải là `MISS` với nội dung mới. Cloudflare báo thành công cả khi không xóa được gì, nên job thành công chưa đủ để kết luận.
 - Cache Rule cho HTML không được chỉ khớp method `GET`: theo tài liệu, rule như vậy không khớp với purge. Dùng `(http.request.method eq "GET" or http.request.method eq "PURGE")` hoặc không xét method.
 - Chỉ đúng URL `https://<site>/<slug>` bị purge. Bản có query string (`?utm_source=...`, `?_rsc=...` của Next.js) là mục cache khác: Cache Rule phải bỏ qua cache cho chúng, nếu không chúng cũ tới khi hết hạn.
-- Trang trả `Cache-Control: s-maxage=3600, stale-while-revalidate=31532400`, tức cho phép cache ở giữa phục vụ bản quá hạn tới gần một năm trong lúc lấy bản mới. Chưa biết Cloudflare áp dụng thế nào với cấu hình của mình: kiểm trang ít người xem sau hơn 1 giờ, và đặt thời gian ở Cache Rule nếu cần.
+- Cloudflare không phục vụ bản quá hạn. Theo [tài liệu](https://developers.cloudflare.com/cache/concepts/cache-control/) (đọc ngày 24/12/2026, **chưa thử**), `s-maxage` có cả nghĩa của `proxy-revalidate`: hết 1 giờ thì phải hỏi lại Next.js, `stale-while-revalidate` không có tác dụng, và `stale-if-error` tắt. Vì vậy khi mọi instance storefront ngừng, khách thấy lỗi ở những trang đã hết hạn tại Cloudflare. Kiểm bằng một trang ít người xem sau hơn 1 giờ: `CF-Cache-Status` phải là `EXPIRED`, `REVALIDATED` hoặc `MISS`, không phải `STALE` hay `UPDATING`.
 
 ## 9. Image và JVM
 
@@ -376,7 +432,12 @@ Next.js chạy bằng `next start`, đọc mọi dữ liệu từ `api` trong m�
 
 - **Staging và production cần hai bản build.** Header `X-Robots-Tag: noindex` được ghi vào bản build theo `SITE_ENV`. Server từ chối chạy khi `SITE_ENV` lúc chạy không khớp với lúc build.
 - **`lib/page-cache.ts` phải có trong image.** Next.js nạp file này lúc chạy, không gộp nó vào bản build. Chưa có Dockerfile cho storefront, và chưa thử `output: "standalone"`.
-- **Nginx:** xóa `X-OKS-Internal-Key` khỏi request của khách và trả `404` cho `/internal/` (mục 6). Nên giới hạn tốc độ cho slug lạ, vì mỗi slug mới là một lần gọi backend và một mục trong cache.
+- **Nginx**, chi tiết ở [mục 6](#6-proxy-và-mạng). Chưa có file cấu hình trong repo; **không mở công khai khi thiếu một trong các việc này:**
+  - Viết lại `Cache-Control` ([cấu hình đã thử](#cache-control-của-trang-storefront)).
+  - Giới hạn tốc độ theo địa chỉ khách.
+  - Xóa `X-OKS-Internal-Key` khỏi request của khách và trả `404` cho `/internal/`.
+  - Trước khi có biểu mẫu báo giá: `nosniff` và `frame-ancestors 'self'`.
+- **Cảnh báo** khi job làm mới trang lỗi ([mục 8](#làm-mới-trang-sau-khi-sửa-sản-phẩm)).
 - **Khai địa chỉ từng instance** trong `OKS_STOREFRONT_ORIGINS` của `worker`. Sót một instance thì instance đó hiện nội dung cũ tới 1 giờ.
 - **Ảnh nằm trên CDN của Sapo.** Chuyển ảnh sang kho của mình và đổi địa chỉ trong dữ liệu **trước khi hủy Sapo**, nếu không mọi ảnh sản phẩm mất.
 
@@ -390,7 +451,21 @@ Next.js chạy bằng `next start`, đọc mọi dữ liệu từ `api` trong m�
 | Bộ nhớ storefront | 373 MB trước, 1.095 MB ngay sau, 681 MB sau 60 giây |
 | Bộ nhớ backend (`api` và `worker` chung, `-Xmx768m`) | 817 MB trước, 843 MB sau |
 
-Vì vậy đừng giới hạn container storefront dưới khoảng 1,5 GB khi chưa đo lại trên máy thật.
+Bảng trên đo khi không đặt giới hạn heap. **Đặt cho mỗi instance, với hai instance trên VPS 8 GB:**
+
+- `NODE_OPTIONS=--max-old-space-size=512`
+- Giới hạn bộ nhớ của container: 1,2 GB
+- Giữ cache trang ở 256 MB (`cacheMaxMemorySize`)
+
+Số đo để chọn, cùng ngày, với API giả, 637 sản phẩm, 50 kết nối:
+
+| `--max-old-space-size` | Bộ nhớ cao nhất | p95 |
+|---|---|---|
+| không đặt | 933 MB | 400 ms |
+| **512** | 807 MB | 440 ms |
+| 384 | 738 MB | 737 ms |
+
+Hai lần đo có tải khác nhau nên không so trực tiếp được với nhau. **Phải đo lại trên VPS** trước khi mở công khai, với dữ liệu và backend thật.
 
 **Khi backend ngừng**
 
