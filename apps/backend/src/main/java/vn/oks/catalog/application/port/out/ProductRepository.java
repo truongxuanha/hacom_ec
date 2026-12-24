@@ -11,6 +11,9 @@ import vn.oks.shared.error.PlatformErrorCode;
 /**
  * Stores products. The writes take part in the caller's transaction and wait for a change to a brand or category that is
  * under way. They do not touch the public page: call {@link ProductPageProjector} afterwards.
+ * <p>
+ * A transaction that writes several products writes them in the order of their ids, as the projector does. Two that share
+ * products then wait for each other instead of ending in a deadlock.
  */
 public interface ProductRepository {
 

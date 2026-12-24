@@ -50,6 +50,7 @@ class JooqTaxonomyRepository implements TaxonomyRepository {
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void insert(Brand brand) {
+        TaxonomyLock.forTaxonomyChange(dsl);
         OffsetDateTime now = now();
         UUID actor = CurrentActor.id();
         dsl.insertInto(BRANDS)
@@ -96,6 +97,7 @@ class JooqTaxonomyRepository implements TaxonomyRepository {
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void insert(Category category) {
+        TaxonomyLock.forTaxonomyChange(dsl);
         OffsetDateTime now = now();
         UUID actor = CurrentActor.id();
         dsl.insertInto(CATEGORIES)

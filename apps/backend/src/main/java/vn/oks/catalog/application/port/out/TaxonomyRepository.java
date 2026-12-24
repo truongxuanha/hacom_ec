@@ -12,8 +12,9 @@ import vn.oks.shared.error.DomainException;
 import vn.oks.shared.error.PlatformErrorCode;
 
 /**
- * Stores brands and categories. The writes take part in the caller's transaction. An update keeps every write to products
- * waiting until that transaction ends, so in a transaction that changes both, update brands and categories first.
+ * Stores brands and categories. The writes take part in the caller's transaction. Each of them, an insert as well, keeps every
+ * other write to brands, categories and products waiting until that transaction ends. A transaction that writes both has to
+ * write all of its brands and categories before its first product, or it can end in a deadlock with another one.
  * <p>
  * An update does not touch the public pages: call {@link ProductPageProjector} afterwards.
  */

@@ -88,7 +88,8 @@ class JooqProductPageProjector implements ProductPageProjector {
             return List.of();
         }
         TaxonomyLock.forProductChange(dsl);
-        // In the same order everywhere, so that two rebuilds wait for each other instead of ending in a deadlock.
+        // The same order in every rebuild, so that two of them wait for each other instead of ending in a deadlock.
+        // The order of the writes before it is up to the caller: see ProductRepository.
         List<UUID> ordered = ids.stream().sorted().toList();
         List<Change> changes = new ArrayList<>();
         for (int start = 0; start < ordered.size(); start += CHUNK) {

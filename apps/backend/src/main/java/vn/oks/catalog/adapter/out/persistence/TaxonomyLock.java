@@ -9,6 +9,10 @@ import org.jooq.DSLContext;
  * while another stores a product with the old name: each misses what the other has not committed, and the page stays wrong.
  * Row locks on the brands and categories would close that gap too, but the two sides take them in opposite order and would
  * end in a deadlock.
+ * <p>
+ * Additions take it as well, before anything else. A new category locks the row of its parent through the foreign key, and a
+ * new brand the entry of its source id: a transaction that had one of those and came here afterwards could meet another that
+ * is waiting for it with this lock in hand.
  */
 final class TaxonomyLock {
 
@@ -17,7 +21,7 @@ final class TaxonomyLock {
 
     private TaxonomyLock() {}
 
-    /** For a change to brands or categories: waits for every product write under way and holds off new ones. */
+    /** For adding or changing brands or categories: waits for every product write under way and holds off new ones. */
     static void forTaxonomyChange(DSLContext dsl) {
         dsl.execute("select pg_advisory_xact_lock(?)", KEY);
     }
