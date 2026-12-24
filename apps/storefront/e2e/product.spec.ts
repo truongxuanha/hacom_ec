@@ -309,6 +309,19 @@ test.describe("going back and forward", () => {
     expect(loads()).toBe(1);
   });
 
+  test("an encoded link to the category menu loads the page once", async ({ page, api }) => {
+    addTwo(api);
+    const loads = countLoads(page);
+    // The browser finds the menu by the decoded name, while location.hash stays as it was written.
+    await page.goto(`/${slug}#danh%2Dmuc-san-pham`);
+    await expect(page.locator(".category-menu:target")).toHaveCount(1);
+    await page.waitForTimeout(1000);
+    expect(loads()).toBe(1);
+
+    await related(page).click();
+    await expectPage(page, `${slug}-2`, OTHER);
+  });
+
   test("tells pages apart that differ in the query only", async ({ page, api }) => {
     addTwo(api);
     await page.goto(`/${slug}?a=1`);
