@@ -1,6 +1,6 @@
 """Turn the crawl's CSV files into the baseline report (stdlib only).
 
-Usage: python3 -I tools/baseline/report.py --base https://www.oks.com.vn \
+Usage: python3 -I tools/sapo/report.py --base https://www.oks.com.vn \
            --inventory docs/baseline/url-inventory.csv --outside docs/baseline/outside-sitemap.csv \
            --expected 1188 --out docs/baseline/report.md
 Spec: docs/superpowers/specs/2026-12-24-baseline-url-inventory-design.md (section 6)
@@ -136,7 +136,7 @@ def render_markdown(a: dict, *, base: str, started: str, finished: str) -> str:
     lines = [
         f"# Baseline URL của {base}",
         "",
-        "File này do `tools/baseline/report.py` sinh ra từ `url-inventory.csv` và `outside-sitemap.csv`. "
+        "File này do `tools/sapo/report.py` sinh ra từ `url-inventory.csv` và `outside-sitemap.csv`. "
         "Không sửa tay; chạy lại script để cập nhật.",
         "",
         f"- Thời gian crawl: {started} đến {finished} (UTC)",

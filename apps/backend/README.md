@@ -548,12 +548,12 @@ Log in hai dòng tổng kết (`brands and categories: …` và `products: …`:
 
 ### Tạo lại dữ liệu dev
 
-`tools/seed/make_seed.py` (chỉ dùng thư viện chuẩn, không tải gì) đọc các trang sản phẩm đã lưu và trang `/collections/all`, rồi thêm 3 sản phẩm có tên ghi rõ "Dữ liệu mẫu". Trang không có giá, SKU hay thông số thì để trống. Địa chỉ email ngoài `oks.com.vn` được thay bằng `email@example.com`, để địa chỉ riêng của ai đó không nằm trong repo. Các trang này không cho biết mã danh mục và thương hiệu của Sapo, nên `sourceId` của danh mục là slug, của thương hiệu là tên. File xuất thật từ Sapo có mã khác sẽ **trùng slug với dữ liệu dev**: nhập nó vào một database mới.
+`tools/sapo/make_seed.py` (chỉ dùng thư viện chuẩn, không tải gì) đọc các trang sản phẩm đã lưu và trang `/collections/all`, rồi thêm 3 sản phẩm có tên ghi rõ "Dữ liệu mẫu". Trang không có giá, SKU hay thông số thì để trống. Địa chỉ email ngoài `oks.com.vn` được thay bằng `email@example.com`, để địa chỉ riêng của ai đó không nằm trong repo. Các trang này không cho biết mã danh mục và thương hiệu của Sapo, nên `sourceId` của danh mục là slug, của thương hiệu là tên. File xuất thật từ Sapo có mã khác sẽ **trùng slug với dữ liệu dev**: nhập nó vào một database mới.
 
 ```bash
 # Ở thư mục gốc repo
-python3 -I tools/seed/make_seed.py --pages <thư-mục-*.html> --collections <collections-all.html> --out tools/seed/catalog-dev.json
-python3 -I -m unittest discover -s tools/seed -p 'test_*.py'
+python3 -I tools/sapo/make_seed.py --pages <thư-mục-*.html> --collections <collections-all.html> --out tools/seed/catalog-dev.json
+python3 -I -m unittest discover -s tools/sapo -p 'test_*.py'
 ```
 
 ## Quan sát hệ thống
@@ -801,7 +801,7 @@ Hai workflow GitHub Actions của backend và client ở `.github/workflows/` (c
 
 | Workflow | Làm gì |
 |---|---|
-| `backend.yml` | Job `verify`: test của `tools/seed`, rồi `./mvnw -B verify` (format, NullAway, mọi test, kiến trúc, độ phủ, hợp đồng OpenAPI). Job `image`: build image từ **đúng jar vừa qua `verify`**, quét Trivy (fail khi có lỗ hổng HIGH/CRITICAL đã có bản vá, trừ 5 lỗ hổng của `/usr/bin/pebble` trong `apps/backend/.trivyignore.yaml`, hết hạn 05/01/2027); trên `main` mới đẩy image lên GHCR, tag theo commit SHA |
+| `backend.yml` | Job `verify`: test của `tools/sapo` (nếu còn), rồi `./mvnw -B verify` (format, NullAway, mọi test, kiến trúc, độ phủ, hợp đồng OpenAPI). Job `image`: build image từ **đúng jar vừa qua `verify`**, quét Trivy (fail khi có lỗ hổng HIGH/CRITICAL đã có bản vá, trừ 5 lỗ hổng của `/usr/bin/pebble` trong `apps/backend/.trivyignore.yaml`, hết hạn 05/01/2027); trên `main` mới đẩy image lên GHCR, tag theo commit SHA |
 | `api-client.yml` | Job `check`: `pnpm install --frozen-lockfile`, sinh client, kiểm file sinh ra không lệch bản đã commit, typecheck, chạy test của client |
 
 - Cả hai có bộ lọc `paths:`: PR không đụng tới đường dẫn nào thì workflow không chạy.

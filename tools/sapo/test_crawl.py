@@ -1,6 +1,6 @@
-"""Tests for tools/baseline/crawl.py.
+"""Tests for tools/sapo/crawl.py.
 
-Run with: python3 -I -m unittest discover -s tools/baseline -p 'test_*.py'
+Run with: python3 -I -m unittest discover -s tools/sapo -p 'test_*.py'
 With -I the script directory is not on sys.path, so the module is loaded by path.
 """
 

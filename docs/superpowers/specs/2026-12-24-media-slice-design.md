@@ -53,6 +53,8 @@ worker: tải ảnh gốc ─> kiểm tra ─> lưu gốc ─> tạo các cỡ �
 
 ### Tải từ Sapo
 
+Phần chỉ đúng với Sapo (host cho phép, cách bỏ `/thumb/<cỡ>/`) nằm gọn trong một chỗ và cấu hình, tách khỏi phần tải và xử lý ảnh chung, để gỡ được khi bỏ Sapo. Script chạy tay, nếu có, nằm trong `tools/sapo/`.
+
 - Bỏ phần `/thumb/<cỡ>/` để lấy ảnh gốc; ảnh gốc không có thì dùng địa chỉ ban đầu.
 - Tối đa 2 lượt tải cùng lúc.
 

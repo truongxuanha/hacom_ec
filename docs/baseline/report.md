@@ -1,6 +1,6 @@
 # Baseline URL của https://www.oks.com.vn
 
-File này do `tools/baseline/report.py` sinh ra từ `url-inventory.csv` và `outside-sitemap.csv`. Không sửa tay; chạy lại script để cập nhật.
+File này do `tools/sapo/report.py` sinh ra từ `url-inventory.csv` và `outside-sitemap.csv`. Không sửa tay; chạy lại script để cập nhật.
 
 - Thời gian crawl: 2026-12-23T17:19:38Z đến 2026-12-23T17:33:52Z (UTC)
 - Số URL: **1188** (đủ so với sitemap)

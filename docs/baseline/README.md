@@ -35,15 +35,15 @@ Nên chạy lại ngay trước go-live để bắt các URL mới. Script chỉ
 Script bỏ qua các URL đã có trong file CSV, nên muốn crawl mới từ đầu thì ghi ra file khác:
 
 ```bash
-python3 -I tools/baseline/crawl.py --base https://www.oks.com.vn \
+python3 -I tools/sapo/crawl.py --base https://www.oks.com.vn \
   --out docs/baseline/url-inventory-new.csv \
   --outside docs/baseline/outside-sitemap-new.csv
 
-python3 -I tools/baseline/report.py --base https://www.oks.com.vn \
+python3 -I tools/sapo/report.py --base https://www.oks.com.vn \
   --inventory docs/baseline/url-inventory-new.csv \
   --outside docs/baseline/outside-sitemap-new.csv \
   --expected <số "entries" mà crawl.py in ra> \
   --out docs/baseline/report-new.md
 ```
 
-Chạy test: `python3 -I -m unittest discover -s tools/baseline -p 'test_*.py'`
+Chạy test: `python3 -I -m unittest discover -s tools/sapo -p 'test_*.py'`

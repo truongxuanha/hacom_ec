@@ -1,6 +1,6 @@
 """Makes the development data set, in the format of the catalogue import, from saved pages of the current shop (stdlib only).
 
-Run:  python3 -I tools/seed/make_seed.py --pages <folder of *.html> --collections <saved /collections/all> --out <file>
+Run:  python3 -I tools/sapo/make_seed.py --pages <folder of *.html> --collections <saved /collections/all> --out <file>
 
 The pages are parsed and never executed, and nothing is downloaded. What a page does not say stays empty in the result.
 E-mail addresses are replaced, except those of the shop.

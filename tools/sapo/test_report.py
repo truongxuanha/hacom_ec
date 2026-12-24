@@ -1,6 +1,6 @@
-"""Tests for tools/baseline/report.py.
+"""Tests for tools/sapo/report.py.
 
-Run with: python3 -I -m unittest discover -s tools/baseline -p 'test_*.py'
+Run with: python3 -I -m unittest discover -s tools/sapo -p 'test_*.py'
 """
 
 import importlib.util

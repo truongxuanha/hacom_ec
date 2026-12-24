@@ -1,4 +1,4 @@
-"""Tests of make_seed.py. Run: python3 -I -m unittest discover -s tools/seed -p 'test_*.py'"""
+"""Tests of make_seed.py. Run: python3 -I -m unittest discover -s tools/sapo -p 'test_*.py'"""
 
 from __future__ import annotations
 

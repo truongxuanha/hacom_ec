@@ -14,8 +14,9 @@ on:
       - "apps/packages/api-client/openapi.json"
       # SlugTests checks every address of the current site.
       - "docs/baseline/url-inventory.csv"
-      # CatalogFileRunnerTests imports the development data set; the script that makes it has tests of its own.
+      # CatalogFileRunnerTests imports the development data set.
       - "tools/seed/**"
+      - "tools/sapo/**"
       # The tests read the role script from here (TestContainers).
       - "infra/**"
       - ".github/workflows/backend.yml"
@@ -26,6 +27,7 @@ on:
       - "apps/packages/api-client/openapi.json"
       - "docs/baseline/url-inventory.csv"
       - "tools/seed/**"
+      - "tools/sapo/**"
       - "infra/**"
       - ".github/workflows/backend.yml"
 
@@ -52,9 +54,11 @@ jobs:
           java-version: "25"
           cache: maven
 
-      # Standard library only, so the Python of the runner will do.
-      - name: Test the development data script
-        run: python3 -I -m unittest discover -s tools/seed -p 'test_*.py'
+      # Standard library only, so the Python of the runner will do. The folder goes away together with Sapo; the step is
+      # then skipped.
+      - name: Test the Sapo scripts
+        if: hashFiles('tools/sapo/**') != ''
+        run: python3 -I -m unittest discover -s tools/sapo -p 'test_*.py'
 
       # Format, NullAway, every test layer, architecture tests, coverage gate and the OpenAPI contract. The jOOQ code
       # generation and the tests need Docker, which the runner has.

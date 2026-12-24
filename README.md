@@ -20,7 +20,7 @@ Nền tảng website mới cho OKS Việt Nam, thay thế Sapo: storefront Next.
 | `apps/packages` | Package dùng chung: `api-client` (`@oks/api-client`, client TypeScript sinh từ OpenAPI) |
 | `docker-compose.yml` | Dịch vụ cho môi trường dev, chỉ bind `127.0.0.1` (PostgreSQL 18 cổng 5434, Valkey 9.2 cổng 6380, Grafana cổng 3000, OTLP 4317/4318) |
 | `scripts` | Chạy pnpm (Node 26) và Playwright trong container, cho máy có Node khác |
-| `tools` | `baseline`: đọc site Sapo; `seed`: tạo dữ liệu dev |
+| `tools` | `sapo`: mọi script đọc site Sapo, xóa được khi bỏ Sapo ([README](tools/sapo/README.md)); `seed`: dữ liệu mẫu cho dev và test |
 | `OKS_NextJS_Components` | Prototype giao diện, bản gốc để so sánh. Không nằm trong Git, không sửa |
 | `infra/postgres/init` | Script tạo user `oks_migrator` và `oks_app` cho database dev và test |
 | `.github` | Workflow CI (`backend`, `api-client`, `storefront`) và Dependabot |
