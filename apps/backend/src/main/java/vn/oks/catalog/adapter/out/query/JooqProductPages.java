@@ -26,6 +26,9 @@ class JooqProductPages implements ProductPages {
 
     private static final int MAX_RELATED = 5;
 
+    /** Sorts before every id there is. */
+    private static final UUID LOWEST = new UUID(0, 0);
+
     private static final vn.oks.jooq.catalog.tables.ProductPageView ASKED = PRODUCT_PAGE_VIEW.as("asked");
     private static final Field<Integer> RANK = DSL.field(DSL.name("rank"), Integer.class);
 
@@ -47,17 +50,22 @@ class JooqProductPages implements ProductPages {
     }
 
     /**
-     * Two searches of five rows each, which the index on category, brand and product can answer: sorting by "is it the same
-     * brand" would read the whole category.
+     * A few searches of five rows each, all of which the index on category, brand and product answers in its order. One for
+     * "another brand" would read past every product of the same brand; sorting by "is it the same brand" would read the whole
+     * category.
      */
     @Override
     public List<ProductCardView> findRelated(String slug) {
         Field<UUID> brand = ofAsked(slug, ASKED.BRAND_ID);
-        // A missing brand is not a brand two products share.
-        Condition otherBrand = PRODUCT_PAGE_VIEW.BRAND_ID.isNull().or(PRODUCT_PAGE_VIEW.BRAND_ID.isDistinctFrom(brand));
+        // For a product without a brand the first two find nothing, and the third all brands there are.
+        Condition sameBrand = PRODUCT_PAGE_VIEW.BRAND_ID.eq(brand);
+        Condition brandsBefore = PRODUCT_PAGE_VIEW.BRAND_ID.lt(brand);
+        Condition brandsAfter = PRODUCT_PAGE_VIEW.BRAND_ID.gt(DSL.coalesce(brand, DSL.inline(LOWEST)));
         return dsl
-                .selectFrom(inSameCategory(slug, 0, PRODUCT_PAGE_VIEW.BRAND_ID.eq(brand))
-                        .unionAll(inSameCategory(slug, 1, otherBrand))
+                .selectFrom(inSameCategory(slug, 0, sameBrand)
+                        .unionAll(inSameCategory(slug, 1, brandsBefore))
+                        .unionAll(inSameCategory(slug, 1, brandsAfter))
+                        .unionAll(inSameCategory(slug, 1, PRODUCT_PAGE_VIEW.BRAND_ID.isNull()))
                         .asTable("related"))
                 .orderBy(
                         RANK,
