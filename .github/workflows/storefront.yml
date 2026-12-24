@@ -39,9 +39,11 @@ concurrency:
   group: storefront-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# The names of the jobs are what a branch rule asks for, and it does not see the workflow: api-client.yml has a "check" too.
 jobs:
   # The code, and the production build as the backend and a crawler see it.
   check:
+    name: storefront-check
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -75,8 +77,9 @@ jobs:
       - name: Tests of the production build
         run: pnpm -F @oks/storefront test:production
 
-  # The production build as a visitor sees it.
+  # The production build as a visitor sees it, and the weight of its scripts.
   browser:
+    name: storefront-browser
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -100,6 +103,9 @@ jobs:
       - name: Browser tests
         run: pnpm -F @oks/storefront test:e2e
 
+      - name: JavaScript budget
+        run: pnpm -F @oks/storefront check:bundle
+
       - name: Upload the traces of failed tests
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -111,8 +117,10 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-  # The weight and the speed of the product page. The limits are in the two scripts.
-  page:
+  # The speed of the product page. Not to be required yet: the numbers depend on the machine, and how much they spread on
+  # these runners is not known (README of the storefront).
+  lighthouse:
+    name: storefront-lighthouse
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -132,9 +140,6 @@ jobs:
 
       - name: Install the browser
         run: pnpm -F @oks/storefront exec playwright install --with-deps --only-shell chromium
-
-      - name: JavaScript budget
-        run: pnpm -F @oks/storefront check:bundle
 
       - name: Lighthouse, as a phone
         run: pnpm -F @oks/storefront check:lighthouse
