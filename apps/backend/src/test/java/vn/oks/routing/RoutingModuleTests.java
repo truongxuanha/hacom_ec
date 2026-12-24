@@ -3,6 +3,11 @@ package vn.oks.routing;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -22,6 +27,7 @@ import vn.oks.routing.RouteLookup.Route;
 import vn.oks.routing.SlugRegistry.SlugChange;
 import vn.oks.routing.domain.RoutingErrorCode;
 import vn.oks.shared.error.DomainException;
+import vn.oks.testsupport.TestContainers;
 
 /** The module through its public API, with real transactions: every test uses entities and slugs of its own. */
 // Platform is named for the clock, which the module uses through a type of the JDK.
@@ -253,6 +259,40 @@ class RoutingModuleTests {
             throw new IllegalStateException(e);
         }
         assertThat(running).isNotDone();
+    }
+
+    /**
+     * The text is written out, record name and all, because an instance of the version before or after this one has to ask
+     * for the same lock during a deployment.
+     */
+    @Test
+    void theLockOfAnEntityKeepsItsName() {
+        EntityRef entity = new EntityRef(EntityType.PRODUCT, UUID.fromString("0198c0de-0000-7000-8000-00000000abcd"));
+
+        inTransaction().executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            registry.assign(entity, a, true);
+
+            assertThat(anotherInstanceGetsTheLock(
+                            "routing.slugs:EntityRef[type=PRODUCT, id=0198c0de-0000-7000-8000-00000000abcd]"))
+                    .isFalse();
+            assertThat(anotherInstanceGetsTheLock(
+                            "routing.slugs:EntityRef[type=PRODUCT, id=0198c0de-0000-7000-8000-00000000abce]"))
+                    .isTrue();
+        });
+    }
+
+    private static boolean anotherInstanceGetsTheLock(String text) {
+        try (Connection connection =
+                        DriverManager.getConnection(TestContainers.POSTGRES.getJdbcUrl(), "oks_app", "oks_app");
+                Statement statement = connection.createStatement();
+                ResultSet result = statement.executeQuery(
+                        "select pg_try_advisory_xact_lock(hashtextextended('" + text + "', 0))")) {
+            result.next();
+            return result.getBoolean(1);
+        } catch (SQLException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private SlugChange assign(EntityRef entity, String slug, boolean visible) {

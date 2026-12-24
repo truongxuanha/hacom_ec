@@ -9,7 +9,8 @@ import org.jooq.DSLContext;
  * Never change a number, nor the text given to {@link #acquireFor}: during a deployment the old and the new version run side
  * by side and have to wait for each other.
  * <p>
- * Each is held until the transaction ends, and so is of no use without one.
+ * Each is held until the transaction ends. Without one it would be released at once, so asking for it then throws an {@link
+ * IllegalStateException}.
  */
 public enum AdvisoryLock {
     /** Identity: while the first administrator is created. */
@@ -26,11 +27,13 @@ public enum AdvisoryLock {
 
     /** Waits until nobody else holds the lock, shared or not. */
     public void acquire(DSLContext dsl) {
+        RunningTransaction.require("An advisory lock");
         dsl.execute("select pg_advisory_xact_lock(?)", key);
     }
 
     /** Waits for a holder that is not sharing; any number can share it at once. */
     public void acquireShared(DSLContext dsl) {
+        RunningTransaction.require("An advisory lock");
         dsl.execute("select pg_advisory_xact_lock_shared(?)", key);
     }
 
@@ -41,6 +44,7 @@ public enum AdvisoryLock {
      *     lock the same one by accident
      */
     public static void acquireFor(DSLContext dsl, String text) {
+        RunningTransaction.require("An advisory lock");
         dsl.execute("select pg_advisory_xact_lock(hashtextextended(?, 0))", text);
     }
 }

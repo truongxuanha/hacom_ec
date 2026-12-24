@@ -224,6 +224,16 @@ class ValkeyLoginAttemptGuardTests {
         assertThat(ValkeyLoginAttemptGuard.emailKey(email)).startsWith("oks:login:fail:email:");
     }
 
+    /** Under other keys the instances of two versions would count apart during a deployment. */
+    @Test
+    void theKeysOfAnAddressStayTheSame() {
+        String hash = "8b6e3cf68047faadb476a1a789404587d0efa0fa4d2cc4c63546732f7d06e116";
+
+        assertThat(ValkeyLoginAttemptGuard.pairKey(Email.of("boss@oks.vn"), "192.0.2.1"))
+                .isEqualTo("oks:login:fail:pair:" + hash + ":192.0.2.1");
+        assertThat(ValkeyLoginAttemptGuard.emailKey(Email.of("boss@oks.vn"))).isEqualTo("oks:login:fail:email:" + hash);
+    }
+
     @Test
     void everyCounterExpires() {
         attempts(2, IP);

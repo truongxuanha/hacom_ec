@@ -1,10 +1,7 @@
 package vn.oks.identity.adapter.out.valkey;
 
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,6 +13,7 @@ import vn.oks.identity.IdentityProperties;
 import vn.oks.identity.application.port.out.LoginAttemptGuard;
 import vn.oks.identity.application.port.out.LoginGuardUnavailableException;
 import vn.oks.identity.domain.Email;
+import vn.oks.platform.security.Sha256;
 
 /**
  * Counts sign-in attempts in two counters: one per address and place (the client's IP address), one per address. Both
@@ -120,13 +118,7 @@ class ValkeyLoginAttemptGuard implements LoginAttemptGuard {
     }
 
     private static String sha256(Email email) {
-        try {
-            byte[] digest =
-                    MessageDigest.getInstance("SHA-256").digest(email.value().getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(digest);
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("Every Java platform has SHA-256", e);
-        }
+        return Sha256.hex(email.value().getBytes(StandardCharsets.UTF_8));
     }
 
     private static <T> T run(java.util.function.Supplier<T> command) {

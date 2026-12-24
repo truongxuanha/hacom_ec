@@ -95,6 +95,16 @@ class SavepointTests {
         assertThat(stored()).containsExactly(1);
     }
 
+    /** Each part would be stored by itself, and nothing could take the parts before it back. */
+    @Test
+    void thereIsNoSavepointWithoutATransaction() {
+        assertThatThrownBy(() -> savepoint.run(() -> insert(1)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("transaction");
+
+        assertThat(stored()).isEmpty();
+    }
+
     private void insert(int id) {
         dsl.insertInto(PROBE).set(ID, id).execute();
     }

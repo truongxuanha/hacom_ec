@@ -1,6 +1,7 @@
 package vn.oks.platform.persistence;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -8,6 +9,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.function.Consumer;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -71,6 +73,18 @@ class AdvisoryLockTests {
         });
         assertThat(othersGet("pg_try_advisory_xact_lock", "hashtextextended('platform.probe:1', 0)"))
                 .isTrue();
+    }
+
+    /** Such a lock would be gone before the next statement. */
+    @Test
+    void thereIsNoLockWithoutATransaction() {
+        assertRefused(() -> AdvisoryLock.CATALOG_TAXONOMY.acquire(dsl));
+        assertRefused(() -> AdvisoryLock.CATALOG_TAXONOMY.acquireShared(dsl));
+        assertRefused(() -> AdvisoryLock.acquireFor(dsl, "platform.probe:1"));
+    }
+
+    private static void assertRefused(ThrowingCallable lock) {
+        assertThatThrownBy(lock).isInstanceOf(IllegalStateException.class).hasMessageContaining("transaction");
     }
 
     private void holding(Consumer<DSLContext> lock, Runnable check) {

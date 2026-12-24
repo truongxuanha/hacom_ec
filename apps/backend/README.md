@@ -146,12 +146,12 @@ $MVN verify
 - `OksApplicationTests`: khởi động toàn bộ ứng dụng với PostgreSQL thật, kiểm tra Flyway và cấu hình bảo mật nền.
 - `DatabaseRolesTests`, `StatementTimeoutTests`, `FlywayModeTests`: kiểm tra phân quyền hai user DB, timeout theo vai trò và hai chế độ Flyway.
 - `JooqTransactionTests`, `JooqConfigurationTests`, `ChildRowsSynchronizerTests`: jOOQ dùng chung transaction của Spring, dialect PostgreSQL, và helper đồng bộ danh sách con.
-- `OptimisticLockTests`, `AuditColumnsTests`, `UtcTests`, `AdvisoryLockTests`, `SavepointTests`, `SecretsTests`, `OutgoingHttpTests`, `TextsTests`: các [phần dùng chung](#phần-dùng-chung). `AdvisoryLockTests` viết thẳng số khóa bằng SQL, vì bản cũ và bản mới của ứng dụng phải chờ nhau trong lúc deploy.
+- `OptimisticLockTests`, `AuditColumnsTests`, `UtcTests`, `AdvisoryLockTests`, `SavepointTests`, `SecretsTests`, `Sha256Tests`, `OutgoingHttpTests`, `TextsTests`: các [phần dùng chung](#phần-dùng-chung). `AdvisoryLockTests` viết thẳng số khóa bằng SQL, vì bản cũ và bản mới của ứng dụng phải chờ nhau trong lúc deploy.
 - `ProblemDetailsTests`, `ProblemResponsesTests`, `MoneyJsonTests` và test trong `vn.oks.shared`: hình dạng response lỗi, JSON của tiền và phân trang, quy tắc của cursor và sort.
 - `WebSecurityTests`, `SessionSecurityTests`, `SecurityProfileConfigurationTests`: bốn chain bảo mật, CSRF, session thật trên Valkey, cấu hình cookie và timeout. `SessionSecurityTests` chạy server thật vì MockMvc không phản ánh đúng session filter và cookie.
 - `PublicPostPatternsTests`: ứng dụng không khởi động khi module đăng ký pattern `POST` công khai quá rộng hoặc trỏ vào phần riêng tư.
 - `ContainerErrorTests`: lỗi không tới được Spring MVC (`sendError`, exception trong filter, firewall, connector của Tomcat), cũng chạy server thật.
-- `IdempotencyTests`, `ConcurrentIdempotencyTests`, `RequestFingerprintTests`: chống gửi trùng. Bản đồng thời chạy server thật và dùng `pg_stat_activity` để chứng minh request trùng đang chờ khóa của request đầu.
+- `IdempotencyTests`, `ConcurrentIdempotencyTests`: chống gửi trùng. Bản đồng thời chạy server thật và dùng `pg_stat_activity` để chứng minh request trùng đang chờ khóa của request đầu.
 - `RateLimitTests`, `RateLimitValkeyDownTests`, `RateLimitValkeyOutageTests`, `ClientIpTests`, `RateLimitSwitchTests`, `TrustedCallerTests`: hạn mức theo nhóm, fail-open/fail-closed khi Valkey ngừng, địa chỉ khách (kể cả `X-Forwarded-For` giả từ nguồn không tin cậy), công tắc khẩn, key nội bộ của storefront.
 - `TransactionalEnqueueTests`, `ApiRoleDoesNotProcessJobsTests`, `JobRunrProfileConfigurationTests`, `DashboardCredentialsCheckTests`, `IdempotencyCleanupJobHandlerTests`: job tạo trong cùng transaction (commit thì có job, rollback thì không), vai trò `api` không chạy job, job dọn khóa idempotency.
 - `TwoLevelCacheTests`, `CrossProcessInvalidationTests`, `CacheOutageTests`, `CacheValkeyDownTests`: cache hai tầng, hủy L1 ở tiến trình khác trong vòng 1 giây, cache vẫn phục vụ khi Valkey ngừng.
@@ -186,8 +186,9 @@ Xem bảng này trước khi viết helper mới trong một module. Phần dùn
 | `version`, `created_*`, `updated_*` | `platform.persistence.AuditColumns`: `ofInsert`, `ofUpdate` | Mọi `INSERT`, `UPDATE` vào bảng aggregate |
 | Khóa lạc quan | `platform.persistence.OptimisticLock`: `requireUpdated`, `requireSameVersion` | Sau `UPDATE ... WHERE version = ?`; khi so version client gửi với version vừa đọc |
 | Giờ cho cột `timestamptz` | `platform.persistence.Utc`: `now(clock)`, `at(instant)` | Ghi hoặc so sánh cột thời gian ngoài các cột của `AuditColumns` |
-| Khóa theo việc, không theo dòng | `platform.persistence.AdvisoryLock` | Khóa dòng không đủ (dòng chưa tồn tại, nhiều bảng). Khóa mới thêm vào enum; mỗi thực thể một khóa thì `acquireFor(dsl, "<schema>.<bảng>:" + id)`. Không đổi số hay chuỗi đã dùng |
-| Phần việc được phép hỏng | `platform.persistence.Savepoint` | Nhập theo lô: bản ghi hỏng không kéo theo cả transaction |
+| Khóa theo việc, không theo dòng | `platform.persistence.AdvisoryLock` | Khóa dòng không đủ (dòng chưa tồn tại, nhiều bảng). Khóa mới thêm vào enum; mỗi thực thể một khóa thì `acquireFor(dsl, "<schema>.<bảng>:" + id)`. Không đổi số hay chuỗi đã dùng. Phải gọi trong transaction, nếu không thì `IllegalStateException` |
+| Phần việc được phép hỏng | `platform.persistence.Savepoint` | Nhập theo lô: bản ghi hỏng không kéo theo cả transaction. Phải gọi trong transaction, nếu không thì `IllegalStateException` |
+| Dấu vân tay của dữ liệu | `platform.security.Sha256`: `hex` | So sánh nội dung hoặc làm khóa mà không lưu dữ liệu gốc. Không dùng cho mật khẩu |
 | Danh sách con của aggregate | `platform.persistence.ChildRowsSynchronizer` | Biến thể, ảnh, vai trò… (mục [Quy ước jOOQ](#quy-ước-jooq)) |
 | Người đang thao tác | `platform.persistence.CurrentActor` | Cột hoặc bản ghi cần biết ai làm, ngoài `AuditColumns` |
 | Key, token trong cấu hình | `platform.security.Secrets`: `isUsableKey`, `isUsableToken`, `matches`, `masked` | Kiểm khi khởi động, so với giá trị client gửi, và viết `toString` của lớp cấu hình |
@@ -220,9 +221,9 @@ Code sinh ra nằm trong `target/` nên **không commit**; mỗi lần build t�
 
 ```java
 int updated = dsl.update(PRODUCTS)
-        .set(PRODUCTS.NAME, product.name())
+        .set(PRODUCTS.NAME, product.content().name())
         .set(AuditColumns.ofUpdate(PRODUCTS, product.version(), clock)) // version + 1, updated_at, updated_by
-        .where(PRODUCTS.ID.eq(product.id()).and(PRODUCTS.VERSION.eq(product.version())))
+        .where(PRODUCTS.ID.eq(product.id().value()).and(PRODUCTS.VERSION.eq(product.version())))
         .execute();
 OptimisticLock.requireUpdated(updated, "product"); // 412 platform.precondition-failed
 ```

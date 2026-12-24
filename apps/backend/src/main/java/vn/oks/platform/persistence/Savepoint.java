@@ -19,8 +19,14 @@ public class Savepoint {
         nested.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
     }
 
-    /** Whatever the work throws comes out of here, with everything the work has written taken back. */
+    /**
+     * Whatever the work throws comes out of here, with everything the work has written taken back.
+     *
+     * @throws IllegalStateException without a transaction, before the work starts: it would be stored by itself then,
+     *     whatever became of the rest
+     */
     public void run(Runnable work) {
+        RunningTransaction.require("A savepoint");
         nested.executeWithoutResult(status -> work.run());
     }
 }
