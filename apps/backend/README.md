@@ -75,7 +75,7 @@ PostgreSQL có hai user, do `infra/postgres/init/01-roles.sql` tạo ở lần k
 
 Script đó chỉ dành cho máy dev và test. Ở production, người vận hành PostgreSQL tự tạo hai role và database (database phải do `oks_migrator` làm chủ, và mọi migration phải chạy bằng role đó): xem [runbook, Tạo role và database ở production](../../docs/runbook.md#tạo-role-và-database-ở-production).
 
-Sửa script khởi tạo hoặc muốn làm lại database từ đầu: `docker compose down -v` (xóa volume), rồi `docker compose up -d --wait`.
+Sửa script khởi tạo hoặc muốn làm lại database từ đầu: `docker compose down -v` (xóa volume), rồi `docker compose up -d --wait postgres valkey`.
 
 ```bash
 # Máy có JDK 25: ứng dụng tự khởi động docker compose (profile local, chế độ start-only)
@@ -126,7 +126,7 @@ $MVN spring-boot:run '-Dspring-boot.run.arguments=--spring.docker.compose.enable
 
 Các bước: lấy CSRF → đăng nhập (`passwordChangeRequired` là `true`) → `me` → đổi mật khẩu → `me` (`false`) → đăng xuất → `me` (`401`) → đăng nhập sai 5 lần (`401` mỗi lần) → đăng nhập đúng mật khẩu nhưng vẫn nhận `429` kèm `Retry-After`.
 
-Kịch bản **đổi mật khẩu của admin và khóa tài khoản đó 30 phút**, nên mỗi lần chạy cần database mới (`docker compose down -v`, rồi `docker compose up -d --wait`) và Valkey không còn bộ đếm của lần trước. Muốn mở khóa sớm: [runbook, mục 4](../../docs/runbook.md#4-đăng-nhập-chính-sách-khóa-tài-khoản-mở-khóa). Chạy lại trên database đã dùng thì bước đăng nhập đầu tiên `FAIL` và script gợi ý tạo lại database.
+Kịch bản **đổi mật khẩu của admin và khóa tài khoản đó 30 phút**, nên mỗi lần chạy cần database mới (`docker compose down -v`, rồi `docker compose up -d --wait postgres valkey`) và Valkey không còn bộ đếm của lần trước. Muốn mở khóa sớm: [runbook, mục 4](../../docs/runbook.md#4-đăng-nhập-chính-sách-khóa-tài-khoản-mở-khóa). Chạy lại trên database đã dùng thì bước đăng nhập đầu tiên `FAIL` và script gợi ý tạo lại database.
 
 ### Xem trace và log
 

@@ -250,7 +250,7 @@ location / {
 
 - `max-age=0`: trình duyệt hỏi lại mỗi lần, và nhận `304` khi trang chưa đổi. `s-maxage` giữ nguyên thời hạn của Next.js cho Cloudflare.
 - `always`: thiếu thì Nginx không thêm header vào `404` và `500`, mà `proxy_hide_header` đã xóa header gốc.
-- `location` nào có `add_header` riêng thì **không kế thừa** `add_header` ở cấp trên: phải chép đủ cả ba dòng.
+- `location` nào có `add_header` riêng thì **không kế thừa** `add_header` ở cấp trên. Mọi header đặt ở `server { }`, gồm cả HSTS (`Strict-Transport-Security`), phải chép lại vào `location /`, nếu không header đó mất ở mọi trang mà không có lỗi nào. `location` mới cũng vậy: chép đủ các dòng `add_header`.
 - Không hạ `expireTime` trong `next.config.ts` để thay cho việc này: trang quá hạn sẽ trả `500` khi backend ngừng, thay vì hiện bản cũ.
 - Cloudflare: đặt *Browser Cache TTL* là *Respect Existing Headers*. Theo tài liệu, giá trị lớn hơn `max-age` của mình sẽ được dùng thay cho nó, và hai lỗi trên trở lại.
 
@@ -264,7 +264,7 @@ location / {
 | `500`, `404` của đường dẫn không có route | `private, no-cache, no-store, ...` | giữ nguyên |
 | Response không có `Cache-Control` | không có | không có |
 
-Kiểm lại sau khi triển khai, qua địa chỉ khách dùng: `curl -sI https://<site>/<slug>` phải có `max-age=0`, và một file `/_next/static/` phải còn `immutable`.
+Kiểm lại sau khi triển khai, qua địa chỉ khách dùng: `curl -sI https://<site>/<slug>` phải có `max-age=0` và, khi đã bật HSTS, `Strict-Transport-Security`; một file `/_next/static/` phải còn `immutable`.
 
 ## 7. Mô hình đe dọa (tóm tắt)
 
@@ -346,6 +346,7 @@ Mỗi lần sửa còn ghi vào `identity.audit_log` cả nội dung trước v�
 **Cloudflare: chưa thử với dịch vụ thật.** Phần purge được viết theo tài liệu ([API](https://developers.cloudflare.com/api/resources/cache/methods/purge/), [hạn mức](https://developers.cloudflare.com/cache/how-to/purge-cache/), [purge theo URL](https://developers.cloudflare.com/cache/how-to/purge-cache/purge-by-single-file/), đọc ngày 24/12/2026) và chỉ được test với server giả. Khi bật lần đầu, phải kiểm:
 
 - Mở một trang hai lần để có `CF-Cache-Status: HIT`, sửa sản phẩm, đợi job xong: lần mở kế tiếp phải là `MISS` với nội dung mới. Cloudflare báo thành công cả khi không xóa được gì, nên job thành công chưa đủ để kết luận.
+- Cache Rule cho HTML dùng thời hạn trong `Cache-Control` của origin, không đặt *Edge TTL* riêng. Theo tài liệu, Edge TTL của rule được dùng thay cho `s-maxage`, nên trang thiếu dữ liệu (60 giây) hay trang `404` sẽ nằm lại Cloudflare suốt thời hạn của rule.
 - Cache Rule cho HTML không được chỉ khớp method `GET`: theo tài liệu, rule như vậy không khớp với purge. Dùng `(http.request.method eq "GET" or http.request.method eq "PURGE")` hoặc không xét method.
 - Chỉ đúng URL `https://<site>/<slug>` bị purge. Bản có query string (`?utm_source=...`, `?_rsc=...` của Next.js) là mục cache khác: Cache Rule phải bỏ qua cache cho chúng, nếu không chúng cũ tới khi hết hạn.
 - Cloudflare không phục vụ bản quá hạn. Theo [tài liệu](https://developers.cloudflare.com/cache/concepts/cache-control/) (đọc ngày 24/12/2026, **chưa thử**), `s-maxage` có cả nghĩa của `proxy-revalidate`: hết 1 giờ thì phải hỏi lại Next.js, `stale-while-revalidate` không có tác dụng, và `stale-if-error` tắt. Vì vậy khi mọi instance storefront ngừng, khách thấy lỗi ở những trang đã hết hạn tại Cloudflare. Kiểm bằng một trang ít người xem sau hơn 1 giờ: `CF-Cache-Status` phải là `EXPIRED`, `REVALIDATED` hoặc `MISS`, không phải `STALE` hay `UPDATING`.
