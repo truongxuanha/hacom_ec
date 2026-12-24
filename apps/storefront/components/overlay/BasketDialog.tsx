@@ -87,6 +87,10 @@ function Line({ line, onRemove }: { line: BasketLine; onRemove: () => void }) {
           variant="bare"
           className="mt-[5px] text-12 text-danger hover:underline"
           data-remove
+          // The focus moves on to the next of these buttons, so a held key would remove line after line.
+          onKeyDown={(event) => {
+            if (event.repeat) event.preventDefault();
+          }}
           onClick={onRemove}
         >
           Bỏ sản phẩm<span className="sr-only"> {name}</span>

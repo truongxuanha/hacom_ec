@@ -230,6 +230,27 @@ test.describe("the list of products to be quoted", () => {
     expect(await scrollTop()).toBe(place);
   });
 
+  for (const key of ["Enter", "Space"]) {
+    test(`a held ${key} removes one line only, and one more each time it is pressed`, async ({ page, api }) => {
+      api.add(slug, BARE);
+      await fill(page, "oks.basket", 6);
+      await openPage(page, `/${slug}`);
+      await basketButton(page).click();
+      const lines = basket(page).getByRole("listitem");
+      await basket(page).getByRole("button", { name: "Bỏ sản phẩm Có sẵn 0" }).focus();
+
+      for (let i = 0; i < 4; i++) await page.keyboard.down(key);
+      await page.keyboard.up(key);
+      await expect(basket(page).getByRole("button", { name: "Bỏ sản phẩm Có sẵn 1" })).toBeFocused();
+      await expect(lines).toHaveCount(5);
+
+      await page.keyboard.press(key);
+      await expect(lines).toHaveCount(4);
+      await page.keyboard.press(key);
+      await expect(lines).toHaveCount(3);
+    });
+  }
+
   test.describe("a quantity being typed is kept as it would be on leaving the field:", () => {
     const servo = (page: Page) => line(page, SERVO).getByRole("spinbutton");
     async function type(page: Page, text: string): Promise<void> {
