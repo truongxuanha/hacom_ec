@@ -288,12 +288,12 @@ export default async function SlugPage({ params }: Props) {
 
 ## Task 12: Nghiệm thu và tài liệu
 
-- [ ] **Bước 1: Chạy cả hệ thống ở máy dev:** compose, backend (`local,api,worker`), storefront bản production, dữ liệu của Task 6.
-- [ ] **Bước 2: Kiểm 10 tiêu chí** ở spec mục 11, ghi số đo thật cho từng mục. Tiêu chí 3: đăng nhập, `PUT`, rồi đo thời gian tới khi trang đổi, lặp 10 lần, ghi trung vị và lần chậm nhất.
-- [ ] **Bước 3: So giao diện.** Chụp prototype và bản mới ở 390, 768 và 1440 px với cùng một sản phẩm. Liệt kê mọi khác biệt; khác biệt ngoài spec thì sửa.
-- [ ] **Bước 4: Đo tải nhẹ** 60 giây, 50 kết nối, trộn trang đã cache và chưa cache. Expected: không có 5xx hay 429. Chỉ chạy ở máy dev.
-- [ ] **Bước 5: Tài liệu.** `technical-design.md`: mục 3 và 7.1 (ISR), 5 (module `routing`), 6.4, 11 (ngân sách), 9.2, thêm ADR-017 (`routing`) và ADR-018 (ISR), trả lời câu hỏi số 6 ở mục 18. README của backend và storefront, runbook (biến mới, header Nginx phải xóa, `/internal` không mở ra ngoài), trạng thái ở Overview mục 10.
-- [ ] **Bước 6: Tự rà toàn bộ diff**, chạy lại `$MVN verify` và mọi kiểm tra của storefront, commit `docs: product detail slice`. Báo kết quả và hỏi trước khi push.
+- [x] **Bước 1: Chạy cả hệ thống ở máy dev:** compose, backend (`local,api,worker`), storefront bản production, dữ liệu của Task 6.
+- [x] **Bước 2: Kiểm 10 tiêu chí** ở spec mục 11, ghi số đo thật cho từng mục. Tiêu chí 3: đăng nhập, `PUT`, rồi đo thời gian tới khi trang đổi, lặp 10 lần, ghi trung vị và lần chậm nhất.
+- [x] **Bước 3: So giao diện.** Chụp prototype và bản mới ở 390, 768 và 1440 px với cùng một sản phẩm. Liệt kê mọi khác biệt; khác biệt ngoài spec thì sửa.
+- [x] **Bước 4: Đo tải nhẹ** 60 giây, 50 kết nối, trộn trang đã cache và chưa cache. Expected: không có 5xx hay 429. Chỉ chạy ở máy dev.
+- [x] **Bước 5: Tài liệu.** `technical-design.md`: mục 3 và 7.1 (ISR), 5 (module `routing`), 6.4, 11 (ngân sách), 9.2, thêm ADR-017 (`routing`) và ADR-018 (ISR), trả lời câu hỏi số 6 ở mục 18. README của backend và storefront, runbook (biến mới, header Nginx phải xóa, `/internal` không mở ra ngoài), trạng thái ở Overview mục 10.
+- [x] **Bước 6: Tự rà toàn bộ diff**, chạy lại `$MVN verify` và mọi kiểm tra của storefront, commit `docs: product detail slice`. Báo kết quả và hỏi trước khi push.
 
 ---
 

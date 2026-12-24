@@ -16,6 +16,23 @@ pnpm test:production         # build, chạy bản production với API giả (k
 
 `next dev` có thể mất giới hạn 5 giây của request tới backend sau khi nạp lại code (hot reload). Khởi động lại `pnpm dev` là có lại; bản production không bị.
 
+### Chạy với backend thật
+
+Backend và storefront phải có cùng hai key, và backend phải biết địa chỉ storefront. Thiếu địa chỉ thì sửa sản phẩm xong, trang vẫn cũ tới 1 giờ.
+
+```bash
+# Ở gốc repo. Không bật otel-lgtm: Grafana cũng dùng cổng 3000
+docker compose up -d --wait postgres valkey
+
+# Trong apps/backend; hai key giống trong .env.local của storefront. $MVN: xem README backend
+$MVN spring-boot:run '-Dspring-boot.run.arguments=--spring.docker.compose.enabled=false --oks.migration.catalog-file=../../tools/seed/catalog-dev.json --OKS_STOREFRONT_ORIGINS=http://127.0.0.1:3000 --OKS_INTERNAL_KEY=<key-1> --OKS_REVALIDATE_KEY=<key-2>'
+
+# Trong apps/storefront, ở cửa sổ khác. Muốn thử cache và làm mới trang thì chạy bản production
+pnpm build && pnpm start
+```
+
+Mở `http://127.0.0.1:3000/du-lieu-mau-day-du`. Chưa có trang chủ, nên `/` trả 404. Từ lần chạy backend thứ hai, bỏ `--oks.migration.catalog-file`: nhập lại sẽ ghi đè phần đã sửa.
+
 ### Test trên trình duyệt
 
 Playwright mở bản production với API giả trong `e2e/stub-api.ts`; không cần backend hay mạng. Chromium của Playwright cần glibc nên không chạy được trong container Alpine.
@@ -60,7 +77,7 @@ pnpm check:lighthouse
 - Thử với giới hạn khác: `check:bundle 100`, `check:lighthouse --lcp 1.5 --cls 0.01`.
 - Trang đo có đủ mọi phần, đã nằm trong cache, dùng API giả. Ảnh nặng 35 KB: 9 trên 10 ảnh chính của site hiện tại không nặng hơn. Dung lượng ảnh quyết định phần lớn LCP: ảnh 14 KB (trung vị của site) cho 1,35 s, 35 KB cho 1,88 s, 90 KB cho 2,86 s.
 - **Check nên bắt buộc trên GitHub:** `storefront-check` và `storefront-browser` (có `check:bundle`). Workflow chỉ chạy khi PR sửa các đường dẫn khai trong file đó; PR khác sẽ chờ mãi một check bắt buộc không chạy, nên phải xử lý bộ lọc `paths` trước khi bật.
-- **Chưa đặt `storefront-lighthouse` làm check bắt buộc** cho tới khi có 10 đến 20 lượt chạy trên GitHub để biết số dao động bao nhiêu. Job này vẫn báo đỏ khi vượt giới hạn. Trung vị LCP là 1,88 đến 1,95 s trên máy 12 nhân, khoảng 1,97 s với 2 nhân và có lần 2,02 s (vượt giới hạn) khi CPU bị siết còn nửa nhân.
+- **Chưa đặt `storefront-lighthouse` làm check bắt buộc** cho tới khi có đủ hai điều kiện: 10 đến 20 lượt chạy trên GitHub để biết số dao động bao nhiêu, và ảnh thu nhỏ từ lát cắt `media` (dung lượng ảnh quyết định phần lớn LCP). Job này vẫn báo đỏ khi vượt giới hạn. Số đo trong CI không phải số của mọi trang: với ảnh thật từ CDN của Sapo, bốn trang đo ngày 24/12/2026 có LCP 1,97 đến 3,53 s. Trung vị LCP là 1,88 đến 1,95 s trên máy 12 nhân, khoảng 1,97 s với 2 nhân và có lần 2,02 s (vượt giới hạn) khi CPU bị siết còn nửa nhân.
 - Không chấm điểm SEO của Lighthouse, vì bản build này có `noindex`.
 
 ## Biến môi trường
@@ -117,7 +134,7 @@ Danh sách chưa lưu được mà bị tab khác ghi đè thì khách cũng đ�
 
 ## Cache
 
-Cache nằm trong bộ nhớ (tối đa 256 MB mỗi instance), không ghi ra đĩa. Khởi động lại là cache trống.
+Cache nằm trong bộ nhớ (tối đa 256 MB mỗi instance), không ghi ra đĩa. Khởi động lại là cache trống. Cả tiến trình dùng nhiều hơn số đó: lên tới 1,1 GB khi đo tải, xem [runbook, mục 12](../../docs/runbook.md#12-storefront).
 
 - **Quá 1 giờ:** khách nhận trang cũ ngay, Next.js làm mới ở phía sau. Backend lỗi hoặc treo quá 5 giây thì giữ trang cũ.
 - **Không lấy được sản phẩm liên quan:** trang vẫn hiện, thiếu khối đó, và chỉ được giữ 1 phút thay vì 1 giờ.

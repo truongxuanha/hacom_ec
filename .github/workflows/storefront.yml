@@ -117,8 +117,9 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-  # The speed of the product page. Not to be required yet: the numbers depend on the machine, and how much they spread on
-  # these runners is not known (README of the storefront).
+  # The speed of the product page. Not to be required before both of these are there (README of the storefront): 10 to 20
+  # runs on these runners, because the numbers depend on the machine and their spread here is not known; and the
+  # thumbnails of the media slice, because the weight of the pictures decides most of the LCP.
   lighthouse:
     name: storefront-lighthouse
     runs-on: ubuntu-latest

@@ -12,8 +12,8 @@ Profile còn lại: môi trường `local` (máy dev) và `prod`; `aot-training`
 
 Tài liệu liên quan:
 - Thiết kế và các quyết định kiến trúc (ADR): [docs/technical-design.md](../../docs/technical-design.md).
-- Vận hành (thứ tự deploy, biến môi trường theo vai trò, Valkey, proxy, mô hình đe dọa, CI, câu hỏi còn mở): [docs/runbook.md](../../docs/runbook.md).
-- Spec và plan của nền móng này: [spec](../../docs/superpowers/specs/2026-12-19-backend-foundation-design.md), [plan](../../docs/superpowers/plans/2026-12-19-backend-foundation.md).
+- Vận hành (thứ tự deploy, biến môi trường theo vai trò, Valkey, proxy, mô hình đe dọa, CI, các quyết định của chủ dự án): [docs/runbook.md](../../docs/runbook.md).
+- Spec: [nền móng backend](../../docs/superpowers/specs/2026-12-19-backend-foundation-design.md), [lát cắt trang sản phẩm](../../docs/superpowers/specs/2026-12-24-product-detail-slice-design.md).
 
 ## Lệnh build
 
@@ -412,7 +412,7 @@ Module `identity` là module mẫu (hexagonal) và cũng là nơi có đăng nh�
 
 - **Đăng nhập** đổi id session và token CSRF (chống session fixation); câu trả lời đã mang cookie `XSRF-TOKEN` mới. **Đổi mật khẩu** cũng cấp id session và token CSRF mới cho session hiện tại, nên bản sao cookie ở nơi khác hết hiệu lực.
 - **Cờ `passwordChangeRequired`:** admin tạo từ biến môi trường phải đổi mật khẩu ở lần đăng nhập đầu. Cho tới lúc đổi, mọi API admin trả `403 identity.password-change-required`, trừ `me`, `password` và `logout`.
-- **Mật khẩu:** Argon2id (tham số tối thiểu của OWASP: 19 MiB, 2 vòng, 1 luồng; tham số nằm trong từng hash nên đổi được về sau), chuẩn hóa NFC. Mới: 8 đến 256 ký tự (quyết định của chủ dự án 22/12/2026), không trùng email hay phần trước `@`, khác mật khẩu hiện tại. Chi tiết và các câu hỏi còn mở: [runbook, mục 4](../../docs/runbook.md#4-đăng-nhập-chính-sách-khóa-tài-khoản-mở-khóa).
+- **Mật khẩu:** Argon2id (tham số tối thiểu của OWASP: 19 MiB, 2 vòng, 1 luồng; tham số nằm trong từng hash nên đổi được về sau), chuẩn hóa NFC. Mới: 8 đến 256 ký tự (quyết định của chủ dự án 22/12/2026), không trùng email hay phần trước `@`, khác mật khẩu hiện tại. Chi tiết: [runbook, mục 4](../../docs/runbook.md#4-đăng-nhập-chính-sách-khóa-tài-khoản-mở-khóa).
 - **Email** lưu dạng chữ thường, đã bỏ khoảng trắng hai đầu; `"  Admin@Example.com "` và `admin@example.com` là một tài khoản ở đăng nhập, ở tạo admin đầu tiên và ở bộ đếm lần sai.
 - **Khóa đăng nhập sai:** 5 lần cho cùng một email từ cùng một IP, hoặc 10 lần cho cùng một email từ mọi nơi (quyết định của chủ dự án 22/12/2026; hai IP, mỗi nơi sai 5 lần, là đủ để khóa), trong 30 phút kể từ lần sai đầu (`oks.identity.login.*`); quá hạn mức thì cả lần nhập đúng mật khẩu cũng nhận `429`. Bộ đếm nằm trên Valkey (`oks:login:fail:*`), đếm nguyên tử bằng một script Lua, nên các request đến cùng lúc không vượt được hạn mức.
 - **Phân quyền:** vai trò tạo sẵn bằng migration (`ADMINISTRATOR`, `PRODUCT_MANAGER`, `CONTENT_EDITOR`, `CONTENT_APPROVER`, `SALES`; tên là `RoleCode`), quyền dạng `<module>:<hành-động>` (`identity:manage`, `catalog:read`, `catalog:write`, `content:write`, `content:publish`, `quotation:manage`). `ADMINISTRATOR` có mọi quyền; quyền của các vai trò còn lại được chốt cùng module sở hữu quyền. Quyền được nạp vào session **lúc đăng nhập**: đổi vai trò của ai thì phải hủy session của người đó (`SessionRevoker.revokeAllExcept(user, null)`); việc này thuộc task quản lý người dùng. Thêm vai trò mới: deploy code biết vai trò đó trước khi gán cho ai.
@@ -588,9 +588,11 @@ pnpm -F @oks/api-client check
 
 ## Cấu trúc module
 
+Đã có code: `catalog`, `routing`, `identity`, `delivery`, `migration`, `shared`, `platform`. Các module còn lại mới có `package-info.java`.
+
 | Package | Trách nhiệm |
 |---|---|
-| `catalog` | Sản phẩm, biến thể, danh mục, thương hiệu, thuộc tính, read model cho storefront |
+| `catalog` | Sản phẩm, biến thể, danh mục, thương hiệu, làm sạch HTML mô tả, read model `product_page_view` cho storefront |
 | `content` | Bài viết, trang tĩnh, banner, nhóm trang chủ |
 | `quotation` | Yêu cầu báo giá (RFQ) |
 | `search` | `SearchPort`, Meilisearch, fallback PostgreSQL |
@@ -599,7 +601,7 @@ pnpm -F @oks/api-client check
 | `identity` | Tài khoản admin, phân quyền, bảo mật web, audit log |
 | `notification` | Email, Zalo OA, Telegram |
 | `delivery` | Revalidate Next.js, warm-up, purge Cloudflare |
-| `migration` | Import Sapo, mapping, redirect |
+| `migration` | Nhập danh mục và sản phẩm từ file JSON; sau này đọc export của Sapo và redirect cũ |
 | `shared` | Kiểu dùng chung (vai trò runtime, lỗi, phân trang, tiền, quy tắc chữ nhập vào, hợp đồng web), không chứa nghiệp vụ và không phụ thuộc Spring |
 | `platform` | Hạ tầng kỹ thuật dùng chung (cấu hình Flyway và jOOQ, helper ghi dữ liệu, gọi HTTP ra ngoài, khóa bí mật, lỗi HTTP, bảo mật công khai, chống gửi trùng, quan sát hệ thống), không chứa nghiệp vụ |
 
@@ -788,7 +790,7 @@ docker run --rm -e SPRING_PROFILES_ACTIVE=prod,migrate \
 
 ## CI
 
-Hai workflow GitHub Actions ở `.github/workflows/` (chi tiết, tên check và cài đặt repo: [runbook, mục 10](../../docs/runbook.md#10-ci-và-cài-đặt-github)):
+Hai workflow GitHub Actions của backend và client ở `.github/workflows/` (chi tiết, tên check và cài đặt repo: [runbook, mục 10](../../docs/runbook.md#10-ci-và-cài-đặt-github)):
 
 | Workflow | Làm gì |
 |---|---|
@@ -803,9 +805,9 @@ Hai workflow GitHub Actions ở `.github/workflows/` (chi tiết, tên check và
 - Chạy lại ở máy mình đúng như CI: `$MVN -B verify` rồi `docker build -t oks-backend .` (mục Image); `pnpm -F @oks/api-client check` và `pnpm -F @oks/api-client test` cho client.
 - Chưa kiểm được ở máy dev (chỉ chạy được trên GitHub): bộ lọc `paths:`, cache `gha`, upload/download artifact, đăng nhập và đẩy lên `ghcr.io`, Dependabot.
 
-## Quyết định còn mở
+## Quyết định của chủ dự án
 
-Hiện không còn câu hỏi nào mở. Các quyết định đã chốt, giá trị hiện tại và cách đổi: [runbook, mục 11](../../docs/runbook.md#11-quyết-định-còn-mở-chờ-chủ-dự-án).
+Hiện không còn câu hỏi nào mở. Các quyết định đã chốt, giá trị hiện tại và cách đổi: [runbook, mục 11](../../docs/runbook.md#11-quyết-định-của-chủ-dự-án).
 
 Chủ dự án đã quyết ngày 22/12/2026: mật khẩu tối thiểu 8 ký tự; khóa đăng nhập sau 10 lần sai trong 30 phút (5 lần theo cặp email + IP); ghi audit cả lần đăng nhập bị chặn và lần có địa chỉ sai định dạng. Cùng ngày, chủ dự án chọn cách xử lý lỗ hổng của base image: `apt-get upgrade` ở stage chạy của image và ngoại lệ có hạn (đến 05/01/2027) cho `/usr/bin/pebble` ở cổng Trivy (mục CI).
 
