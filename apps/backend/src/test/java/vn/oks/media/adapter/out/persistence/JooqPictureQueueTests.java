@@ -12,6 +12,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -437,6 +438,77 @@ class JooqPictureQueueTests {
         assertThatThrownBy(() -> queue.ready(List.of(A))).isInstanceOf(IllegalTransactionStateException.class);
     }
 
+    /** The one that has been ready longest comes first, not the one that was registered first. */
+    @Test
+    void readyPicturesAreAnnouncedOldestFirstAndThenForgotten() {
+        register(A, B, C);
+        ClaimedSource first = claimed();
+        ClaimedSource second = claimed();
+        queue.finish(second, asset('a'));
+        clock.advance(Duration.ofSeconds(1));
+        queue.finish(first, asset('b'));
+
+        tx.executeWithoutResult(status -> {
+            assertThat(queue.unannounced(10))
+                    .containsExactly(Map.entry(second.id(), second.url()), Map.entry(first.id(), first.url()));
+            assertThat(queue.unannounced(1)).containsOnlyKeys(second.id());
+            queue.announced(List.of(second.id()));
+        });
+
+        assertThat(unannounced()).containsOnlyKeys(first.id());
+        tx.executeWithoutResult(status -> queue.announced(List.of()));
+        assertThat(unannounced()).hasSize(1);
+    }
+
+    @Test
+    void whoeverAnnouncesAtTheSameTimeWaitsAndFindsNothingLeft() throws Exception {
+        register(A);
+        queue.finish(claimed(), asset('a'));
+
+        whileUncommitted(
+                () -> queue.announced(queue.unannounced(10).keySet()),
+                () -> assertThat(queue.unannounced(10)).isEmpty());
+    }
+
+    /** Building a page holds products and then pictures; a listener asks for products. */
+    @Test
+    void announcingLocksNoPicture() {
+        register(A);
+        queue.finish(claimed(), asset('a'));
+
+        tx.executeWithoutResult(status -> {
+            queue.announced(queue.unannounced(10).keySet());
+
+            assertThat(elsewhere(() ->
+                            dsl.selectFrom(SOURCES).forUpdate().skipLocked().fetch()))
+                    .hasSize(1);
+        });
+    }
+
+    @Test
+    void aPictureIsDueUntilSomebodyHasItOrItHasToWait() {
+        assertThat(queue.anyDue()).isFalse();
+        register(A);
+        assertThat(queue.anyDue()).isTrue();
+
+        ClaimedSource claimed = claimed();
+        assertThat(queue.anyDue()).isFalse();
+
+        queue.retryLater(claimed, "No answer");
+        assertThat(queue.anyDue()).isFalse();
+        clock.advance(Duration.ofMinutes(1));
+        assertThat(queue.anyDue()).isTrue();
+
+        queue.reject(claimed(), "Not a picture");
+        assertThat(queue.anyDue()).isFalse();
+    }
+
+    @Test
+    void announcingNeedsATransaction() {
+        assertThatThrownBy(() -> queue.unannounced(1)).isInstanceOf(IllegalTransactionStateException.class);
+        assertThatThrownBy(() -> queue.announced(List.of())).isInstanceOf(IllegalTransactionStateException.class);
+    }
+
     /** It would hold on to every row it has changed. */
     @Test
     void resettingRefusesATransaction() {
@@ -486,6 +558,12 @@ class JooqPictureQueueTests {
         Map<String, Asset> ready = tx.execute(status -> queue.ready(List.of(urls)));
         assertThat(ready).isNotNull();
         return ready;
+    }
+
+    private Map<UUID, String> unannounced() {
+        Map<UUID, String> unannounced = tx.execute(status -> queue.unannounced(10));
+        assertThat(unannounced).isNotNull();
+        return unannounced;
     }
 
     private ClaimedSource claimed() {

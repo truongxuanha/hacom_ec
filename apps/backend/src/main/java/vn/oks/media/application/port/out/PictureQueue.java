@@ -4,6 +4,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import vn.oks.media.application.ClaimedSource;
 import vn.oks.media.application.SourceProblem;
 import vn.oks.media.domain.Asset;
@@ -58,6 +59,19 @@ public interface PictureQueue {
 
     /** Whether any picture is claimed. Ask when your own is done; then it is somebody else's. */
     boolean othersAreWorking();
+
+    /** Whether a picture is waiting to be claimed, even if {@link #claim} has to refuse it because two are being worked on. */
+    boolean anyDue();
+
+    /**
+     * The pictures that became ready and were not announced yet, address by id, oldest first. Needs the transaction of the
+     * caller. Whoever else asks waits until it ends, so that nobody announces the same picture. Locks no picture: the
+     * listeners lock products, and building a page takes these two locks in the other order.
+     */
+    Map<UUID, String> unannounced(int limit);
+
+    /** Forgets that these are to be announced. Needs the transaction {@link #unannounced} was called in. */
+    void announced(Collection<UUID> sourceIds);
 
     /**
      * Makes every rejected picture due again, as if it was new. Not to be called in a transaction: it changes one at a time.

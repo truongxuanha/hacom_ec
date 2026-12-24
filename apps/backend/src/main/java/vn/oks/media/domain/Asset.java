@@ -6,7 +6,7 @@ import org.jmolecules.ddd.annotation.ValueObject;
 /**
  * A picture in our storage.
  *
- * @param width of the original, in pixels, the right way up; so is the height
+ * @param width of the widest AVIF file, in pixels, the right way up; so is the height. That is the original's, up to 1280
  * @param widths of the AVIF files, narrowest first
  * @param fallbackWidth of the one JPEG file
  */

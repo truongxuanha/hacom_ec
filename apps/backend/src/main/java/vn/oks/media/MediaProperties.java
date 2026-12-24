@@ -21,6 +21,8 @@ import vn.oks.platform.security.Secrets;
  * @param fetchTimeout for one address a picture is taken from, with every redirect and the file itself
  * @param renderTimeout for one size of a picture
  * @param storageTimeout for storing one file, with every attempt it takes
+ * @param retryRejected whether every worker that starts puts the rejected pictures back into the queue, once. An object,
+ *     because deployment tools pass a variable that is not set as an empty one, which is none of the values of a primitive
  */
 @ConfigurationProperties("oks.media")
 public record MediaProperties(
@@ -31,7 +33,8 @@ public record MediaProperties(
         @DefaultValue("2s") Duration connectTimeout,
         @DefaultValue("30s") Duration fetchTimeout,
         @DefaultValue("20s") Duration renderTimeout,
-        @DefaultValue("10s") Duration storageTimeout) {
+        @DefaultValue("10s") Duration storageTimeout,
+        @DefaultValue("false") Boolean retryRejected) {
 
     /**
      * An object storage that speaks the S3 protocol.
@@ -73,6 +76,6 @@ public record MediaProperties(
                 + allowedHosts.size()
                 + ", storage=" + storage + ", imgproxy=" + imgproxy + ", connectTimeout=" + connectTimeout
                 + ", fetchTimeout=" + fetchTimeout + ", renderTimeout=" + renderTimeout + ", storageTimeout="
-                + storageTimeout + "]";
+                + storageTimeout + ", retryRejected=" + retryRejected + "]";
     }
 }

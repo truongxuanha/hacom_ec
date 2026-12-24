@@ -145,6 +145,8 @@ oks:
       # http(s)://host[:port], on the internal network. The secret is IMGPROXY_SECRET there. 32 characters or more.
       url: ${OKS_MEDIA_IMGPROXY_URL:}
       secret: ${OKS_MEDIA_IMGPROXY_SECRET:}
+    # true: a worker that starts puts the pictures that were rejected back into the queue, once. For after their cause is gone.
+    retry-rejected: ${OKS_RETRY_PICTURES:false}
   migration:
     # Catalogue file the worker imports each time it starts (README, "Nhập danh mục và sản phẩm từ file"). Empty means none.
     catalog-file: ${OKS_CATALOG_FILE:}

@@ -112,9 +112,7 @@ class JooqPictureQueue implements PictureQueue {
             return Optional.empty();
         }
         return dsl.selectFrom(SOURCES)
-                .where(hasStatus(SourceStatus.PENDING))
-                .and(SOURCES.NEXT_ATTEMPT_AT.le(now))
-                .and(DSL.not(isLeased(now)))
+                .where(isDue(now))
                 .orderBy(SOURCES.NEXT_ATTEMPT_AT, SOURCES.ID)
                 .limit(1)
                 .forNoKeyUpdate()
@@ -179,6 +177,32 @@ class JooqPictureQueue implements PictureQueue {
     @Override
     public boolean othersAreWorking() {
         return dsl.fetchExists(SOURCES, isLeased(Utc.now(clock)));
+    }
+
+    @Override
+    public boolean anyDue() {
+        return dsl.fetchExists(SOURCES, isDue(Utc.now(clock)));
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Map<UUID, String> unannounced(int limit) {
+        // In a statement of its own: the next one sees what the one before us has deleted.
+        AdvisoryLock.MEDIA_ANNOUNCE.acquire(dsl);
+        // A picture that is ready does not change any more, so that is when it became ready.
+        return dsl.select(UNANNOUNCED.SOURCE_ID, SOURCES.URL)
+                .from(UNANNOUNCED)
+                .join(SOURCES)
+                .on(SOURCES.ID.eq(UNANNOUNCED.SOURCE_ID))
+                .orderBy(SOURCES.UPDATED_AT, UNANNOUNCED.SOURCE_ID)
+                .limit(limit)
+                .fetchMap(UNANNOUNCED.SOURCE_ID, SOURCES.URL);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void announced(Collection<UUID> sourceIds) {
+        dsl.deleteFrom(UNANNOUNCED).where(UNANNOUNCED.SOURCE_ID.in(sourceIds)).execute();
     }
 
     /**
@@ -274,6 +298,12 @@ class JooqPictureQueue implements PictureQueue {
     private static Condition hasStatus(SourceStatus status) {
         // In the text of the statement, so that PostgreSQL sees that the index of the pending ones fits.
         return SOURCES.STATUS.eq(DSL.inline(status.name()));
+    }
+
+    private static Condition isDue(OffsetDateTime now) {
+        return hasStatus(SourceStatus.PENDING)
+                .and(SOURCES.NEXT_ATTEMPT_AT.le(now))
+                .and(DSL.not(isLeased(now)));
     }
 
     /** Whether a worker has it: false also for one that nobody ever had. */

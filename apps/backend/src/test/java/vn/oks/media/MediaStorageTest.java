@@ -5,6 +5,7 @@ import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.annotation.AliasFor;
 import org.springframework.modulith.test.ApplicationModuleTest;
 import org.springframework.modulith.test.ApplicationModuleTest.BootstrapMode;
 import org.springframework.test.context.ActiveProfiles;
@@ -19,7 +20,12 @@ import vn.oks.TestcontainersConfiguration;
 @Target(ElementType.TYPE)
 // Platform is named for the clock, which the module uses through a type of the JDK.
 @ApplicationModuleTest(mode = BootstrapMode.DIRECT_DEPENDENCIES, extraIncludes = "platform")
-@ActiveProfiles("api")
+@ActiveProfiles
 @TestPropertySource(properties = "oks.media.public-base-url=https://pictures.example/shop")
 @Import({TestcontainersConfiguration.class, SettableClock.class, MediaTestData.class})
-public @interface MediaStorageTest {}
+public @interface MediaStorageTest {
+
+    /** What only a worker does is not there in the api. No job server runs in either. */
+    @AliasFor(annotation = ActiveProfiles.class, attribute = "profiles")
+    String[] roles() default "api";
+}
