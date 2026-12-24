@@ -9,7 +9,7 @@ public interface PictureLibrary {
 
     /**
      * Records addresses not seen before, to be fetched later, and answers with the pictures that are ready, by source address.
-     * An address without an answer is to be shown as it is.
+     * An address without an answer is to be shown as it is. One of more than 2,000 bytes is not recorded and never has one.
      * <p>
      * Takes part in the caller's transaction, which must be there. None of these pictures becomes ready before it ends: whoever
      * hears afterwards that one is ready finds what the caller has stored.

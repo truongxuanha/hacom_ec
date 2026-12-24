@@ -11,7 +11,6 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -96,7 +95,7 @@ class JooqPictureQueueTests {
         assertThat(first.attempts()).isOne();
         assertThat(queue.claim()).isEmpty();
 
-        queue.finish(first.id(), asset('a'));
+        queue.finish(first, asset('a'));
         assertThat(claimed().url()).isNotIn(first.url(), second.url());
     }
 
@@ -143,7 +142,7 @@ class JooqPictureQueueTests {
 
         ClaimedSource claimed = claimed();
         assertThat(claimed.attempts()).isEqualTo(attempts);
-        queue.retryLater(claimed.id(), "No answer");
+        queue.retryLater(claimed, "No answer");
 
         assertThat(source(A).getStatus()).isEqualTo("PENDING");
         assertThat(source(A).getReason()).isEqualTo("No answer");
@@ -160,7 +159,7 @@ class JooqPictureQueueTests {
         ClaimedSource claimed = claimed();
         Asset asset = asset('a');
 
-        queue.finish(claimed.id(), asset);
+        queue.finish(claimed, asset);
 
         String other = claimed.url().equals(A) ? B : A;
         assertThat(ready(A, B, C)).isEqualTo(Map.of(claimed.url(), asset));
@@ -176,27 +175,103 @@ class JooqPictureQueueTests {
     @Test
     void aReadyPictureStaysAsItIs() {
         register(A);
-        UUID id = claimed().id();
-        queue.finish(id, asset('a'));
+        ClaimedSource claim = claimed();
+        queue.finish(claim, asset('a'));
         dsl.deleteFrom(UNANNOUNCED).execute();
         SourcesRecord before = source(A);
         clock.advance(Duration.ofMinutes(1));
 
-        queue.finish(id, asset('b'));
-        queue.reject(id, "Too late");
-        queue.retryLater(id, "Too late");
+        queue.finish(claim, asset('b'));
+        queue.reject(claim, "Too late");
+        queue.retryLater(claim, "Too late");
 
         assertThat(source(A)).isEqualTo(before);
         assertThat(data.count("assets")).isOne();
         assertThat(data.count("unannounced")).isZero();
     }
 
+    /** Its lease has run out and somebody else is at it: that lease stays, and so does the number of fetches at once. */
+    @Test
+    void aLateWorkerCannotEndTheLeaseOfAnother() {
+        register(A);
+        ClaimedSource late = claimed();
+        clock.advance(LEASE);
+        ClaimedSource current = claimed();
+        SourcesRecord before = source(A);
+        clock.advance(Duration.ofMinutes(1));
+
+        queue.retryLater(late, "Too late");
+        queue.reject(late, "Too late");
+
+        assertThat(source(A)).isEqualTo(before);
+        assertThat(queue.othersAreWorking()).isTrue();
+
+        queue.reject(current, "Not a picture");
+        assertThat(source(A).getStatus()).isEqualTo("REJECTED");
+    }
+
+    /** Nobody has taken over, so what the worker says is the latest there is. */
+    @Test
+    void aLateWorkerIsHeardWhileThePictureIsStillItsOwn() {
+        register(A);
+        ClaimedSource late = claimed();
+        clock.advance(LEASE.multipliedBy(2));
+
+        queue.retryLater(late, "No answer");
+
+        assertThat(source(A).getReason()).isEqualTo("No answer");
+        assertThat(queue.claim()).isEmpty();
+    }
+
+    @Test
+    void aLateWorkerThatHasThePictureFinishesIt() {
+        register(A);
+        ClaimedSource late = claimed();
+        clock.advance(LEASE);
+        ClaimedSource current = claimed();
+
+        queue.finish(late, asset('a'));
+        queue.reject(current, "Not a picture");
+
+        assertThat(ready(A)).isEqualTo(Map.of(A, asset('a')));
+        assertThat(data.count("unannounced")).isOne();
+    }
+
+    /** Having the picture proves the rejection wrong. */
+    @Test
+    void aPictureRejectedInTheMeantimeIsReadyOnceSomebodyHasIt() {
+        register(A);
+        ClaimedSource late = claimed();
+        clock.advance(LEASE);
+        queue.reject(claimed(), "Status 404");
+
+        queue.finish(late, asset('a'));
+
+        assertThat(ready(A)).isEqualTo(Map.of(A, asset('a')));
+        assertThat(source(A).getReason()).isNull();
+        assertThat(queue.problems()).isEmpty();
+        assertThat(data.count("unannounced")).isOne();
+    }
+
+    /** The unique index has no room for it, and would fail everything the caller does. */
+    @Test
+    void anAddressThatIsTooLongIsLeftOut() {
+        String vietnamese = "https://source.example/" + "ế".repeat(1900);
+        String longest = "https://source.example/" + "a".repeat(2000 - 23);
+
+        assertThat(register(A, vietnamese, longest, longest + "a")).containsExactlyInAnyOrder(A, longest);
+        assertThat(register(vietnamese)).isEmpty();
+
+        assertThat(data.count("sources")).isEqualTo(2);
+        assertThat(ready(A, vietnamese)).isEmpty();
+    }
+
     @Test
     void theSameContentFromTwoAddressesIsStoredOnce() {
         register(A, B);
 
-        queue.finish(claimed().id(), asset('a'));
-        queue.finish(claimed().id(), asset('a'));
+        queue.finish(claimed(), asset('a'));
+        queue.finish(claimed(), asset('a'));
 
         assertThat(data.count("assets")).isOne();
         assertThat(data.count("unannounced")).isEqualTo(2);
@@ -207,9 +282,9 @@ class JooqPictureQueueTests {
     void aRejectedPictureIsNotTriedAgainUntilItIsReset() {
         register(A, B);
         ClaimedSource rejected = claimed();
-        queue.reject(rejected.id(), "Not a picture");
+        queue.reject(rejected, "Not a picture");
         ClaimedSource ready = claimed();
-        queue.finish(ready.id(), asset('a'));
+        queue.finish(ready, asset('a'));
 
         clock.advance(Duration.ofDays(30));
         assertThat(queue.claim()).isEmpty();
@@ -232,12 +307,12 @@ class JooqPictureQueueTests {
         clock.advance(Duration.ofHours(6));
         ClaimedSource third = claimed();
         assertThat(queue.problems()).isEmpty();
-        queue.retryLater(third.id(), "Status 503");
+        queue.retryLater(third, "Status 503");
         SourceProblem failing = new SourceProblem(B, false, 3, "Status 503");
         assertThat(queue.problems()).containsExactly(failing);
 
         register(A);
-        queue.reject(claimed().id(), "Not a picture");
+        queue.reject(claimed(), "Not a picture");
         assertThat(queue.problems()).containsExactly(new SourceProblem(A, true, 1, "Not a picture"), failing);
     }
 
@@ -260,9 +335,9 @@ class JooqPictureQueueTests {
     @Test
     void aPictureBecomesReadyOnlyAfterThePageThatSawItPending() throws Exception {
         register(A);
-        UUID id = claimed().id();
+        ClaimedSource claim = claimed();
 
-        whileUncommitted(() -> assertThat(queue.ready(List.of(A))).isEmpty(), () -> queue.finish(id, asset('a')));
+        whileUncommitted(() -> assertThat(queue.ready(List.of(A))).isEmpty(), () -> queue.finish(claim, asset('a')));
 
         assertThat(ready(A)).containsKey(A);
     }
@@ -271,10 +346,10 @@ class JooqPictureQueueTests {
     @Test
     void aPageThatWaitsForAPictureGetsIt() throws Exception {
         register(A);
-        UUID id = claimed().id();
+        ClaimedSource claim = claimed();
         AtomicReference<Map<String, Asset>> seen = new AtomicReference<>();
 
-        whileUncommitted(() -> queue.finish(id, asset('a')), () -> seen.set(queue.ready(List.of(A))));
+        whileUncommitted(() -> queue.finish(claim, asset('a')), () -> seen.set(queue.ready(List.of(A))));
 
         assertThat(seen.get()).isEqualTo(Map.of(A, asset('a')));
     }
@@ -303,7 +378,7 @@ class JooqPictureQueueTests {
     private void failTimes(int times) {
         for (int i = 0; i < times; i++) {
             clock.advance(Duration.ofHours(6));
-            queue.retryLater(claimed().id(), "Status 503");
+            queue.retryLater(claimed(), "Status 503");
         }
     }
 

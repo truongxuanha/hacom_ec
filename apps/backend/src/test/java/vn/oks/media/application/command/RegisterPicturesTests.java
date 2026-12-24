@@ -97,11 +97,20 @@ class RegisterPicturesTests {
         assertThat(data.jobs()).isZero();
     }
 
+    /** Nothing would come of the job. */
+    @Test
+    void anAddressThatIsTooLongIsShownAsItIs() {
+        assertThat(pictures("https://source.example/" + "ế".repeat(1900))).isEmpty();
+
+        assertThat(data.count("sources")).isZero();
+        assertThat(data.jobs()).isZero();
+    }
+
     @Test
     void readyPicturesComeWithTheirAddresses() {
         pictures(ONE);
         Asset asset = MediaTestData.asset('a');
-        queue.finish(queue.claim().orElseThrow().id(), asset);
+        queue.finish(queue.claim().orElseThrow(), asset);
 
         String directory = "https://pictures.example/shop/i/" + asset.hash() + "/";
         assertThat(pictures(ONE, TWO))
@@ -119,7 +128,7 @@ class RegisterPicturesTests {
     @Test
     void withoutAnAddressOfOurOwnPicturesAreRecordedAndNotUsed() {
         pictures(ONE);
-        queue.finish(queue.claim().orElseThrow().id(), MediaTestData.asset('a'));
+        queue.finish(queue.claim().orElseThrow(), MediaTestData.asset('a'));
         PictureLibrary unconfigured =
                 new RegisterPictures(queue, jobs, new PictureAddresses(new MediaProperties(""), new MockEnvironment()));
 
@@ -140,7 +149,7 @@ class RegisterPicturesTests {
     void aRejectedPictureIsAProblem() {
         pictures(ONE);
         ClaimedSource claimed = queue.claim().orElseThrow();
-        queue.reject(claimed.id(), "Not a picture");
+        queue.reject(claimed, "Not a picture");
 
         assertThat(library.problems()).containsExactly(new Problem(ONE, true, 1, "Not a picture"));
     }

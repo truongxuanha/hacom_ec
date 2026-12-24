@@ -1,5 +1,6 @@
 package vn.oks.media.adapter.out.persistence;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static vn.oks.jooq.media.Tables.ASSETS;
 import static vn.oks.jooq.media.Tables.SOURCES;
 import static vn.oks.jooq.media.Tables.UNANNOUNCED;
@@ -40,6 +41,9 @@ class JooqPictureQueue implements PictureQueue {
 
     private static final Duration LONGEST_WAIT = Duration.ofHours(6);
 
+    /** The index on the addresses takes entries of about 2,700 bytes at most, and fails the statement for a longer one. */
+    private static final int MAX_URL_BYTES = 2000;
+
     /** So many failures are no longer a passing one. */
     private static final int FAILURES_OF_A_PROBLEM = 3;
 
@@ -57,17 +61,18 @@ class JooqPictureQueue implements PictureQueue {
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public List<String> register(Collection<String> sourceUrls) {
-        if (sourceUrls.isEmpty()) {
-            return List.of();
-        }
         OffsetDateTime now = Utc.now(clock);
         // In the same order everywhere: two that add the same addresses wait for each other instead of ending in a
         // deadlock.
         List<SourcesRecord> rows = sourceUrls.stream()
+                .filter(url -> url.getBytes(UTF_8).length <= MAX_URL_BYTES)
                 .distinct()
                 .sorted()
                 .map(url -> newSource(url, now))
                 .toList();
+        if (rows.isEmpty()) {
+            return List.of();
+        }
         return dsl.insertInto(SOURCES)
                 .set(rows)
                 .onConflict(SOURCES.URL)
@@ -125,8 +130,8 @@ class JooqPictureQueue implements PictureQueue {
 
     @Override
     @Transactional
-    public void finish(UUID sourceId, Asset asset) {
-        SourcesRecord source = lock(sourceId);
+    public void finish(ClaimedSource claimed, Asset asset) {
+        SourcesRecord source = lock(claimed.id());
         if (source.getStatus().equals(SourceStatus.READY.name())) {
             return;
         }
@@ -145,14 +150,14 @@ class JooqPictureQueue implements PictureQueue {
         source.setAssetHash(asset.hash().value());
         source.setReason(null);
         release(source, now);
-        dsl.insertInto(UNANNOUNCED).set(UNANNOUNCED.SOURCE_ID, sourceId).execute();
+        dsl.insertInto(UNANNOUNCED).set(UNANNOUNCED.SOURCE_ID, claimed.id()).execute();
     }
 
     @Override
     @Transactional
-    public void reject(UUID sourceId, String reason) {
-        SourcesRecord source = lock(sourceId);
-        if (source.getStatus().equals(SourceStatus.PENDING.name())) {
+    public void reject(ClaimedSource claimed, String reason) {
+        SourcesRecord source = lock(claimed.id());
+        if (isStillOf(claimed, source)) {
             source.setStatus(SourceStatus.REJECTED.name());
             source.setReason(reason);
             release(source, Utc.now(clock));
@@ -161,9 +166,9 @@ class JooqPictureQueue implements PictureQueue {
 
     @Override
     @Transactional
-    public void retryLater(UUID sourceId, String reason) {
-        SourcesRecord source = lock(sourceId);
-        if (source.getStatus().equals(SourceStatus.PENDING.name())) {
+    public void retryLater(ClaimedSource claimed, String reason) {
+        SourcesRecord source = lock(claimed.id());
+        if (isStillOf(claimed, source)) {
             OffsetDateTime now = Utc.now(clock);
             source.setNextAttemptAt(now.plus(waitAfter(source.getAttempts())));
             source.setReason(reason);
@@ -238,6 +243,11 @@ class JooqPictureQueue implements PictureQueue {
                 .where(SOURCES.ID.eq(sourceId))
                 .forNoKeyUpdate()
                 .fetchSingle();
+    }
+
+    /** Every claim counts one attempt more, so another number means that somebody else has taken the picture since. */
+    private static boolean isStillOf(ClaimedSource claimed, SourcesRecord source) {
+        return source.getStatus().equals(SourceStatus.PENDING.name()) && source.getAttempts() == claimed.attempts();
     }
 
     private static void release(SourcesRecord source, OffsetDateTime now) {
