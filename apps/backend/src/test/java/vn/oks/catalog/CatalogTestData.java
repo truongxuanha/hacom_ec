@@ -71,13 +71,16 @@ public class CatalogTestData {
         return product;
     }
 
-    /** With its page and its slug, as the use cases leave a product behind. */
+    /** With its page and its slug, as the use cases leave a product behind, and with the locks in the same order. */
     public Product complete(ContentBuilder content) {
-        Product product = shown(content);
+        Product product = Product.create(ProductId.newId(), null, content.build());
+        taxonomy.lockAgainstChanges();
         slugs.assign(
                 new EntityRef(EntityType.PRODUCT, product.id().value()),
                 product.content().slug(),
                 product.published());
+        products.insert(product);
+        rebuild(product);
         return product;
     }
 

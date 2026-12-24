@@ -160,7 +160,7 @@ Quy tắc:
 
 Lần `PUT` thành công ghi audit log, cập nhật slug, read model và tạo job làm mới, tất cả trong một transaction.
 
-**Mô tả HTML** được làm sạch ở server mỗi lần ghi, bằng jsoup với danh sách thẻ được phép: đoạn văn, tiêu đề `h2`–`h4`, danh sách, bảng, `strong`, `em`, `br`, link `http(s)`/`mailto`/`tel`, ảnh `https`. Bỏ mọi `style`, `class`, script, iframe và thẻ của Word. `h1` trong mô tả đổi thành `h2`, để mỗi trang chỉ có một `h1`.
+**Mô tả HTML** được làm sạch ở server mỗi lần ghi, bằng jsoup với danh sách thẻ được phép: đoạn văn, tiêu đề `h2`–`h4`, danh sách, bảng, `strong`, `em`, `sub`, `sup`, `br`, link `http(s)`/`mailto`/`tel`, ảnh `https`. Bỏ mọi `style`, `class`, script, iframe và thẻ của Word. `h1` trong mô tả đổi thành `h2`, để mỗi trang chỉ có một `h1`.
 
 **Rate limit cho storefront.** Mọi request từ Next.js đến từ một IP, nên nhóm `public-read` (300 request/phút) sẽ chặn chính website khi có nhiều trang chưa cache. Trước đây mình đề xuất Next.js chuyển tiếp IP của khách. Cách đó không dùng được với ISR, vì trang dựng một lần cho mọi khách nên không gắn với IP nào. Thay vào đó:
 

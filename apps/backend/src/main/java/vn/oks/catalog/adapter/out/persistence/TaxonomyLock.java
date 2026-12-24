@@ -13,6 +13,9 @@ import org.jooq.DSLContext;
  * Additions take it as well, before anything else. A new category locks the row of its parent through the foreign key, and a
  * new brand the entry of its source id: a transaction that had one of those and came here afterwards could meet another that
  * is waiting for it with this lock in hand.
+ * <p>
+ * It is the first lock of every transaction that writes to the catalogue, before those of slugs and products: see
+ * {@link vn.oks.catalog.application.port.out.TaxonomyRepository}.
  */
 final class TaxonomyLock {
 

@@ -89,10 +89,12 @@ public class UpdateProduct {
         if (!product.edit(wanted)) {
             return ProductForEdit.of(product);
         }
+        // The locks in the order of every write to the catalogue: brands and categories, slugs, products. With the slug
+        // first, an import that has written a category and wants the same slug would end in a deadlock with this.
+        taxonomy.lockAgainstChanges();
         checkReferences(wanted);
 
-        // Before the product: two who want the same slug wait for each other here, and the second is told that it is
-        // taken.
+        // Before the product as well, so that the second of two who want the same slug is told that it is taken.
         EntityRef page = new EntityRef(EntityType.PRODUCT, id.value());
         SlugChange slug = slugs.assign(page, wanted.slug(), product.published());
         products.update(product);

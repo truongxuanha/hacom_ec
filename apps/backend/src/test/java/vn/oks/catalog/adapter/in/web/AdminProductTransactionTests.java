@@ -5,6 +5,8 @@ import static org.awaitility.Awaitility.await;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static vn.oks.catalog.CatalogTestData.unique;
 import static vn.oks.catalog.ContentBuilder.content;
+import static vn.oks.catalog.ContentBuilder.like;
+import static vn.oks.jooq.catalog.Tables.BRANDS;
 import static vn.oks.jooq.catalog.Tables.PRODUCTS;
 import static vn.oks.jooq.identity.Tables.AUDIT_LOG;
 
@@ -37,9 +39,13 @@ import vn.oks.catalog.CatalogTestData;
 import vn.oks.catalog.adapter.in.web.AdminProductClient.Form;
 import vn.oks.catalog.application.port.out.ProductPages;
 import vn.oks.catalog.application.port.out.ProductRepository;
+import vn.oks.catalog.domain.Brand;
 import vn.oks.catalog.domain.Product;
 import vn.oks.catalog.events.ProductsChanged;
+import vn.oks.routing.EntityRef;
+import vn.oks.routing.EntityType;
 import vn.oks.routing.RouteLookup;
+import vn.oks.routing.SlugRegistry;
 
 /** An edit writes to three modules. All of it is there afterwards, or none. */
 @SpringBootTest
@@ -84,6 +90,9 @@ class AdminProductTransactionTests {
 
     @Autowired
     private RouteLookup routes;
+
+    @Autowired
+    private SlugRegistry slugs;
 
     @Autowired
     private DSLContext dsl;
@@ -152,16 +161,13 @@ class AdminProductTransactionTests {
         one.content().put("name", "One").put("slug", slug);
         other.content().put("name", "Other").put("slug", unique("other"));
 
-        List<CompletableFuture<Integer>> answers =
-                Objects.requireNonNull(new TransactionTemplate(transactions).execute(status -> {
-                    dsl.selectFrom(PRODUCTS)
-                            .where(PRODUCTS.ID.eq(product.id().value()))
-                            .forUpdate()
-                            .execute();
-                    List<CompletableFuture<Integer>> running = List.of(saving(one), saving(other));
-                    await().atMost(Duration.ofSeconds(4)).until(() -> blockedSessions() == 2);
-                    return running;
-                }));
+        List<CompletableFuture<Integer>> answers = whileUncommitted(
+                () -> dsl.selectFrom(PRODUCTS)
+                        .where(PRODUCTS.ID.eq(product.id().value()))
+                        .forUpdate()
+                        .execute(),
+                List.of(one, other),
+                () -> {});
 
         assertThat(answers)
                 .extracting(answer -> answer.get(10, TimeUnit.SECONDS))
@@ -171,6 +177,79 @@ class AdminProductTransactionTests {
         assertThat(routes.find(product.content().slug()).orElseThrow().slug())
                 .isEqualTo(stored.content().slug());
         assertThat(state().auditEntries()).isEqualTo(1);
+    }
+
+    /**
+     * What an import does in one transaction: a category, then a product with its slug. With the slug of the product in hand,
+     * an edit that then waits for the category would keep the import waiting for the slug.
+     */
+    @Test
+    void anImportThatWritesACategoryAndTheSameProductIsNoDeadlock() throws Exception {
+        Form form = admin.open(product);
+        form.content().put("name", "Edited").put("slug", unique("edited"));
+
+        List<CompletableFuture<Integer>> answers =
+                whileUncommitted(() -> data.category("Imported", null), List.of(form), () -> {
+                    slugs.assign(new EntityRef(EntityType.PRODUCT, product.id().value()), slug, true);
+                    data.edit(product, like(product.content()).name("Imported").slug(slug));
+                });
+
+        // The import has changed what the editor had read.
+        assertThat(answers.getFirst().get(10, TimeUnit.SECONDS)).isEqualTo(412);
+        assertThat(state()).isEqualTo(new State("Imported", 1, true, true, 0));
+    }
+
+    /** Looked up before the wait, the brand would still be there, and the foreign key would refuse the product. */
+    @Test
+    void aBrandDeletedWhileTheEditWaitsIsUnknown() throws Exception {
+        Brand brand =
+                Objects.requireNonNull(new TransactionTemplate(transactions).execute(status -> data.brand("Deleted")));
+        Form form = admin.open(product);
+        form.content().put("brandId", brand.id().value().toString());
+
+        List<CompletableFuture<Integer>> answers = whileUncommitted(
+                () -> {
+                    // Any write to a brand or category holds off the products.
+                    data.rename(brand, "Going");
+                    dsl.deleteFrom(BRANDS)
+                            .where(BRANDS.ID.eq(brand.id().value()))
+                            .execute();
+                },
+                List.of(form),
+                () -> {});
+
+        assertThat(answers.getFirst().get(10, TimeUnit.SECONDS)).isEqualTo(422);
+        assertThat(state()).isEqualTo(BEFORE);
+    }
+
+    @Test
+    void aSlugTakenWhileTheEditWaitsIsRefusedAsTaken() throws Exception {
+        Form form = admin.open(product);
+        form.content().put("slug", slug);
+
+        List<CompletableFuture<Integer>> answers =
+                whileUncommitted(() -> data.complete(content().slug(slug)), List.of(form), () -> {});
+
+        assertThat(answers.getFirst().get(10, TimeUnit.SECONDS)).isEqualTo(409);
+        assertThat(products.findById(product.id()).orElseThrow().version()).isZero();
+    }
+
+    /**
+     * Saves the forms while the transaction of {@code first} is open. As soon as all of them wait for it, {@code rest} runs in
+     * that transaction, which then commits.
+     *
+     * @return the status of each answer
+     */
+    private List<CompletableFuture<Integer>> whileUncommitted(Runnable first, List<Form> forms, Runnable rest) {
+        return Objects.requireNonNull(new TransactionTemplate(transactions).execute(status -> {
+            first.run();
+            int session = dsl.fetchSingle("select pg_backend_pid()").get(0, Integer.class);
+            List<CompletableFuture<Integer>> running =
+                    forms.stream().map(this::saving).toList();
+            await().atMost(Duration.ofSeconds(4)).until(() -> sessionsWaitingFor(session) == forms.size());
+            rest.run();
+            return running;
+        }));
     }
 
     private CompletableFuture<Integer> saving(Form form) {
@@ -183,9 +262,22 @@ class AdminProductTransactionTests {
         });
     }
 
-    private int blockedSessions() {
-        return dsl.fetchSingle("select count(distinct pid) from pg_locks where not granted")
-                .get(0, Integer.class);
+    /**
+     * Those that wait for a lock of this session, or for one of a session that does. Other tests use the same PostgreSQL, and
+     * their waiting is none of our business. The database would not tell all of them apart: pg_locks has none for the wait
+     * for a row.
+     */
+    private int sessionsWaitingFor(int session) {
+        return dsl.fetchSingle("""
+                        with recursive waiting(pid) as (
+                            select ?::int
+                            union
+                            select l.pid
+                            from (select distinct pid from pg_locks where not granted) l
+                            join waiting w on w.pid = any(pg_blocking_pids(l.pid))
+                        )
+                        select count(*)::int - 1 from waiting
+                        """, session).get(0, Integer.class);
     }
 
     private State state() {

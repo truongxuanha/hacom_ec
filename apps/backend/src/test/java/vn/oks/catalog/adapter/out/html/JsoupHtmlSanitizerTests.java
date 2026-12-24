@@ -12,9 +12,13 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
+import java.util.TreeSet;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Attribute;
 import org.jsoup.nodes.Element;
+import org.jsoup.nodes.Node;
+import org.jsoup.nodes.TextNode;
+import org.jsoup.select.NodeVisitor;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -45,6 +49,8 @@ class JsoupHtmlSanitizerTests {
             Map.entry("td", CELL),
             Map.entry("strong", Set.of()),
             Map.entry("em", Set.of()),
+            Map.entry("sub", Set.of()),
+            Map.entry("sup", Set.of()),
             Map.entry("br", Set.of()),
             Map.entry("a", Set.of("href", "rel")),
             Map.entry("img", Set.of("src", "alt", "width", "height")));
@@ -86,6 +92,7 @@ class JsoupHtmlSanitizerTests {
                 "<p><a href=\"tel:+84901234567\">Gọi</a> <a href=\"mailto:oks@oks.com.vn\">Viết</a></p>",
                 "<p><img src=\"https://cdn.oks.vn/a.jpg?v=1&amp;w=2\" alt=\"Mặt trước\" width=\"700\" height=\"370\"></p>",
                 "<p>1 &lt; 2 &amp; 3 &gt; 2</p>",
+                "<p>CO<sub>2</sub>, 5 m<sup>2</sup>, 10<sup>-3</sup></p>",
                 "Không có thẻ nào"
             })
     void whatIsAllowedStaysAsItIs(String html) {
@@ -105,11 +112,60 @@ class JsoupHtmlSanitizerTests {
                 "<p class=\"x\" style=\"color:red\" id=\"y\" data-z=\"1\">Chữ</p> | <p>Chữ</p>",
                 "<p><span lang=\"EN\">Chữ<o:p></o:p></span><font color=\"red\">đỏ</font></p> | <p>Chữđỏ</p>",
                 "<p>Trước<!-- ghi chú -->sau</p> | <p>Trướcsau</p>",
+                "<p>m<sup class=\"x\" style=\"top:0\">2</sup></p> | <p>m<sup>2</sup></p>",
                 "<td colspan=\"2\">x</td> | x",
                 "<p>Chưa đóng <strong>thẻ | <p>Chưa đóng <strong>thẻ</strong></p>"
             })
     void theRestIsReplacedOrDropped(String html, String expected) {
         assertThat(clean(html)).isEqualTo(expected);
+    }
+
+    /** Whatever starts on a line of its own in a browser must not run into its neighbour once its element is gone. */
+    @ParameterizedTest
+    @CsvSource(
+            delimiter = '|',
+            value = {
+                "<center>A</center><center>B</center> | <p>A</p><p>B</p>",
+                "<blockquote>Một</blockquote><blockquote>Hai</blockquote> | <p>Một</p><p>Hai</p>",
+                "<section>Một</section><article>Hai</article> | <p>Một</p><p>Hai</p>",
+                "<address>Một</address><aside>Hai</aside> | <p>Một</p><p>Hai</p>",
+                "<dl><dt>A</dt><dd>B</dd></dl> | <p>A</p><p>B</p>",
+                "<form>Một<fieldset><legend>Hai</legend>Ba</fieldset></form> | <p>Một</p><p>Hai</p><p>Ba</p>",
+                "<details><summary>Một</summary>Hai</details> | <p>Một</p><p>Hai</p>",
+                "<menu><li>Một</li><li>Hai</li></menu> | <ul><li>Một</li><li>Hai</li></ul>",
+                "<figure><img src=\"https://cdn.oks.vn/a.jpg\"><figcaption>Ảnh</figcaption></figure>"
+                        + " | <p><img src=\"https://cdn.oks.vn/a.jpg\"></p><p>Ảnh</p>",
+                // Text next to blocks becomes a paragraph, together with what is in the same line.
+                "<div>Một</div>chữ<div>Hai<table><tbody><tr><td>1</td></tr></tbody></table></div>"
+                        + " | <p>Một</p><p>chữ</p><p>Hai</p><table><tbody><tr><td>1</td></tr></tbody></table>",
+                "<div>Một <b>hai</b><span> ba</span><p>Bốn</p>năm</div>"
+                        + " | <p>Một <strong>hai</strong> ba</p><p>Bốn</p><p>năm</p>",
+                "<section><section>Một</section>Hai</section>Ba | <p>Một</p><p>Hai</p><p>Ba</p>",
+                "<ul><li>Một<div>Hai</div></li></ul> | <ul><li>Một<p>Hai</p></li></ul>",
+                // Nothing in it, and still a boundary.
+                "Một<hr>Hai | <p>Một</p><p>Hai</p>",
+                "Một<div></div>Hai | <p>Một</p><p>Hai</p>",
+                "<ul><li>Một<hr>Hai</li><li><hr>Ba</li></ul> | <ul><li>Một<br>Hai</li><li>Ba</li></ul>",
+                "<strong>Một<section><div></div></section>Hai</strong> | <strong><p>Một</p><p>Hai</p></strong>",
+                "<h2>Một<b><button><hr></button></b>Hai</h2> | <h2>Một<strong><br></strong>Hai</h2>",
+                // The block around the text is an inline element away from it.
+                "<ul><li>Một<div><b>Hai<p>Ba</p></b></div></li></ul>"
+                        + " | <ul><li>Một<strong><p>Hai</p><p>Ba</p></strong></li></ul>",
+                // An empty line stays one.
+                "<div>Một</div><div><br></div><div>Hai</div> | <p>Một</p><p><br></p><p>Hai</p>",
+                "<p>Một</p><br><p>Hai</p> | <p>Một</p><br><p>Hai</p>"
+            })
+    void textOfNeighbouringBlocksStaysApart(String html, String expected) {
+        assertThat(clean(html)).isEqualTo(expected);
+        assertNothingRunsTogether(html, expected);
+    }
+
+    /** A browser shows them inside pre only. */
+    @Test
+    void theLinesOfPreformattedTextStayLines() {
+        assertThat(clean("<pre>\nMột\nHai <b>ba\r\nbốn</b>\n</pre>"))
+                .isEqualTo("<p>Một<br>Hai <strong>ba<br>bốn</strong></p>");
+        assertThat(clean("<p>Một\nhai</p>")).isEqualTo("<p>Một\nhai</p>");
     }
 
     @ParameterizedTest
@@ -324,6 +380,35 @@ class JsoupHtmlSanitizerTests {
                 "<form>",
                 "<o:p>",
                 "<pre>\n",
+                "</pre>",
+                "<center>",
+                "</center>",
+                "<section>",
+                "</section>",
+                "<article>",
+                "<blockquote>",
+                "</blockquote>",
+                "<address>",
+                "<dl>",
+                "<dt>",
+                "<dd>",
+                "</dl>",
+                "<figure>",
+                "<figcaption>",
+                "</figure>",
+                "<fieldset>",
+                "<legend>",
+                "</legend>",
+                "<details>",
+                "<summary>",
+                "<menu>",
+                "<hr>",
+                "<br>",
+                "<span>",
+                "</span>",
+                "<sup>",
+                "</sup>",
+                "một\nhai",
                 "<a href=\"https://a.example\">",
                 "<a href=\"javascript:alert(1)\">",
                 "</a>",
@@ -343,7 +428,7 @@ class JsoupHtmlSanitizerTests {
                 "<![CDATA[",
                 "]]>");
         Random random = new Random(20261224);
-        for (int i = 0; i < 20_000; i++) {
+        for (int i = 0; i < 40_000; i++) {
             StringBuilder html = new StringBuilder();
             for (int length = 1 + random.nextInt(12); length > 0; length--) {
                 html.append(pieces.get(random.nextInt(pieces.size())));
@@ -352,6 +437,7 @@ class JsoupHtmlSanitizerTests {
             if (once != null) {
                 assertThat(sanitizer.sanitize(once)).as(html.toString()).isEqualTo(once);
                 assertAllowed(once);
+                assertNothingRunsTogether(html.toString(), once);
             }
         }
     }
@@ -363,6 +449,15 @@ class JsoupHtmlSanitizerTests {
 
         assertThat(assertTimeout(Duration.ofSeconds(5), () -> sanitizer.sanitize(html)))
                 .isEqualTo("x");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"<div>x<p>y</p></div>", "x<hr>", "<td>x<hr>", "<section>x", "<pre>\n\nx\n", "x<p>y</p>"})
+    void aLongDescriptionMadeOfBlocksIsCleanedQuickly(String piece) {
+        String html = piece.repeat(200_000 / piece.length());
+
+        assertThat(assertTimeout(Duration.ofSeconds(5), () -> sanitizer.sanitize(html)))
+                .contains("x");
     }
 
     private String clean(String html) {
@@ -394,6 +489,70 @@ class JsoupHtmlSanitizerTests {
             if (element.hasAttr("src")) {
                 assertThat(element.attr("src")).startsWith("https://");
             }
+        }
+    }
+
+    /** All the text is still there, and wherever a new line began in the source, one begins in the result. */
+    private static void assertNothingRunsTogether(String html, String clean) {
+        Lines before = Lines.of(html);
+        Lines after = Lines.of(clean);
+        assertThat(after.text()).as(html).isEqualTo(before.text());
+        assertThat(after.starts()).as("%s became %s", html, clean).containsAll(before.starts());
+    }
+
+    /**
+     * The text without its spaces, and the places in it where a browser starts a new line or a new cell.
+     */
+    private record Lines(String text, Set<Integer> starts) {
+
+        private static final Set<String> BREAKS = Set.of(
+                ("address article aside blockquote br caption center dd details dialog dir div dl dt fieldset figcaption figure"
+                                + " footer form h1 h2 h3 h4 h5 h6 header hgroup hr legend li listing main menu nav ol optgroup"
+                                + " option p pre search section summary table tbody td tfoot th thead tr ul xmp")
+                        .split(" "));
+
+        static Lines of(String html) {
+            Element body = Jsoup.parseBodyFragment(html).body();
+            body.select("script, style, iframe, object, embed, template, noscript, svg, math, title, textarea, select")
+                    .remove();
+            StringBuilder text = new StringBuilder();
+            Set<Integer> starts = new TreeSet<>();
+            body.traverse(new NodeVisitor() {
+                @Override
+                public void head(Node node, int depth) {
+                    if (node instanceof TextNode words) {
+                        boolean preformatted = inPre(words);
+                        words.getWholeText().codePoints().forEach(character -> {
+                            if (preformatted && character == '\n') {
+                                starts.add(text.length());
+                            }
+                            if (!Character.isWhitespace(character) && !Character.isSpaceChar(character)) {
+                                text.appendCodePoint(character);
+                            }
+                        });
+                    }
+                    breakAt(node);
+                }
+
+                @Override
+                public void tail(Node node, int depth) {
+                    breakAt(node);
+                }
+
+                private boolean inPre(Node node) {
+                    return node.parent() instanceof Element parent && parent.closest("pre") != null;
+                }
+
+                private void breakAt(Node node) {
+                    if (BREAKS.contains(node.normalName())) {
+                        starts.add(text.length());
+                    }
+                }
+            });
+            // Nothing can run together at either end.
+            starts.remove(0);
+            starts.remove(text.length());
+            return new Lines(text.toString(), starts);
         }
     }
 
