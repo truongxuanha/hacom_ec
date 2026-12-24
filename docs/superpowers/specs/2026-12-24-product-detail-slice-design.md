@@ -113,13 +113,15 @@ Cột chung của aggregate (`id`, `version`, `created_*`, `updated_*`) theo quy
 | `categories` | `name`, `slug`, `parent_id` null, `position`, `source_id` null, duy nhất |
 | `products` | `name`, `slug`, `status` (`DRAFT`/`PUBLISHED`), `brand_id` null, `primary_category_id` null, `summary` null, `description_html` null (đã làm sạch), `specs jsonb` (mảng `{label, value}`, giữ thứ tự), `seo_title` null, `seo_description` null, `source_id` null, duy nhất |
 | `product_categories` | `product_id`, `category_id` |
-| `product_variants` | `product_id`, `position`, `name` null, `sku` null, `price numeric` null, `currency`, `price_visible`. Mỗi sản phẩm có ít nhất một dòng |
+| `product_variants` | `product_id`, `id`, `position`, `name` null, `sku` null, `price numeric` null, `currency` null, `price_visible`, `source_id` null. Mỗi sản phẩm có ít nhất một dòng |
 | `product_media` | `product_id`, `position`, `url`, `alt` null, `width` null, `height` null |
 | `product_documents` | `product_id`, `position`, `name`, `url` |
 | `product_page_view` | Read model, mục 5.3 |
 
 Quy tắc:
 
+- Biến thể có `id` riêng, không định danh bằng vị trí: giỏ và dòng báo giá lưu `variantId`, nên đổi thứ tự biến thể không được làm chúng trỏ sang biến thể khác.
+- `currency` có khi và chỉ khi có `price`.
 - `sku` có index nhưng không duy nhất: Overview mục 5 yêu cầu kiểm dữ liệu thật trước khi đặt ràng buộc.
 - `price` null hoặc `price_visible = false` thì API công khai không trả giá. Giá phải lớn hơn 0; giá 0 lúc nhập được đổi thành null.
 - URL ảnh và tài liệu phải là `https`.

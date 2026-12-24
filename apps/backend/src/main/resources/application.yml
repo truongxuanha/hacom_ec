@@ -54,7 +54,7 @@ spring:
     locations: classpath:db/migration
     # One schema per module. The history table lives in the default schema.
     default-schema: platform
-    schemas: platform,identity,routing,jobrunr
+    schemas: platform,identity,routing,catalog,jobrunr
     placeholders:
       # Role that receives DML grants in migrations (${app_role}).
       app_role: ${DB_APP_ROLE:oks_app}

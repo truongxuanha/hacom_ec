@@ -102,7 +102,7 @@ class MigrateRoleTests {
 
         try (Connection connection = DriverManager.getConnection(jdbcUrl(database), "oks_app", "oks_app");
                 Statement statement = connection.createStatement()) {
-            for (String schema : List.of("platform", "identity", "routing", "jobrunr", "public")) {
+            for (String schema : List.of("platform", "identity", "routing", "catalog", "jobrunr", "public")) {
                 assertThatThrownBy(() -> statement.execute("create table " + schema + ".should_fail(id int)"))
                         .hasMessageContaining("permission denied");
             }

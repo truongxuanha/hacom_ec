@@ -1,0 +1,45 @@
+package vn.oks.catalog.domain;
+
+import org.jspecify.annotations.Nullable;
+import vn.oks.shared.error.DomainException;
+import vn.oks.shared.error.ErrorCode;
+
+/** The form texts are stored in: without surrounding spaces, and null instead of nothing. */
+final class Texts {
+
+    private Texts() {}
+
+    /** One line that has to be there. */
+    static String required(String raw, String field, int maxLength, ErrorCode code) {
+        String text = line(raw, field, maxLength, code);
+        if (text == null) {
+            throw new DomainException(code, field + " must not be empty.");
+        }
+        return text;
+    }
+
+    /** One line, or null when there is nothing in it. */
+    static @Nullable String line(@Nullable String raw, String field, int maxLength, ErrorCode code) {
+        String text = text(raw, field, maxLength, code);
+        if (text != null && text.chars().anyMatch(Character::isISOControl)) {
+            throw new DomainException(code, field + " must be a single line without control characters.");
+        }
+        return text;
+    }
+
+    /** Text of any number of lines, or null when there is nothing in it. */
+    static @Nullable String text(@Nullable String raw, String field, int maxLength, ErrorCode code) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String text = raw.strip();
+        if (text.length() > maxLength) {
+            throw new DomainException(code, field + " must not be longer than " + maxLength + " characters.");
+        }
+        if (text.indexOf('\0') >= 0) {
+            // PostgreSQL cannot store it.
+            throw new DomainException(code, field + " must not contain a NUL character.");
+        }
+        return text;
+    }
+}

@@ -59,9 +59,9 @@ public interface RouteLookup {
 
 **File**
 - Tạo: `db/migration/catalog/V2026_12_24_1100__catalog_products.sql`
-- Tạo: `vn/oks/catalog/domain/{Product,ProductId,Brand,BrandId,Category,CategoryId,Variant,MediaItem,Document,Specification,ProductStatus,HttpsUrl,CatalogErrorCode}.java`
+- Tạo: `vn/oks/catalog/domain/{Product,ProductContent,ProductId,VariantId,Brand,BrandId,Category,CategoryId,Variant,MediaItem,Document,Specification,ProductStatus,HttpsUrl,CatalogErrorCode}.java`
 
-- [ ] **Bước 1: Migration** đúng spec 5.1 và 5.3. Khóa ngoại chỉ trong schema `catalog`. Bảng con dùng khóa chính `(product_id, position)` để hợp với `ChildRowsSynchronizer`. Thêm:
+- [x] **Bước 1: Migration** đúng spec 5.1 và 5.3. Khóa ngoại chỉ trong schema `catalog`. Bảng con dùng khóa chính `(product_id, position)` để hợp với `ChildRowsSynchronizer`; riêng biến thể là `(product_id, id)` (spec 5.1). Thêm:
 
 ```sql
 CREATE INDEX idx_page_view_related
@@ -71,9 +71,9 @@ ALTER TABLE catalog.product_variants
     ADD CONSTRAINT ck_variants_price CHECK (price IS NULL OR price > 0);
 ```
 
-- [ ] **Bước 2: Test domain.** Tên rỗng bị từ chối; phải có ít nhất một biến thể; giá 0 hoặc âm bị từ chối; URL ảnh `http`, `javascript:` bị từ chối; thông số thiếu nhãn hoặc giá trị bị từ chối; thông số giữ đúng thứ tự.
-- [ ] **Bước 3: Test `Product.edit(...)`** trả `true` khi có thay đổi và `false` khi nội dung giống hệt. Task 6 dựa vào điều này.
-- [ ] **Bước 4: Viết code, `verify`, commit** `feat(catalog): product schema and domain`.
+- [x] **Bước 2: Test domain.** Tên rỗng bị từ chối; phải có ít nhất một biến thể; giá 0 hoặc âm bị từ chối; URL ảnh `http`, `javascript:` bị từ chối; thông số thiếu nhãn hoặc giá trị bị từ chối; thông số giữ đúng thứ tự.
+- [x] **Bước 3: Test `Product.edit(...)`** trả `true` khi có thay đổi và `false` khi nội dung giống hệt. Task 6 dựa vào điều này.
+- [x] **Bước 4: Viết code, `verify`, commit** `feat(catalog): product schema and domain`.
 
 ## Task 3: Lưu trữ và read model
 
