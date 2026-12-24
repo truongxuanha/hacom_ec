@@ -16,7 +16,9 @@ public interface CatalogImport {
      * A record may refer to a brand or category of the same batch or to one that is stored already. A parent may come after its
      * children.
      *
-     * @throws RuntimeException when the database fails for another reason than the record; nothing of the batch is stored then
+     * @throws RuntimeException when the database fails for another reason than the record; nothing of the batch is stored
+     *     then. After a {@link org.springframework.dao.PessimisticLockingFailureException} or {@link
+     *     org.springframework.dao.QueryTimeoutException} the same batch may succeed
      */
     ImportResult apply(CatalogBatch batch);
 

@@ -10,6 +10,9 @@ import static vn.oks.jooq.catalog.Tables.BRANDS;
 import static vn.oks.jooq.catalog.Tables.PRODUCTS;
 import static vn.oks.jooq.identity.Tables.AUDIT_LOG;
 
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.Statement;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -17,22 +20,27 @@ import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import org.jooq.DSLContext;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.postgresql.PGConnection;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestComponent;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.json.JsonMapper;
 import vn.oks.TestcontainersConfiguration;
 import vn.oks.catalog.CatalogTestData;
@@ -46,6 +54,8 @@ import vn.oks.routing.EntityRef;
 import vn.oks.routing.EntityType;
 import vn.oks.routing.RouteLookup;
 import vn.oks.routing.SlugRegistry;
+import vn.oks.testsupport.FixtureTables;
+import vn.oks.testsupport.TestContainers;
 
 /** An edit writes to three modules. All of it is there afterwards, or none. */
 @SpringBootTest
@@ -235,27 +245,134 @@ class AdminProductTransactionTests {
     }
 
     /**
+     * Each gives up the slug the other one wants. The trigger makes both stop there if they get that far, so that neither can
+     * be done before the other has begun.
+     */
+    @Test
+    void twoProductsThatWantEachOthersSlugAreBothToldThatItIsTaken() throws Exception {
+        Product second = Objects.requireNonNull(
+                new TransactionTemplate(transactions).execute(status -> data.complete(content())));
+        Form one = admin.open(product);
+        Form other = admin.open(second);
+        one.content().put("slug", second.content().slug());
+        other.content().put("slug", product.content().slug());
+        FixtureTables.execAsMigrator("""
+                create or replace function routing.pause_for_test() returns trigger language plpgsql as
+                $$ begin perform pg_advisory_xact_lock_shared(4711); return null; end $$""");
+        FixtureTables.execAsMigrator("create trigger pause_for_test after update on routing.slugs for each row"
+                + " when (old.is_current and not new.is_current) execute function routing.pause_for_test()");
+        try {
+            List<CompletableFuture<MockHttpServletResponse>> answers = whileUncommitted(
+                    () -> dsl.execute("select pg_advisory_xact_lock(4711)"),
+                    () -> List.of(sending(product, one), sending(second, other)),
+                    () -> {});
+
+            for (CompletableFuture<MockHttpServletResponse> answer : answers) {
+                MockHttpServletResponse response = answer.get(10, TimeUnit.SECONDS);
+                assertThat(response.getStatus()).isEqualTo(409);
+                assertThat(response.getContentAsString()).contains("routing.slug-taken");
+            }
+        } finally {
+            FixtureTables.execAsMigrator("drop function routing.pause_for_test() cascade");
+        }
+        assertThat(products.findById(product.id()).orElseThrow().version()).isZero();
+        assertThat(products.findById(second.id()).orElseThrow().version()).isZero();
+    }
+
+    /** As an import of brands and categories does for longer than a statement of the api may take. */
+    @Test
+    void anEditThatWaitsInVainMayBeSentAgain() throws Exception {
+        Form form = admin.open(product);
+        form.content().put("name", "Renamed").put("slug", slug);
+
+        MockHttpServletResponse answer =
+                Objects.requireNonNull(new TransactionTemplate(transactions).execute(status -> {
+                    data.category("Imported", null);
+                    return sending(product, form)
+                            .orTimeout(20, TimeUnit.SECONDS)
+                            .join();
+                }));
+
+        assertToBeSentAgain(answer);
+        assertThat(state()).isEqualTo(BEFORE);
+        admin.save(product, form).andExpect(status().isOk());
+        assertThat(state()).isEqualTo(AFTER);
+    }
+
+    @Test
+    void anEditThatIsTheVictimOfADeadlockMayBeSentAgain() throws Exception {
+        Form form = admin.open(product);
+        form.content().put("name", "Renamed").put("slug", slug);
+        PostgreSQLContainer server = TestContainers.POSTGRES;
+
+        CompletableFuture<MockHttpServletResponse> answer;
+        try (Connection rival =
+                        DriverManager.getConnection(server.getJdbcUrl(), server.getUsername(), server.getPassword());
+                Statement statement = rival.createStatement()) {
+            rival.setAutoCommit(false);
+            // Leaves it to the edit to find the deadlock. Only a superuser may set this.
+            statement.execute("set local deadlock_timeout = '1min'");
+            statement.execute(
+                    "select from catalog.products where id = '" + product.id().value() + "' for update");
+            int session = rival.unwrap(PGConnection.class).getBackendPID();
+            answer = sending(product, form);
+            await().atMost(Duration.ofSeconds(4)).until(() -> sessionsWaitingFor(session) == 1);
+
+            // What the edit holds: the lock against changes to brands and categories.
+            statement.execute("select pg_advisory_xact_lock(7100002)");
+            rival.rollback();
+        }
+
+        assertToBeSentAgain(answer.get(10, TimeUnit.SECONDS));
+        assertThat(state()).isEqualTo(BEFORE);
+        admin.save(product, form).andExpect(status().isOk());
+        assertThat(state()).isEqualTo(AFTER);
+    }
+
+    private static void assertToBeSentAgain(MockHttpServletResponse answer) throws Exception {
+        assertThat(answer.getStatus()).isEqualTo(503);
+        assertThat(answer.getHeader(HttpHeaders.RETRY_AFTER)).isEqualTo("1");
+        assertThat(answer.getContentType()).isEqualTo("application/problem+json");
+        assertThat(answer.getContentAsString())
+                .contains("platform.service-unavailable")
+                .doesNotContainIgnoringCase("deadlock")
+                .doesNotContainIgnoringCase("timeout")
+                .doesNotContainIgnoringCase("select")
+                .doesNotContain("pg_")
+                .doesNotContain("catalog.");
+    }
+
+    /**
      * Saves the forms while the transaction of {@code first} is open. As soon as all of them wait for it, {@code rest} runs in
      * that transaction, which then commits.
      *
      * @return the status of each answer
      */
     private List<CompletableFuture<Integer>> whileUncommitted(Runnable first, List<Form> forms, Runnable rest) {
+        return whileUncommitted(
+                first,
+                () -> forms.stream()
+                        .map(form -> sending(product, form).thenApply(MockHttpServletResponse::getStatus))
+                        .toList(),
+                rest);
+    }
+
+    private <T> List<CompletableFuture<T>> whileUncommitted(
+            Runnable first, Supplier<List<CompletableFuture<T>>> then, Runnable rest) {
         return Objects.requireNonNull(new TransactionTemplate(transactions).execute(status -> {
             first.run();
             int session = dsl.fetchSingle("select pg_backend_pid()").get(0, Integer.class);
-            List<CompletableFuture<Integer>> running =
-                    forms.stream().map(this::saving).toList();
-            await().atMost(Duration.ofSeconds(4)).until(() -> sessionsWaitingFor(session) == forms.size());
+            List<CompletableFuture<T>> running = then.get();
+            await().atMost(Duration.ofSeconds(4)).until(() -> sessionsWaitingFor(session) == running.size());
             rest.run();
             return running;
         }));
     }
 
-    private CompletableFuture<Integer> saving(Form form) {
+    private CompletableFuture<MockHttpServletResponse> sending(Product edited, Form form) {
         return CompletableFuture.supplyAsync(() -> {
             try {
-                return admin.save(product, form).andReturn().getResponse().getStatus();
+                return admin.save(edited, form).andReturn().getResponse();
             } catch (Exception e) {
                 throw new IllegalStateException(e);
             }

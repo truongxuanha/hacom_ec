@@ -73,6 +73,7 @@ class JooqSlugStore implements SlugStore {
 
     private void store(EntityRef entity, Slug slug, boolean visible, @Nullable String previous) {
         if (previous != null) {
+            lockInOrder(previous, slug.value());
             // First, because an entity has one current slug at most.
             dsl.update(SLUGS)
                     .set(SLUGS.IS_CURRENT, false)
@@ -98,6 +99,19 @@ class JooqSlugStore implements SlugStore {
         if (stored == 0) {
             throw new DomainException(RoutingErrorCode.SLUG_TAKEN, "The slug is, or was, the address of another page.");
         }
+    }
+
+    /**
+     * Two entities that want each other's slug would each give up its own and then wait for the other one. A slug that is not
+     * there yet cannot be locked, and need not be: whoever adds it has all of its other locks by then.
+     */
+    private void lockInOrder(String... slugs) {
+        dsl.select(SLUGS.SLUG)
+                .from(SLUGS)
+                .where(SLUGS.SLUG.in(slugs))
+                .orderBy(SLUGS.SLUG)
+                .forNoKeyUpdate()
+                .execute();
     }
 
     /**

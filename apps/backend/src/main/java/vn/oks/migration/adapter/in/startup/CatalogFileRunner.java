@@ -10,6 +10,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.dao.PessimisticLockingFailureException;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.stereotype.Component;
 import vn.oks.catalog.CatalogBatch;
 import vn.oks.catalog.CatalogBatch.ProductRecord;
@@ -96,7 +98,7 @@ class CatalogFileRunner implements ApplicationRunner {
     private void importBatch(CatalogBatch batch, Total total, int done, int all) {
         ImportResult result;
         try {
-            result = catalog.apply(batch);
+            result = applyWithOneMoreTry(batch);
         } catch (RuntimeException e) {
             throw new IllegalStateException(
                     "The catalogue import stopped after " + done + " of " + all
@@ -113,6 +115,16 @@ class CatalogFileRunner implements ApplicationRunner {
                 .forEach(
                         warning -> log.warn("Imported {}: {}", oneLine(warning.sourceId()), oneLine(warning.detail())));
         total.add(result);
+    }
+
+    /** Each attempt is a transaction of its own; the first has left nothing behind. */
+    private ImportResult applyWithOneMoreTry(CatalogBatch batch) {
+        try {
+            return catalog.apply(batch);
+        } catch (PessimisticLockingFailureException | QueryTimeoutException e) {
+            log.warn("A batch got in the way of another transaction and is taken again", e);
+            return catalog.apply(batch);
+        }
     }
 
     private static String oneLine(String text) {

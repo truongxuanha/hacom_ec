@@ -2,24 +2,36 @@ package vn.oks.migration.adapter.in.startup;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Connection;
 import java.sql.SQLException;
+import java.sql.Statement;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.postgresql.PGConnection;
 import org.springframework.boot.DefaultApplicationArguments;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.dao.QueryTimeoutException;
 import tools.jackson.databind.json.JsonMapper;
 import vn.oks.OksApplication;
 import vn.oks.catalog.CatalogBatch;
@@ -134,6 +146,97 @@ class CatalogFileRunnerTests {
                 .hasRootCauseMessage("the disk is full");
     }
 
+    @ParameterizedTest
+    @MethodSource("failuresOfTheMoment")
+    void aBatchThatGetsInTheWayOfOthersIsTakenOnceMore(RuntimeException failure, CapturedOutput output)
+            throws IOException {
+        AtomicInteger calls = new AtomicInteger();
+        CatalogImport catalog = batch -> {
+            // The second batch of products.
+            if (calls.incrementAndGet() == 3) {
+                throw failure;
+            }
+            return keep(batch);
+        };
+
+        run(catalog, 101);
+
+        assertThat(calls).hasValue(5);
+        assertThat(batches).extracting(batch -> batch.products().size()).containsExactly(0, 50, 50, 1);
+        assertThat(output).containsOnlyOnce("WARN").contains("products: 101 created");
+    }
+
+    @ParameterizedTest
+    @MethodSource("failuresOfTheMoment")
+    void aBatchThatFailsTwiceStopsTheStart(RuntimeException failure) {
+        AtomicInteger calls = new AtomicInteger();
+        CatalogImport catalog = batch -> {
+            if (calls.incrementAndGet() >= 3) {
+                throw failure;
+            }
+            return keep(batch);
+        };
+
+        assertThatThrownBy(() -> run(catalog, 101))
+                .hasMessageContaining("after 50 of 101 products")
+                .hasCause(failure);
+        assertThat(calls).hasValue(4);
+    }
+
+    static List<RuntimeException> failuresOfTheMoment() {
+        return List.of(new CannotAcquireLockException("deadlock"), new QueryTimeoutException("too long"));
+    }
+
+    @Test
+    void anyOtherFailureIsNotTriedAgain() {
+        AtomicInteger calls = new AtomicInteger();
+
+        assertThatThrownBy(() -> run(
+                        batch -> {
+                            calls.incrementAndGet();
+                            throw new IllegalStateException("the disk is full");
+                        },
+                        1))
+                .hasMessageContaining("after 0 of 1 products");
+        assertThat(calls).hasValue(1);
+    }
+
+    /**
+     * An editor holds the product, and the server ends the statement that waits for it, with the error it has for a statement
+     * that takes too long. The start has to go on, with a transaction of its own for the second attempt.
+     */
+    @Test
+    void anImportWhoseStatementIsCutOffStartsTheBatchAgain(CapturedOutput output) throws Exception {
+        FreshDatabase database = FreshDatabase.create();
+        start(database, file(List.of(ImportRecords.product("one")))).close();
+        Path changed = file(List.of(
+                ImportRecords.product("one", record -> record.put("name", "Imported")), ImportRecords.product("two")));
+
+        try (Connection editor = database.connect();
+                Statement statement = editor.createStatement()) {
+            editor.setAutoCommit(false);
+            statement.execute("select from catalog.products for update");
+            int session = editor.unwrap(PGConnection.class).getBackendPID();
+            String waiting = "select %s from pg_stat_activity where " + session + " = any(pg_blocking_pids(pid))";
+            CompletableFuture<ConfigurableApplicationContext> starting =
+                    CompletableFuture.supplyAsync(() -> start(database, changed));
+
+            List<String> first = await().atMost(Duration.ofMinutes(1))
+                    .until(() -> database.query(waiting.formatted("xact_start")), found -> !found.isEmpty());
+            database.query(waiting.formatted("pg_cancel_backend(pid)"));
+            await().atMost(Duration.ofSeconds(20))
+                    .until(
+                            () -> database.query(waiting.formatted("xact_start")),
+                            found -> !found.isEmpty() && !found.equals(first));
+            editor.rollback();
+            starting.get(1, TimeUnit.MINUTES).close();
+        }
+
+        assertThat(database.query("select name from catalog.products order by slug"))
+                .containsExactly("Imported", "Passbox");
+        assertThat(output).contains("products: 1 created, 1 updated, 0 unchanged, 0 rejected");
+    }
+
     /** The development data set, into an empty database, by the application as it is deployed. */
     @Test
     void theDevelopmentDataIsTakenOnceAndThenFoundUnchanged(CapturedOutput output) throws SQLException {
@@ -189,10 +292,14 @@ class CatalogFileRunnerTests {
     }
 
     private void run(CatalogImport catalog, List<ProductRecord> products) throws IOException {
+        new CatalogFileRunner(new MigrationProperties(file(products).toString()), catalog)
+                .run(new DefaultApplicationArguments());
+    }
+
+    private Path file(List<ProductRecord> products) throws IOException {
         CatalogFile content = new CatalogFile(1, List.of(new BrandRecord("b", "B")), List.of(), products);
-        Path file = Files.writeString(
+        return Files.writeString(
                 folder.resolve("catalogue.json"), JsonMapper.shared().writeValueAsString(content));
-        new CatalogFileRunner(new MigrationProperties(file.toString()), catalog).run(new DefaultApplicationArguments());
     }
 
     private static long lines(CapturedOutput output, String... parts) {

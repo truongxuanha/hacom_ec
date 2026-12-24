@@ -47,6 +47,11 @@ public final class FreshDatabase {
         }
     }
 
+    /** As the superuser, for a transaction that gets in the way of the application. */
+    public Connection connect() throws SQLException {
+        return superuser(name);
+    }
+
     private static Connection superuser(String database) throws SQLException {
         return DriverManager.getConnection(
                 jdbcUrl(database), TestContainers.POSTGRES.getUsername(), TestContainers.POSTGRES.getPassword());
