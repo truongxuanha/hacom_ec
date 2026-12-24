@@ -50,6 +50,84 @@
   --color-footer-ink: #adbed0;
   --color-focus: #66b8ff;
 
+  /* Header and footer */
+  --color-company: #13365a;
+  --color-slogan: #697f91;
+  --color-search-line: #bfd3dc;
+  --color-search-focus: #0879b6;
+  --color-search-icon: #7894a6;
+  --color-menu-icon: #275d82;
+  --color-menu-hover: #edf4f9;
+  --color-footer-heading: #f3f7fb;
+  --color-footer-slogan: #9bb1c7;
+  --color-footer-note: #9fbbd1;
+  --color-footer-line: #ffffff24;
+
+  /* Forms and dialogs */
+  --color-field-line: #cfdde6;
+  --color-placeholder: #718598;
+  --color-hint: #6e8291;
+  --color-danger: #aa3333;
+  --color-control-hover: #e8f4fa;
+  --color-quantity: #28465c;
+  --color-quantity-line: #cbdce5;
+  --color-quantity-row-line: #d7e2ea;
+  --color-quantity-button: #486b80;
+  --color-quantity-button-soft: #f6f9fb;
+  --color-backdrop: #102e4499;
+  --color-close: #345264;
+  --color-close-soft: #f0f4f6;
+
+  /* Product card */
+  --color-card-line: #e0e7ed;
+  --color-card-divider: #e8edf2;
+  --color-card-picture: #f3f6f8;
+  --color-card-picture-end: #fafbfd;
+  --color-card-brand: #65798d;
+  --color-card-title: #102e49;
+  --color-card-sku: #748596;
+  --color-card-sku-value: #506b84;
+  --color-card-price: #163754;
+  --color-card-action: #09669d;
+  --color-card-action-line: #b9d5e7;
+  --color-card-action-soft: #eef7fd;
+  --color-floating-icon: #7993a3;
+  --color-floating-line: #e3e9ef;
+
+  /* Product page */
+  --color-meta: #61798a;
+  --color-meta-arrow: #94a5af;
+  --color-meta-dot: #a3b7c5;
+  --color-badge: #176a99;
+  --color-badge-line: #cce3f0;
+  --color-badge-soft: #eaf6fc;
+  --color-sku: #758b99;
+  --color-sku-value: #27465c;
+  --color-summary: #546b7a;
+  --color-price: #096b9e;
+  --color-price-note: #738996;
+  --color-price-line: #e8eef2;
+  --color-picture: #f6f8fa;
+  --color-picture-line: #e4ebef;
+  --color-picture-badge: #526f81;
+  --color-picture-badge-line: #dce7ec;
+  --color-help: #f6fbfd;
+  --color-help-line: #dceaf1;
+  --color-help-title: #21485f;
+  --color-help-phone: #126d9d;
+  --color-help-icon: #176b96;
+  --color-help-icon-soft: #e7f2f8;
+  --color-help-button-line: #b6d6e7;
+  --color-jump-link: #647b8b;
+  --color-document: #24475c;
+  --color-document-icon: #176c9d;
+  --color-document-line: #8fbfda;
+  --color-document-soft: #f7fbfd;
+  --color-table-label: #617989;
+  --color-table-value: #29465b;
+  --color-table-line: #e2eaf0;
+  --color-table-divider: #e6edf1;
+
   --text-11: 0.6875rem;
   --text-12: 0.75rem;
   --text-13: 0.8125rem;
@@ -72,6 +150,14 @@
   --shadow-button-hover: 0 5px 12px #096ba52b;
   --shadow-card: 0 2px 8px #1a365407;
   --shadow-menu: 0 15px 35px #07264027;
+  --shadow-top-edge: inset 0 1px #dde6ec;
+  --shadow-header: 0 1px #d9e4ec;
+  --shadow-search-focus: 0 0 0 3px #0c70a815;
+  --shadow-support: 0 7px 23px #142a4340;
+  --shadow-support-hover: 0 8px 25px #0c70a84a;
+  --shadow-floating: 0 1px 3px #15324b0b;
+  --shadow-picture-badge: 0 2px 10px #153d5d0a;
+  --shadow-dialog: 0 20px 90px #07192566;
 
   /* The prototype has max-width: 640, 900, 1000, 1150 and 1250 px; its narrow layout ends one pixel before these. */
   --breakpoint-sm: 641px;
@@ -105,6 +191,12 @@
 
   html {
     scroll-behavior: smooth;
+
+    /* The page behind an open dialog stays where it is, and as wide as with its scroll bar. */
+    &:has(dialog[open]) {
+      overflow: hidden;
+      scrollbar-gutter: stable;
+    }
   }
 
   body {
@@ -335,7 +427,7 @@
 
   :is(th, td) {
     padding: 8px 12px;
-    border: 1px solid #e2eaf0;
+    border: 1px solid var(--color-table-line);
     text-align: left;
     vertical-align: top;
     /* Columns as narrow as their longest word, not as one letter. */
@@ -344,7 +436,7 @@
 
   th {
     background: var(--color-soft);
-    color: #29465b;
+    color: var(--color-table-value);
     font-weight: 650;
   }
 

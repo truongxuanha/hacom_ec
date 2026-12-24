@@ -51,5 +51,5 @@ Chưa gom, có lý do:
 ## 4. Các bước
 
 - [x] **A. Backend.** Viết test cho từng phần dùng chung trước, chuyển từng nơi đang lặp sang, chạy `verify`, cập nhật README (bảng "có sẵn gì, dùng khi nào"). Commit `refactor(backend): shared building blocks for persistence, secrets, HTTP and text`.
-- [ ] **B. Storefront.** Sau lượt sửa của Task 9. Viết component và test, chuyển mọi nơi đang dùng, so ảnh ở 390, 768 và 1440 px, cập nhật README. Commit `refactor(storefront): shared UI components`.
+- [x] **B. Storefront.** Sau lượt sửa của Task 9. Viết component và test, chuyển mọi nơi đang dùng, so ảnh ở 390, 768 và 1440 px, cập nhật README. Commit `refactor(storefront): shared UI components`.
 - [ ] **C. Task 10** dùng các component này, không tạo kiểu riêng.

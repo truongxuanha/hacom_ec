@@ -30,7 +30,7 @@ export function Footer() {
               />
               <span className="text-13 leading-[1.3] font-[750] tracking-[0.025em] whitespace-nowrap text-white max-sm:text-11">
                 OKS VIỆT NAM
-                <span className="mt-[5px] block text-[10.5px] font-normal tracking-normal text-[#9bb1c7] max-sm:text-11">
+                <span className="mt-[5px] block text-[10.5px] font-normal tracking-normal text-footer-slogan max-sm:text-11">
                   Bạn của Cơ điện &amp; Mua hàng
                 </span>
               </span>
@@ -67,11 +67,11 @@ export function Footer() {
             </li>
           </Column>
         </div>
-        <div className="mx-auto mt-[30px] w-page border-t border-[#ffffff24] pt-[21px] pb-[3px] text-12 text-[#9fbbd1] max-sm:text-11">
+        <div className="mx-auto mt-[30px] w-page border-t border-footer-line pt-[21px] pb-[3px] text-12 text-footer-note max-sm:text-11">
           © {new Date().getFullYear()} OKS Việt Nam.
         </div>
       </footer>
-      <SupportButton className="fixed right-[23px] bottom-[23px] z-45 flex h-12 items-center gap-[9px] rounded-[30px] bg-brand px-[18px] text-13 font-bold text-white shadow-[0_7px_23px_#142a4340] transition duration-200 hover:-translate-y-[3px] hover:bg-brand-dark hover:shadow-[0_8px_25px_#0c70a84a] max-sm:right-3.5 max-sm:bottom-3.5 max-sm:size-[45px] max-sm:justify-center max-sm:px-0">
+      <SupportButton className="fixed right-[23px] bottom-[23px] z-45 flex h-12 items-center gap-[9px] rounded-[30px] bg-brand px-[18px] text-13 font-bold text-white shadow-support transition duration-200 hover:-translate-y-[3px] hover:bg-brand-dark hover:shadow-support-hover max-sm:right-3.5 max-sm:bottom-3.5 max-sm:size-[45px] max-sm:justify-center max-sm:px-0">
         <Icon name="chat" className="size-5 max-sm:size-6" />
         <span className="max-sm:sr-only">Hỗ trợ trực tuyến</span>
       </SupportButton>
@@ -82,7 +82,7 @@ export function Footer() {
 function Column({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div>
-      <h2 className="mt-2 mb-3.5 text-16 leading-[1.22] tracking-[-0.015em] text-[#f3f7fb] max-sm:text-14">{title}</h2>
+      <h2 className="mt-2 mb-3.5 text-16 leading-[1.22] tracking-[-0.015em] text-footer-heading max-sm:text-14">{title}</h2>
       <ul className="grid gap-[7px] text-16">{children}</ul>
     </div>
   );

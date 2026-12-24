@@ -116,12 +116,6 @@ describe("changes", () => {
   });
 });
 
-it.each([
-  [1, 1], [9_999, 9_999], [10_000, 9_999], [Infinity, 9_999], [0, 1], [-5, 1], [2.9, 2], [NaN, 1],
-])("normalizes the quantity %d to %d", async (value, expected) => {
-  expect((await openPage()).normalizeQuantity(value)).toBe(expected);
-});
-
 describe("what is stored is not trusted", () => {
   it.each([
     ["no JSON", "{"],

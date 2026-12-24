@@ -1,5 +1,4 @@
-/** The white boxes below the overview. */
-export const panel = "min-w-0 scroll-mt-[18px] rounded-panel border bg-white";
+/** The headings of the white boxes. */
 export const panelTitle = "text-21 tracking-[-0.02em] text-heading max-sm:text-[19px]";
 
 /** Ids that the links above the description lead to. */

@@ -1,4 +1,6 @@
 import { Icon } from "@/components/Icon";
+import { Button } from "@/components/ui/Button";
+import { Panel } from "@/components/ui/Panel";
 import { CATEGORIES } from "@/lib/navigation";
 
 const MENU_ID = "danh-muc-san-pham";
@@ -23,9 +25,9 @@ export function CategoryMenuButton() {
   );
   return (
     <>
-      <button className={`category-menu-button flex ${opener}`} type="button" popoverTarget={MENU_ID}>
+      <Button variant="bare" className={`category-menu-button flex ${opener}`} popoverTarget={MENU_ID}>
         {content}
-      </button>
+      </Button>
       <a id={LINK_ID} className={`category-menu-link hidden ${opener}`} href={`#${MENU_ID}`}>
         {content}
       </a>
@@ -33,7 +35,7 @@ export function CategoryMenuButton() {
   );
 }
 
-const row = "items-center rounded-[6px] text-left hover:bg-[#edf4f9] hover:text-brand";
+const row = "items-center rounded-[6px] text-left hover:bg-menu-hover hover:text-brand";
 
 /**
  * Must not be inside the bar, which scrolls sideways on narrow screens. Its links load the page anew: the header stays
@@ -41,12 +43,12 @@ const row = "items-center rounded-[6px] text-left hover:bg-[#edf4f9] hover:text-
  */
 export function CategoryMenu() {
   return (
-    <div
+    <Panel
       id={MENU_ID}
       popover="auto"
       // Without popover a link leads here: the focus has to come along, or Firefox goes on behind the first link.
       tabIndex={-1}
-      className="category-menu outline-none w-[340px] max-w-[calc(100vw-28px)] overflow-y-auto rounded-panel border bg-white p-1.5 text-ink shadow-menu"
+      className="category-menu outline-none w-[340px] max-w-[calc(100vw-28px)] overflow-y-auto p-1.5 text-ink shadow-menu"
     >
       {/* Leads back to the link that opened the menu, and so does the focus. */}
       <a
@@ -60,11 +62,11 @@ export function CategoryMenu() {
           <summary
             className={`flex ${row} min-h-[47px] cursor-pointer list-none gap-3 px-[15px] py-[13px] text-14 font-semibold max-sm:text-13 [&::-webkit-details-marker]:hidden`}
           >
-            <Icon name={group.icon} className="size-5 text-[#275d82]" />
+            <Icon name={group.icon} className="size-5 text-menu-icon" />
             {group.name}
             <Icon
               name="chevron"
-              className="ml-auto size-5 text-[#275d82] transition-transform duration-200 group-open:rotate-90"
+              className="ml-auto size-5 text-menu-icon transition-transform duration-200 group-open:rotate-90"
             />
           </summary>
           <ul className="pb-2 text-13 leading-[1.4]">
@@ -83,6 +85,6 @@ export function CategoryMenu() {
           </ul>
         </details>
       ))}
-    </div>
+    </Panel>
   );
 }

@@ -1,7 +1,8 @@
 "use client";
 
-import { outlineButton, primaryButton } from "@/components/button-styles";
 import { MessagePage } from "@/components/MessagePage";
+import { Button } from "@/components/ui/Button";
+import { ButtonLink } from "@/components/ui/ButtonLink";
 import { PHONE } from "@/lib/contact";
 
 export default function ErrorPage({ retry }: { retry: () => void }) {
@@ -10,12 +11,12 @@ export default function ErrorPage({ retry }: { retry: () => void }) {
       title="Trang đang gặp sự cố"
       text="Vui lòng thử lại sau ít phút, hoặc gọi OKS để được hỗ trợ ngay."
     >
-      <button className={primaryButton} type="button" onClick={retry}>
+      <Button variant="primary" onClick={retry}>
         Thử lại
-      </button>
-      <a className={outlineButton} href={PHONE.href}>
+      </Button>
+      <ButtonLink variant="outline" href={PHONE.href}>
         {PHONE.text}
-      </a>
+      </ButtonLink>
     </MessagePage>
   );
 }

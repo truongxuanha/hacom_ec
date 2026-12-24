@@ -5,6 +5,7 @@ export const ICONS = {
     '<path d="M21 11a9 9 0 0 1-9 9 10 10 0 0 1-3-.5l-5 1.5 1.5-5A9 9 0 1 1 21 11Z"/><path d="M8 11h.01m4 0h.01m4 0h.01" stroke-width="3"/>',
   chevron: '<path d="m9 18 6-6-6-6"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  close: '<path d="m6 6 12 12M6 18 18 6"/>',
   down: '<path d="m6 9 6 6 6-6"/>',
   factory: '<path d="M3 21V8l6 4V8l6 4V3h4l2 18zM7 17h1m4 0h1m4 0h1"/>',
   file: '<path d="M5 3h9l5 5v13H5zM14 3v6h5M9 13h6M9 17h6"/>',

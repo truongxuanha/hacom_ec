@@ -1,6 +1,6 @@
 import { createBrowserStore } from "./browser-store";
 import { parseProductReference, type ProductReference } from "./product-reference";
-import { MAX_QUANTITY } from "./quantity";
+import { normalizeQuantity } from "./quantity";
 
 /** The list of products the visitor wants a quotation for. One line for each variant. */
 export interface BasketLine extends ProductReference {
@@ -19,11 +19,6 @@ const store = createBrowserStore<BasketLine>({
   },
   idOf: (line) => line.variantId,
 });
-
-/** The nearest quantity that can be ordered; 1 for what is no number. */
-export function normalizeQuantity(value: number): number {
-  return Math.min(MAX_QUANTITY, Math.max(1, Math.trunc(value) || 1));
-}
 
 export const useBasket = store.useItems;
 

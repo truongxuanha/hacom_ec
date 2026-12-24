@@ -1,9 +1,11 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { outlineButton } from "@/components/button-styles";
 import { Icon } from "@/components/Icon";
 import { SupportButton } from "@/components/layout/SupportButton";
 import { MAIN_ID } from "@/components/main-id";
+import { Badge } from "@/components/ui/Badge";
+import { ButtonLink } from "@/components/ui/ButtonLink";
+import { Panel } from "@/components/ui/Panel";
 import type { Product, ProductCard as Card } from "@/lib/api";
 import { PHONE } from "@/lib/contact";
 import { prepareDescription } from "@/lib/description";
@@ -14,7 +16,7 @@ import { ImageZoom } from "./ImageZoom";
 import { ProductCard } from "./ProductCard";
 import { PurchasePanel } from "./PurchasePanel";
 import { Specifications } from "./Specifications";
-import { panel, panelTitle, SECTIONS } from "./styles";
+import { panelTitle, SECTIONS } from "./styles";
 
 export function ProductView({ product, related }: { product: Product; related: readonly Card[] }) {
   // There is nothing to choose a variant with yet; the first one stands for the product, as on its card.
@@ -26,11 +28,11 @@ export function ProductView({ product, related }: { product: Product; related: r
       <Breadcrumb product={product} />
       <Overview product={product} variant={variant} />
       <div className="mt-5 grid grid-cols-[minmax(0,1.5fr)_minmax(300px,0.7fr)] items-start gap-5 max-md:grid-cols-[minmax(0,1fr)] max-sm:mt-3.5 max-sm:gap-3.5">
-        <div className={panel}>
+        <Panel>
           <JumpLinks hasDocuments={product.documents.length > 0} hasRelated={related.length > 0} />
           <Description html={product.descriptionHtml} />
           {product.documents.length > 0 && <Documents documents={product.documents} />}
-        </div>
+        </Panel>
         <Specifications product={product} sku={variant.sku} />
       </div>
       {related.length > 0 && <Related products={related} category={category} />}
@@ -46,14 +48,14 @@ function Breadcrumb({ product }: { product: Product }) {
     ...product.breadcrumb.map(({ name, slug }) => ({ name, href: `/${slug}`, className: "max-sm:hidden" })),
   ];
   return (
-    <nav className="my-5 text-12 text-[#61798a] max-sm:my-[13px]" aria-label="Đường dẫn">
+    <nav className="my-5 text-12 text-meta max-sm:my-[13px]" aria-label="Đường dẫn">
       <ol className="flex flex-wrap items-center gap-x-[7px] max-sm:gap-x-[5px]">
         {links.map(({ name, href, className }) => (
           <li key={href} className={`flex max-w-full flex-none items-center gap-[7px] max-sm:gap-[5px] ${className}`}>
             <Link className="truncate text-brand" href={href} prefetch={false}>
               {name}
             </Link>
-            <Icon name="chevron" className="size-[13px] text-[#94a5af]" />
+            <Icon name="chevron" className="size-[13px] text-meta-arrow" />
           </li>
         ))}
         {/* Takes a line of its own only when less than this is left of the last one. */}
@@ -69,20 +71,20 @@ function Overview({ product, variant }: { product: Product; variant: Product["va
   const { name, brand, summary, media } = product;
   const category = product.breadcrumb.at(-1);
   return (
-    <section
-      className="grid grid-cols-[minmax(0,0.82fr)_minmax(0,1.18fr)] gap-8 rounded-card border bg-white p-6 max-xl:gap-6 max-xl:p-5 max-md:grid-cols-[minmax(0,0.85fr)_minmax(0,1fr)] max-md:gap-4 max-md:p-4 max-sm:block max-sm:p-3"
+    <Panel
+      as="section"
+      radius="card"
+      className="grid grid-cols-[minmax(0,0.82fr)_minmax(0,1.18fr)] gap-8 p-6 max-xl:gap-6 max-xl:p-5 max-md:grid-cols-[minmax(0,0.85fr)_minmax(0,1fr)] max-md:gap-4 max-md:p-4 max-sm:block max-sm:p-3"
       aria-label="Thông tin chính"
     >
       <Picture image={media[0]} name={name} />
       <div className="pt-1.5 pr-[5px] max-md:p-0 max-sm:px-0.5 max-sm:pt-[17px] max-sm:pb-0.5">
         {(brand || category) && (
-          <div className="flex flex-wrap items-center gap-3 text-13 text-[#61798a] max-sm:gap-2 max-sm:text-12">
+          <div className="flex flex-wrap items-center gap-3 text-13 text-meta max-sm:gap-2 max-sm:text-12">
             {brand && (
-              <span className="rounded-chip border border-[#cce3f0] bg-[#eaf6fc] px-[9px] py-[5px] text-12 leading-[1.4] font-[750] text-[#176a99]">
-                {brand.name}
-              </span>
+              <Badge variant="brand">{brand.name}</Badge>
             )}
-            {brand && category && <span className="size-1 rounded-full bg-[#a3b7c5]" />}
+            {brand && category && <span className="size-1 rounded-full bg-meta-dot" />}
             {category && <span>{category.name}</span>}
           </div>
         )}
@@ -90,20 +92,20 @@ function Overview({ product, variant }: { product: Product; variant: Product["va
           {name}
         </h1>
         {variant.sku && (
-          <div className="mb-3.5 flex flex-wrap items-center gap-3.5 text-14 text-[#758b99] max-sm:gap-2 max-sm:text-13">
+          <div className="mb-3.5 flex flex-wrap items-center gap-3.5 text-14 text-sku max-sm:gap-2 max-sm:text-13">
             <span>
-              Mã sản phẩm: <strong className="font-bold wrap-anywhere text-[#27465c]">{variant.sku}</strong>
+              Mã sản phẩm: <strong className="font-bold wrap-anywhere text-sku-value">{variant.sku}</strong>
             </span>
             <CopySku sku={variant.sku} />
           </div>
         )}
-        {summary && <p className="mb-[18px] text-14 leading-[1.7] whitespace-pre-line text-[#546b7a]">{summary}</p>}
-        <div className="flex flex-wrap items-baseline gap-x-[15px] gap-y-2.5 border-t border-[#e8eef2] pt-[17px] pb-3 max-sm:flex-col max-sm:items-start max-sm:gap-1.5">
-          <strong className="text-25 leading-[1.2] font-bold tracking-[-0.025em] text-[#096b9e] max-sm:text-[23px]">
+        {summary && <p className="mb-[18px] text-14 leading-[1.7] whitespace-pre-line text-summary">{summary}</p>}
+        <div className="flex flex-wrap items-baseline gap-x-[15px] gap-y-2.5 border-t border-price-line pt-[17px] pb-3 max-sm:flex-col max-sm:items-start max-sm:gap-1.5">
+          <strong className="text-25 leading-[1.2] font-bold tracking-[-0.025em] text-price max-sm:text-[23px]">
             {variant.price ? formatPrice(variant.price) : "Liên hệ báo giá"}
           </strong>
           {!variant.price && (
-            <span className="text-12 text-[#738996]">Giá &amp; khả năng cung ứng theo yêu cầu</span>
+            <span className="text-12 text-price-note">Giá &amp; khả năng cung ứng theo yêu cầu</span>
           )}
         </div>
         <PurchasePanel
@@ -118,13 +120,13 @@ function Overview({ product, variant }: { product: Product; variant: Product["va
         />
         <Help />
       </div>
-    </section>
+    </Panel>
   );
 }
 
 function Picture({ image, name }: { image: Product["media"][number] | undefined; name: string }) {
   const frame =
-    "relative flex h-full max-h-[500px] min-h-[365px] w-full items-center justify-center overflow-hidden rounded-[10px] border border-[#e4ebef] bg-[#f6f8fa] p-10 max-md:min-h-[325px] max-md:p-[22px] max-sm:h-[265px] max-sm:min-h-0";
+    "relative flex h-full max-h-[500px] min-h-[365px] w-full items-center justify-center overflow-hidden rounded-[10px] border border-picture-line bg-picture p-10 max-md:min-h-[325px] max-md:p-[22px] max-sm:h-[265px] max-sm:min-h-0";
   const height = "h-[330px] max-sm:h-[218px]";
   if (image === undefined) {
     return (
@@ -155,20 +157,20 @@ function Picture({ image, name }: { image: Product["media"][number] | undefined;
 
 function Help() {
   return (
-    <div className="grid grid-cols-[38px_minmax(0,1fr)_auto_auto] items-center gap-[9px] rounded-field border border-[#dceaf1] bg-[#f6fbfd] px-[11px] py-3 max-xl:grid-cols-[38px_minmax(0,1fr)_auto] max-sm:grid-cols-[34px_minmax(0,1fr)_auto] max-sm:gap-[7px] max-sm:px-[7px] max-sm:py-[9px]">
-      <div className="grid size-[38px] place-items-center rounded-control bg-[#e7f2f8] text-[#176b96] max-sm:size-[34px]">
+    <div className="grid grid-cols-[38px_minmax(0,1fr)_auto_auto] items-center gap-[9px] rounded-field border border-help-line bg-help px-[11px] py-3 max-xl:grid-cols-[38px_minmax(0,1fr)_auto] max-sm:grid-cols-[34px_minmax(0,1fr)_auto] max-sm:gap-[7px] max-sm:px-[7px] max-sm:py-[9px]">
+      <div className="grid size-[38px] place-items-center rounded-control bg-help-icon-soft text-help-icon max-sm:size-[34px]">
         <Icon name="headset" className="size-[21px]" />
       </div>
       <div>
-        <strong className="text-13 font-bold text-[#21485f]">Hỗ trợ kỹ thuật &amp; tìm nguồn hàng</strong>
+        <strong className="text-13 font-bold text-help-title">Hỗ trợ kỹ thuật &amp; tìm nguồn hàng</strong>
         <p className="mt-[3px] text-[11.5px] leading-normal text-muted">
           Đối chiếu mã, thông số và thiết bị thay thế.
         </p>
       </div>
-      <a className="text-13 font-[750] whitespace-nowrap text-[#126d9d] max-sm:text-12" href={PHONE.href}>
+      <a className="text-13 font-[750] whitespace-nowrap text-help-phone max-sm:text-12" href={PHONE.href}>
         {PHONE.text}
       </a>
-      <SupportButton className="rounded-[6px] border border-[#b6d6e7] bg-white p-2 py-[7px] text-12 font-bold whitespace-nowrap text-brand hover:bg-[#e8f4fa] max-xl:col-[2/4] max-xl:justify-self-start">
+      <SupportButton className="rounded-[6px] border border-help-button-line bg-white p-2 py-[7px] text-12 font-bold whitespace-nowrap text-brand hover:bg-control-hover max-xl:col-[2/4] max-xl:justify-self-start">
         Tư vấn
       </SupportButton>
     </div>
@@ -178,7 +180,7 @@ function Help() {
 function JumpLinks({ hasDocuments, hasRelated }: { hasDocuments: boolean; hasRelated: boolean }) {
   const link = (id: string, text: ReactNode) => (
     <a
-      className="-mb-px border-b-2 border-transparent py-[15px] text-13 font-[650] whitespace-nowrap text-[#647b8b] hover:border-brand hover:text-brand focus-visible:border-brand focus-visible:text-brand max-sm:py-3 max-sm:text-12"
+      className="-mb-px border-b-2 border-transparent py-[15px] text-13 font-[650] whitespace-nowrap text-jump-link hover:border-brand hover:text-brand focus-visible:border-brand focus-visible:text-brand max-sm:py-3 max-sm:text-12"
       href={`#${id}`}
     >
       {text}
@@ -221,12 +223,12 @@ function Documents({ documents }: { documents: Product["documents"] }) {
         {documents.map(({ name, url }, i) => (
           <a
             key={i}
-            className="flex items-center gap-2.5 rounded-[8px] border p-3 text-14 wrap-anywhere text-[#24475c] hover:border-[#8fbfda] hover:bg-[#f7fbfd]"
+            className="flex items-center gap-2.5 rounded-[8px] border p-3 text-14 wrap-anywhere text-document hover:border-document-line hover:bg-document-soft"
             href={url}
             target="_blank"
             rel="noopener noreferrer"
           >
-            <Icon name="file" className="size-5 text-[#176c9d]" />
+            <Icon name="file" className="size-5 text-document-icon" />
             <span>{name}</span>
             <span className="ml-auto flex flex-none items-center gap-[5px] text-12 text-brand">
               Xem tài liệu <Icon name="chevron" className="size-3.5" />
@@ -246,9 +248,10 @@ function Related({
   category: Product["breadcrumb"][number] | undefined;
 }) {
   return (
-    <section
+    <Panel
+      as="section"
       id={SECTIONS.related}
-      className={`${panel} mt-[26px] p-[18px] max-sm:mt-4 max-sm:px-2.5 max-sm:py-3`}
+      className="mt-[26px] scroll-mt-[18px] p-[18px] max-sm:mt-4 max-sm:px-2.5 max-sm:py-3"
       aria-labelledby="tieu-de-lien-quan"
     >
       <div className="mb-[15px] flex items-center justify-between gap-3">
@@ -256,13 +259,9 @@ function Related({
           Sản phẩm liên quan
         </h2>
         {category && (
-          <Link
-            className={`${outlineButton} max-sm:max-w-[100px] max-sm:p-[7px] max-sm:text-center max-sm:text-11 max-sm:leading-[1.25] max-sm:whitespace-normal`}
-            href={`/${category.slug}`}
-            prefetch={false}
-          >
+          <ButtonLink variant="outline" size="heading" href={`/${category.slug}`}>
             Xem cùng danh mục
-          </Link>
+          </ButtonLink>
         )}
       </div>
       <div className="grid grid-cols-5 gap-3 max-xl:grid-cols-4 max-md:grid-cols-3 max-sm:grid-cols-2 max-sm:gap-[9px]">
@@ -270,6 +269,6 @@ function Related({
           <ProductCard key={product.id} product={product} />
         ))}
       </div>
-    </section>
+    </Panel>
   );
 }

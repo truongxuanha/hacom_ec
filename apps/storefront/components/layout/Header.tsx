@@ -14,7 +14,7 @@ const barItem =
 export function Header() {
   return (
     <>
-      <div className="bg-topbar text-12 text-topbar-ink shadow-[inset_0_1px_#dde6ec]">
+      <div className="bg-topbar text-12 text-topbar-ink shadow-top-edge">
         <div className="mx-auto flex h-[33px] w-page items-center justify-between gap-[15px] max-sm:h-[31px] max-sm:gap-2">
           <div className="flex items-center gap-[22px]">
             <span className="flex items-center gap-1.5 whitespace-nowrap max-sm:hidden">
@@ -34,7 +34,7 @@ export function Header() {
           </div>
         </div>
       </div>
-      <header className="relative z-30 bg-white shadow-[0_1px_#d9e4ec]">
+      <header className="relative z-30 bg-white shadow-header">
         <div className="mx-auto flex h-[83px] w-page items-center justify-between gap-[30px] max-2xl:gap-[18px] max-lg:h-[77px] max-lg:gap-[15px] max-sm:grid max-sm:h-auto max-sm:grid-cols-[1fr_auto] max-sm:gap-y-[9px] max-sm:pt-2.5 max-sm:pb-[11px]">
           <Link
             className="flex flex-[0_0_240px] items-center gap-[13px] max-2xl:basis-[205px] max-2xl:gap-2 max-lg:flex-none max-sm:gap-1.5"
@@ -49,9 +49,9 @@ export function Header() {
               width={90}
               height={50}
             />
-            <span className="block max-w-[132px] text-12 leading-[1.35] font-[750] text-[#13365a] max-2xl:max-w-[110px] max-lg:hidden max-sm:block max-sm:max-w-[118px] max-sm:text-11">
+            <span className="block max-w-[132px] text-12 leading-[1.35] font-[750] text-company max-2xl:max-w-[110px] max-lg:hidden max-sm:block max-sm:max-w-[118px] max-sm:text-11">
               OKS VIỆT NAM
-              <span className="mt-[5px] block text-11 font-normal text-[#697f91] max-sm:hidden">
+              <span className="mt-[5px] block text-11 font-normal text-slogan max-sm:hidden">
                 Bạn của Cơ điện &amp; Mua hàng
               </span>
             </span>

@@ -25,19 +25,25 @@ function next(args: string[], settings: Settings) {
   return { child, exit, output: () => output };
 }
 
-interface Lifetimes {
+interface Options {
   /** Seconds after which pages and answers are refreshed, in place of the hour. */
   page?: number;
   /** The same for a page that has to do without its related products, in place of the minute. */
   incompletePage?: number;
+  /** A directory whose content is added to app/ of the copy: pages that no real build has. */
+  extraPages?: string;
 }
 
 /** Copies the application and builds it. */
-export async function build(settings: Settings, { page = 3600, incompletePage = 60 }: Lifetimes = {}): Promise<string> {
+export async function build(
+  settings: Settings,
+  { page = 3600, incompletePage = 60, extraPages }: Options = {},
+): Promise<string> {
   rmSync(COPY, { recursive: true, force: true });
   for (const file of FILES) {
     if (existsSync(join(ROOT, file))) cpSync(join(ROOT, file), join(COPY, file), { recursive: true });
   }
+  if (extraPages) cpSync(join(ROOT, extraPages), join(COPY, "app"), { recursive: true });
   setLifetime("lib/api.ts", 3600, page);
   setLifetime("lib/api.ts", 60, incompletePage);
   setLifetime("app/[slug]/page.tsx", 3600, page);

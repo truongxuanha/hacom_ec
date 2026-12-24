@@ -32,6 +32,8 @@ pnpm test:e2e
 
 Test hỏng để lại trace trong `.playwright/`.
 
+`e2e/pages/` chứa trang chỉ có trong bản build của test trình duyệt: `e2e/build.ts` chép nó vào `app/` của bản sao. `/ui-page` ở đó dùng thử các component chung. Bản build thật không có trang này.
+
 Trình duyệt chưa có Popover API (Chrome dưới 114, Firefox dưới 125, Safari dưới 17) mở và đóng menu danh mục bằng hai link và `:target`. Test giả lập các trình duyệt này bằng cách xóa phần chúng không hiểu khỏi trang.
 
 `build` không cần backend hay key. `test:production` và `test:e2e` build một bản sao trong `.production-test/`, nên không đụng tới `.next`; đừng chạy hai lệnh cùng lúc.
@@ -55,6 +57,7 @@ Server kiểm các biến khi khởi động; thiếu hoặc sai thì dừng nga
 | File | Việc |
 |---|---|
 | `app/[slug]/page.tsx` | Trang sản phẩm. Slug cũ thì chuyển hướng 308, slug không có thì 404 |
+| `components/ui/` | Component dùng chung, xem bên dưới |
 | `components/product/` | Các phần của trang sản phẩm, ghép trong `ProductView.tsx` |
 | `components/layout/` | Đầu trang, menu danh mục, chân trang: nằm trong layout nên có ở mọi trang |
 | `components/layout/HistoryGuard.tsx` | Tải lại trang khi khách bấm Back về một link `#...` mà Next.js bỏ qua, để nội dung khớp với địa chỉ |
@@ -84,6 +87,27 @@ Cache nằm trong bộ nhớ (tối đa 256 MB mỗi instance), không ghi ra đ
 - Dùng `expireTags` của `lib/page-cache.ts`, không dùng `revalidateTag` của Next.js: hàm đó không chờ như trên.
 - Next.js tự nạp `lib/page-cache.ts`, không qua bản build. File này phải có mặt khi chạy `next start`, và chỉ được import kiểu.
 
+## Component dùng chung
+
+Có sẵn gì trong `components/ui/`, dùng khi nào:
+
+| Component | Dùng khi | Chọn |
+|---|---|---|
+| `Button` | Mọi nút có chữ | `variant`: `primary`, `outline`, `brand` (ô tìm kiếm), `card` (thẻ sản phẩm). `size`: `medium` (mặc định), `heading` (cạnh tiêu đề), `column` (cột hẹp, chữ được xuống dòng), `card`, `search` |
+| `Button variant="bare"` | Bấm được nhưng không có dáng nút: mục menu, khung ảnh, chữ ở chân trang | `className` là toàn bộ giao diện |
+| `ButtonLink` | Link có dáng nút. Đường dẫn trong site hoặc `tel:`, `mailto:` | Như `Button` |
+| `IconButton` | Nút chỉ có icon. Bắt buộc có `label` cho trình đọc màn hình | `variant`: `outline`, `floating` (nổi trên ảnh), `soft` (nút đóng) |
+| `Field` | Nhãn, gợi ý, báo lỗi, dấu bắt buộc quanh một ô nhập | `{(control) => <Input {...control} name="email" />}` |
+| `Input`, `Textarea`, `Select` | Ô nhập, trong hoặc ngoài `Field` | `Input variant="bare"` khi khung bên ngoài đã hiện viền và focus |
+| `QuantityInput` | Số lượng từ 1 đến `MAX_QUANTITY` | `size`: `page` (trang sản phẩm), `row` (dòng trong giỏ) |
+| `Dialog` | Hộp thoại | `size`: `form`, `picture` |
+| `Panel` | Khung trắng có viền | `as`, `radius` |
+| `Badge` | Nhãn nhỏ | `variant`: `brand`, `count`, `picture` |
+
+- `className` truyền vào chỉ để đặt vị trí (cột, lề, `absolute`), trừ `variant="bare"`. Cần dáng khác thì thêm `variant` hoặc `size` trong component, không ghi đè bằng `!`.
+- ESLint báo lỗi khi dùng thẳng `<button>`, `<input>`, `<select>`, `<textarea>`, `<dialog>` ngoài `components/ui/`.
+- `QuantityInput` và `Dialog` là client component. Các component còn lại dùng được ở cả server và client.
+
 ## Token Tailwind
 
 Khai trong `@theme` của `app/globals.css`, giá trị lấy từ computed style của prototype. Thang màu, cỡ chữ, bo góc, bóng và điểm gãy mặc định của Tailwind đã tắt: `text-sm`, `rounded-md` hay `text-blue-600` gần giống nhưng không đúng thiết kế, nay không có tác dụng. Khoảng cách, độ đậm và `leading-*` vẫn là của Tailwind.
@@ -96,15 +120,22 @@ Khai trong `@theme` của `app/globals.css`, giá trị lấy từ computed styl
 | Thương hiệu | `brand`, `brand-dark`, `accent` | Menu, link, trạng thái đang chọn; khi rê chuột; số đếm màu cam |
 | Nút chính | `action`, `action-dark` | Nền; khi rê chuột. Khác `brand` một chút, đúng như prototype |
 | Nút phụ | `outline`, `outline-soft`, `outline-line` | Chữ; nền và viền khi rê chuột |
-| Thanh trên, chân trang | `topbar`, `topbar-ink`, `footer`, `footer-ink` | Nền và chữ |
+| Thanh trên, chân trang | `topbar`, `topbar-ink`, `footer`, `footer-ink`, `footer-*` | Nền và chữ; tiêu đề, chữ phụ, đường kẻ ở chân trang |
+| Đầu trang | `company`, `slogan`, `search-*`, `menu-*` | Tên cạnh logo; ô tìm kiếm; menu danh mục |
+| Form, hộp thoại | `field-line`, `placeholder`, `hint`, `danger`, `control-hover`, `quantity*`, `backdrop`, `close*` | Ô nhập và chữ quanh nó; ô số lượng; nền mờ và nút đóng |
+| Thẻ sản phẩm | `card-*`, `floating-*` | Từng phần của thẻ; nút lưu nổi trên ảnh |
+| Trang sản phẩm | `meta*`, `badge*`, `sku*`, `summary`, `price*`, `picture*`, `help*`, `jump-link`, `document*`, `table-*` | Tên theo phần của trang. `table-*` dùng cho cả bảng thông số và bảng trong mô tả |
 | Focus | `focus` | Viền focus, đã đặt sẵn cho link, nút và ô nhập |
 | Cỡ chữ | `text-11` … `text-25` | Tên là số px ở cỡ chữ gốc 16px. Không kèm `line-height`: mặc định kế thừa 1.6 |
 | Khoảng chữ | `tracking-control` | Chữ trong nút |
 | Bo góc | `rounded-chip` 5, `-control` 7, `-field` 9, `-panel` 11, `-card` 12 px | Nhãn nhỏ; nút; ô tìm kiếm; khung nội dung; thẻ sản phẩm |
-| Bóng | `shadow-button`, `-button-hover`, `-card`, `-menu` | Nút chính; thẻ sản phẩm; menu xổ xuống |
+| Bóng | `shadow-button`, `-button-hover`, `-card`, `-menu`, `-dialog` | Nút chính; thẻ sản phẩm; menu xổ xuống; hộp thoại |
+| | `shadow-top-edge`, `-header`, `-search-focus`, `-support`, `-support-hover`, `-floating`, `-picture-badge` | Một nơi mỗi token, theo tên |
 | Điểm gãy | `sm` 641, `md` 901, `lg` 1001, `xl` 1151, `2xl` 1251 px | `max-sm:` đúng bằng `max-width: 640px` của prototype, tương tự với các mốc khác |
 | Bề rộng | `w-page` | Khung nội dung 1360 px, lề tự đổi theo màn hình. Đi cùng `mx-auto` |
 
-Giá trị chỉ xuất hiện một lần thì viết thẳng, ví dụ `text-[34px]`. Dùng lại từ ba nơi thì thêm token.
+**Thêm token:** màu luôn là token, kể cả khi chỉ dùng một nơi; không viết mã hex trong component. Khai trong `@theme` theo nhóm ở trên, đặt tên theo việc nó làm (`price-note`), không theo sắc màu (`gray-3`). `--color-price-note` cho ra `text-price-note`, `bg-price-note`, `border-price-note`; `--shadow-dialog` cho ra `shadow-dialog`. Màu gần giống một token có sẵn vẫn là token riêng, vì giá trị theo prototype.
+
+Kích thước chỉ xuất hiện một lần thì viết thẳng, ví dụ `text-[34px]`. Dùng lại từ ba nơi thì thêm token.
 
 Font Inter theo giấy phép OFL (`public/assets/inter-OFL.txt`).

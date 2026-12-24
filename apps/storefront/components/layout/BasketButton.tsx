@@ -1,21 +1,21 @@
 import type { ReactNode } from "react";
+import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
 
 /** Will open the list of products to be quoted (Task 10). */
 export function BasketButton({ className, children }: { className: string; children: ReactNode }) {
   return (
-    <button className={className} type="button">
+    <Button variant="bare" className={className}>
       {children}
-    </button>
+    </Button>
   );
 }
 
 /** Will show how many products are in the list (Task 10): zero is right for a first visit. */
 export function BasketCount({ className }: { className: string }) {
   return (
-    <span
-      className={`grid h-[17px] min-w-[17px] place-content-center rounded-[20px] border border-white bg-accent text-[10px] leading-[14px] text-white ${className}`}
-    >
+    <Badge variant="count" className={className}>
       0
-    </span>
+    </Badge>
   );
 }

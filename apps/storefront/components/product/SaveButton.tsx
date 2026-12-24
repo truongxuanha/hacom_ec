@@ -1,19 +1,23 @@
-import { Icon } from "@/components/Icon";
+import { IconButton } from "@/components/ui/IconButton";
 import type { ProductReference } from "@/lib/product-reference";
 
 /** Will put the product on the list of saved ones, or take it off (Task 10). */
 export function SaveButton({
   product,
+  variant,
   className,
-  iconClassName,
 }: {
   product: ProductReference;
-  className: string;
-  iconClassName: string;
+  variant: "outline" | "floating";
+  className?: string;
 }) {
   return (
-    <button className={className} type="button" aria-pressed={false} aria-label={`Lưu sản phẩm ${product.name}`}>
-      <Icon name="heart" className={iconClassName} />
-    </button>
+    <IconButton
+      variant={variant}
+      className={className}
+      icon="heart"
+      label={`Lưu sản phẩm ${product.name}`}
+      aria-pressed={false}
+    />
   );
 }
