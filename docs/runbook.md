@@ -95,9 +95,11 @@ psql "postgresql://oks_app@<host>:5432/oks" \
 | `JOBRUNR_DASHBOARD_USERNAME`, `JOBRUNR_DASHBOARD_PASSWORD` | không dùng | **bắt buộc** | không dùng | không |
 | `JOBRUNR_WORKER_COUNT` | không dùng | tùy chọn | không dùng | `5` |
 | `OKS_BOOTSTRAP_ADMIN_EMAIL`, `OKS_BOOTSTRAP_ADMIN_PASSWORD`, `OKS_BOOTSTRAP_ADMIN_NAME` | chỉ lần khởi động đầu, mục 3 | không dùng | không dùng | rỗng; tên mặc định `Administrator` |
+| `OKS_INTERNAL_KEY` (key của storefront cho rate limit, mục 6) | cần khi có storefront | không dùng | không dùng | rỗng: không có key |
 | `SERVER_PORT`, `MANAGEMENT_PORT` | tùy chọn | tùy chọn | không dùng | `8080`, `8081` |
 
 - `worker` không có thông tin đăng nhập dashboard thì **không khởi động** (`DashboardCredentialsCheck`): dashboard JobRunr không bao giờ chạy với mật khẩu mặc định ở `prod`.
+- `OKS_INTERNAL_KEY`: tạo bằng `openssl rand -hex 32`, đặt cùng một giá trị cho `api` và server Next.js. Phải có ít nhất 32 ký tự ASCII nhìn thấy được, không có dấu cách hay xuống dòng; sai thì ứng dụng **không khởi động**, và thông báo lỗi chỉ nêu tên biến, không in giá trị. Đây là secret: không đưa vào biến `NEXT_PUBLIC_*` hay bất cứ thứ gì trình duyệt tải về.
 - `JOBRUNR_WORKER_COUNT` phải thấp hơn `DB_POOL_SIZE`: mỗi job đang chạy có thể giữ một kết nối.
 - `migrate` chỉ cần `DB_URL`, `DB_MIGRATOR_USERNAME` và `DB_MIGRATOR_PASSWORD`; nó không đọc `DB_USERNAME`, `DB_PASSWORD`, `VALKEY_URL` hay `OTEL_*`.
 
@@ -189,12 +191,13 @@ Valkey giữ session admin (`oks:session:*`), bucket rate limit (`oks:rl:*`), b�
 | `server.tomcat.remoteip.internal-proxies` | **Thu hẹp** còn địa chỉ của Nginx. Mặc định của Tomcat tin cả loopback lẫn mọi dải mạng private. Chỉ proxy được khai ở đây mới được thay địa chỉ khách và scheme bằng `X-Forwarded-For`/`X-Forwarded-Proto` |
 | `X-Forwarded-For` | Địa chỉ cuối cùng không thuộc `internal-proxies` được coi là địa chỉ khách. Đứng sau Cloudflare mà Nginx không khôi phục địa chỉ thật của khách (module `real_ip` với dải IP Cloudflare) thì ứng dụng thấy địa chỉ của Cloudflare, và rate limit tính theo địa chỉ đó cho mọi khách. Cách cấu hình Nginx thuộc task triển khai; đây là điều backend cần ở đó |
 | `X-Forwarded-Proto: https` | Nginx phải gửi. Thiếu thì cookie `XSRF-TOKEN` không có `Secure` (đã kiểm: có header từ proxy tin cậy thì cookie có `Secure`, không có thì không). Cookie `OKS_SESSION` luôn `Secure` ở `prod` |
+| `X-OKS-Internal-Key` | **Nginx phải xóa header này khỏi mọi request từ bên ngoài:** `proxy_set_header X-OKS-Internal-Key "";` ở mọi `location` chuyển tới `api` hoặc Next.js (`location` có `proxy_set_header` riêng thì không kế thừa dòng ở cấp trên). Chỉ Next.js, gọi thẳng `api` trong mạng nội bộ, được gửi header này. Không ghi header vào access log |
 | Nén response (Nginx `gzip`, Cloudflare) | **Tắt cho `/api/v1/admin/**`.** Nén biến ETag mạnh thành `W/"…"`, khiến `If-Match` bị từ chối với `412` |
 | Cache của Cloudflare | Bypass cho `/api/*` và `/admin/*` (technical-design mục 7.6, 8) |
 
-**Quyết định còn mở trước khi nối storefront (rà soát cuối, I-2; chủ dự án chưa chọn).** Nhóm rate limit `public-read` (300 / phút, khóa theo địa chỉ khách) tính mọi `GET /api/v1/**`. Next.js render phía server gọi `http://api:8080` từ một hoặc hai địa chỉ container, nên **mọi lượt render của mọi khách bị tính vào một hoặc hai "khách"**. Làm nóng cache sau khi purge, một crawler, hoặc một đợt tăng lưu lượng có thể đẩy nhóm này vượt hạn mức: khi đó ứng dụng trả `429` cho chính Next.js và trang render lỗi (nhóm `public-read` chỉ cho qua khi **Valkey** lỗi, không cho qua khi hết hạn mức). Hiện chưa có lời gọi nào từ storefront, nên chưa có gì hỏng. Hai hướng, chưa chọn hướng nào:
-1. **Khóa riêng cho lời gọi nội bộ:** miễn rate limit cho mạng tin cậy hoặc cho lời gọi mang token dịch vụ, hoặc tách thành một nhóm riêng có hạn mức cao hơn (thêm vào `oks.platform.rate-limit.groups` và bộ khớp nhóm; cần code và test).
-2. **Next.js chuyển tiếp địa chỉ khách:** Next.js gửi `X-Forwarded-For` của khách và địa chỉ của Next.js được khai trong `server.tomcat.remoteip.internal-proxies` (cùng cơ chế với Nginx), nên mỗi khách là một khóa. Không cần code backend, nhưng `internal-proxies` phải liệt kê đúng Next.js và Next.js phải tin đúng Nginx/Cloudflare ở phía trước nó.
+**Rate limit cho lời gọi của Next.js (đã quyết ngày 24/12/2026).** Nhóm `public-read` (300 / phút, khóa theo địa chỉ khách) tính mọi `GET /api/v1/**`, còn Next.js render cho mọi khách từ một hoặc hai địa chỉ container. Vì vậy Next.js gửi `OKS_INTERNAL_KEY` trong header `X-OKS-Internal-Key`, và request có key đúng không bị tính vào nhóm này (chỉ nhóm này: đăng nhập, tìm kiếm, biểu mẫu và admin vẫn bị tính).
+- Key sai hoặc thiếu ở một trong hai phía **không gây lỗi ngay**: request vẫn chạy và bị tính như của một khách, nên storefront chỉ hỏng (`429`) khi có nhiều trang chưa cache. Dấu hiệu: response cho Next.js có header `RateLimit`, hoặc counter `oks.ratelimit.rejected` với `group=public-read` tăng.
+- Đổi key: đặt giá trị mới cho cả hai phía rồi khởi động lại. Trong lúc hai phía lệch nhau, lời gọi của Next.js bị tính như thường.
 
 ## 7. Mô hình đe dọa (tóm tắt)
 
@@ -204,7 +207,7 @@ Valkey giữ session admin (`oks:session:*`), bucket rate limit (`oks:rl:*`), b�
 | R2 | Đoán mật khẩu | Argon2id (OWASP tối thiểu), khóa theo cặp và theo email, rate limit `login` 20 / 15 phút / IP (nhóm rate limit, khác với bộ đếm lần sai 10 / 30 phút), đếm nguyên tử bằng một script Lua nên request đến cùng lúc không vượt hạn mức, người dùng không tồn tại vẫn tốn một lần băm | Hai địa chỉ IP làm khóa được một tài khoản (mục 4) |
 | R3 | CSRF | `csrf.spa()`: cookie `XSRF-TOKEN` và header `X-XSRF-TOKEN` ở mọi request ghi (kể cả đăng nhập); `SameSite=Lax`; không bật CORS | Nginx gửi `X-Forwarded-Proto` (mục 6) |
 | R4 | Cố định session, dùng lại session sau đổi mật khẩu | Đăng nhập đổi id session và token CSRF; đổi mật khẩu hủy mọi session khác và cấp lại id cho session hiện tại | Chưa có: hủy mọi session khi tài khoản bị khóa hoặc đổi vai trò (thuộc task quản lý người dùng; công cụ có sẵn: `SessionRevoker.revokeAllExcept(user, null)`) |
-| R5 | Giả mạo địa chỉ khách để né rate limit | Chỉ tin `X-Forwarded-For` từ proxy khai báo; IPv6 gộp theo /64 | Thu hẹp `internal-proxies` (mục 6) |
+| R5 | Giả mạo địa chỉ khách, hoặc dùng key nội bộ, để né rate limit | Chỉ tin `X-Forwarded-For` từ proxy khai báo; IPv6 gộp theo /64. Key nội bộ so khớp theo thời gian cố định, chỉ miễn nhóm `public-read`, không mở quyền nào | Thu hẹp `internal-proxies`; Nginx xóa `X-OKS-Internal-Key` (mục 6). Lộ key thì đổi `OKS_INTERNAL_KEY` ở `api` và Next.js |
 | R6 | Lộ thông tin trong lỗi | Lỗi RFC 9457 có nội dung chung cho `5xx`; stack trace chỉ trong log; `detail` không lặp giá trị client gửi | Log có thể chứa email người dùng (nhật ký audit cũng vậy): giới hạn quyền đọc log |
 | R7 | Tài khoản ứng dụng bị chiếm qua lỗi SQL | `oks_app` chỉ có DML; `identity.audit_log` chỉ thêm, không sửa hay xóa được bằng `oks_app` | Mật khẩu `oks_migrator` chỉ đưa cho bước `migrate` |
 | R8 | Dashboard JobRunr và actuator lộ ra ngoài | Basic auth cho dashboard; actuator chỉ `health`, `info`, `prometheus` | Giữ cổng 8000, 8081 ngoài internet (mục 6) |
@@ -265,7 +268,7 @@ Cổng giữ nguyên như spec 14.1 và 15.8: `severity: HIGH,CRITICAL`, `ignore
 
 ## 11. Quyết định còn mở (chờ chủ dự án)
 
-Câu 1 đến 4 đã được chủ dự án quyết ngày 22/12/2026 và đã vào code; câu 5 còn mở (code đang theo spec và có thể đổi bằng một thay đổi nhỏ, nêu ở mục 6).
+Câu 1 đến 4 đã được chủ dự án quyết ngày 22/12/2026, câu 5 chốt trong spec lát cắt trang sản phẩm ngày 24/12/2026. Tất cả đã vào code.
 
 | # | Câu hỏi | Hiện tại | Đổi bằng |
 |---|---|---|---|
@@ -273,7 +276,7 @@ Câu 1 đến 4 đã được chủ dự án quyết ngày 22/12/2026 và đã v
 | 2 | ~~Ngưỡng khóa đăng nhập~~ **Đã quyết:** 10 lần sai trong 30 phút (ngoại lệ cho IP tin cậy vẫn chưa có; hai IP khóa được một tài khoản, mục 4) | 5 lần theo cặp, 10 lần theo email, 30 phút | `oks.identity.login.*` |
 | 3 | ~~Có ghi audit các lần đăng nhập bị chặn và địa chỉ sai định dạng không~~ **Đã quyết:** có (spec 8.6: email đã nhập, không bao giờ mật khẩu) | Ghi với `reason` là `throttled` hoặc `malformed-email`; giá trị sai định dạng bị cắt còn 64 ký tự và bỏ ký tự điều khiển | `Login`, `EnteredAddress` |
 | 4 | ~~Base image và Trivy~~ **Đã quyết:** cách (b) và (c) bên dưới | `apt-get upgrade` ở stage chạy; ngoại lệ có hạn cho `pebble` đến 05/01/2027; cổng Trivy không nới | Mục 10, "Cổng Trivy và ngoại lệ pebble" |
-| 5 | Rate limit cho lời gọi render phía server của Next.js (mục 6, I-2): khóa riêng cho lời gọi nội bộ, hoặc Next.js chuyển tiếp địa chỉ khách và được khai trong `internal-proxies` | Chưa chọn; chưa có lời gọi nào từ storefront | Mục 6 |
+| 5 | ~~Rate limit cho lời gọi render phía server của Next.js~~ **Đã quyết (24/12/2026):** key nội bộ, không chuyển tiếp địa chỉ khách (trang ISR dựng một lần cho mọi khách nên không gắn với địa chỉ nào) | Miễn nhóm `public-read` cho request có key đúng | `OKS_INTERNAL_KEY`, mục 6 |
 
 **Câu hỏi 4, đã quyết (22/12/2026): làm (b) và (c).** Bốn cách đã đưa ra:
 - (a) Chờ `eclipse-temurin:25-jre` mới rồi chạy lại `image`: không chọn (không biết bao lâu).

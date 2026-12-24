@@ -10,7 +10,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -214,6 +216,42 @@ class OpenApiContractTest {
                 });
 
         assertThat(optional).isEmpty();
+    }
+
+    /** As a number it would lose digits in JavaScript, and the server sends a string. */
+    @Test
+    void anAmountOfMoneyIsAString() {
+        JsonNode money =
+                JSON.readTree(apiDocs()).path("components").path("schemas").path("Money");
+
+        assertThat(money.path("properties").path("amount").path("type").asString())
+                .isEqualTo("string");
+        assertThat(money.path("required").valueStream().map(JsonNode::asString))
+                .containsExactlyInAnyOrder("amount", "currency");
+    }
+
+    /** Required only says that the member is there. A client also has to know which ones can be null, and which cannot. */
+    @Test
+    void membersThatCanBeNullSaySo() {
+        JsonNode schemas = JSON.readTree(apiDocs()).path("components").path("schemas");
+
+        assertThat(nullableMembers(schemas.path("ProductResponse")))
+                .containsExactlyInAnyOrder(
+                        "brand", "primaryCategoryId", "summary", "descriptionHtml", "seoTitle", "seoDescription");
+        assertThat(nullableMembers(schemas.path("VariantResponse"))).containsExactlyInAnyOrder("name", "sku", "price");
+        assertThat(nullableMembers(schemas.path("ImageResponse"))).containsExactlyInAnyOrder("alt", "width", "height");
+        assertThat(nullableMembers(schemas.path("ProductCardResponse")))
+                .containsExactlyInAnyOrder("brandName", "sku", "price", "image");
+    }
+
+    /** Those with the type null, on their own or as an alternative to a schema. */
+    private static List<String> nullableMembers(JsonNode schema) {
+        return schema.path("properties").properties().stream()
+                .filter(member -> member.getValue().findValues("type").stream()
+                        .flatMap(type -> type.isArray() ? type.valueStream() : Stream.of(type))
+                        .anyMatch(type -> type.asString().equals("null")))
+                .map(Map.Entry::getKey)
+                .toList();
     }
 
     private String apiDocs() {

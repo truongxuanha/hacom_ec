@@ -151,13 +151,13 @@ $MVN verify
 - `PublicPostPatternsTests`: ứng dụng không khởi động khi module đăng ký pattern `POST` công khai quá rộng hoặc trỏ vào phần riêng tư.
 - `ContainerErrorTests`: lỗi không tới được Spring MVC (`sendError`, exception trong filter, firewall, connector của Tomcat), cũng chạy server thật.
 - `IdempotencyTests`, `ConcurrentIdempotencyTests`, `RequestFingerprintTests`: chống gửi trùng. Bản đồng thời chạy server thật và dùng `pg_stat_activity` để chứng minh request trùng đang chờ khóa của request đầu.
-- `RateLimitTests`, `RateLimitValkeyDownTests`, `RateLimitValkeyOutageTests`, `ClientIpTests`, `RateLimitSwitchTests`: hạn mức theo nhóm, fail-open/fail-closed khi Valkey ngừng, địa chỉ khách (kể cả `X-Forwarded-For` giả từ nguồn không tin cậy), công tắc khẩn.
+- `RateLimitTests`, `RateLimitValkeyDownTests`, `RateLimitValkeyOutageTests`, `ClientIpTests`, `RateLimitSwitchTests`, `TrustedCallerTests`: hạn mức theo nhóm, fail-open/fail-closed khi Valkey ngừng, địa chỉ khách (kể cả `X-Forwarded-For` giả từ nguồn không tin cậy), công tắc khẩn, key nội bộ của storefront.
 - `TransactionalEnqueueTests`, `ApiRoleDoesNotProcessJobsTests`, `JobRunrProfileConfigurationTests`, `DashboardCredentialsCheckTests`, `IdempotencyCleanupJobHandlerTests`: job tạo trong cùng transaction (commit thì có job, rollback thì không), vai trò `api` không chạy job, job dọn khóa idempotency.
 - `TwoLevelCacheTests`, `CrossProcessInvalidationTests`, `CacheOutageTests`, `CacheValkeyDownTests`: cache hai tầng, hủy L1 ở tiến trình khác trong vòng 1 giây, cache vẫn phục vụ khi Valkey ngừng.
 - `MigrateRoleTests`, `FlywayModeTests`, `DatabaseRolesTests`: vai trò `migrate` thoát mã `0`, `api` ở `prod` dừng khi schema cũ hơn code, `oks_app` chạy DDL bị từ chối.
 - `ObservabilityTests`, `OtelProfileConfigurationTests`, `TraceIdsTests`: `trace.id` trong log JSON, readiness và liveness, endpoint Prometheus ở cổng quản trị, cấu hình OTLP theo profile.
 - Package `vn.oks.identity`: test của domain, use case (không cần Spring), adapter jOOQ với PostgreSQL thật, và luồng web (`AuthFlowTests`, `PasswordFlowTests`, `SessionCookieTests` chạy server thật). `ValkeyLoginAttemptGuardTests` chứng minh bộ đếm đăng nhập sai không bị vượt khi nhiều request đến cùng lúc; `BootstrapAdminRunnerTests` chứng minh hai instance khởi động cùng lúc chỉ tạo một admin.
-- Package `vn.oks.catalog`: domain, repository và read model `product_page_view` trên PostgreSQL thật. `ConcurrentPageRebuildTests` chứng minh sửa sản phẩm và đổi tên thương hiệu cùng lúc thì trang vẫn có cả hai thay đổi.
+- Package `vn.oks.catalog`: domain, repository và read model `product_page_view` trên PostgreSQL thật, API công khai (`ProductApiTests`). `ConcurrentPageRebuildTests` chứng minh sửa sản phẩm và đổi tên thương hiệu cùng lúc thì trang vẫn có cả hai thay đổi.
 - `OpenApiContractTest`: tài liệu OpenAPI sinh ra khớp file đã commit (mục [Hợp đồng OpenAPI và api-client](#hợp-đồng-openapi-và-api-client)).
 - `AotTrainingProfileTests`: lần chạy luyện AOT của image không cần database hay Valkey (mục [Image](#image)).
 - `ValkeyDownAtStartupTests`, `SessionExpiryListenerStarterTests`: `api` và `worker` ở profile `prod` khởi động được khi địa chỉ Valkey không ai nghe (liveness `UP`, đọc công khai `200`, đăng nhập `503`), tự đăng ký nghe việc hết hạn session khi Valkey lên, và kiểm tra `notify-keyspace-events`.
@@ -356,6 +356,7 @@ Bucket4j với bucket lưu trên Valkey (key `oks:rl:<nhóm>:<ip|user>`, phần 
 - Module thêm biểu mẫu công khai: ghi pattern vào giá trị mặc định của `patterns` ở nhóm `public-submit`, ví dụ `${oks.platform.rate-limit.public-submit.patterns:POST /api/v1/quote-requests}` (nhiều pattern cách nhau bằng dấu phẩy).
 - Theo dõi: counter `oks.ratelimit.rejected` và `oks.ratelimit.backend-errors` (tag `group`).
 - Công tắc khẩn `oks.platform.rate-limit.enabled` (mặc định `true`): chỉ `false` mới tắt limiter, kể cả giới hạn đăng nhập, và lúc khởi động có log `WARN`. Giá trị khác `true`/`false` (rỗng, `yes`, `off`, `0`, gõ sai) làm ứng dụng không khởi động được. Riêng trong file YAML, `off`/`no`/`on`/`yes` không đặt trong nháy được YAML đọc thành `false`/`true` trước khi tới ứng dụng.
+- **Key nội bộ của storefront** (`oks.platform.rate-limit.internal-key`, biến `OKS_INTERNAL_KEY`): server Next.js gọi API thay cho mọi khách từ một địa chỉ, nên gửi key này trong header `X-OKS-Internal-Key` để không bị tính vào `public-read`. Chỉ nhóm này được miễn; key không mở thêm quyền nào. Key sai, rỗng hoặc server chưa cấu hình thì request vẫn được phục vụ và bị tính như thường. Key phải có ít nhất 32 ký tự ASCII nhìn thấy được, không có dấu cách; sai thì ứng dụng không khởi động (thông báo lỗi không in key). Phần cần làm ở Nginx: [runbook, mục 6](../../docs/runbook.md#6-proxy-và-mạng).
 - Test tắt limiter (`oks.platform.rate-limit.enabled=false`); test nào cần thì tự bật.
 
 **IP khách** (`ClientIp`): IPv4 tính nguyên địa chỉ. IPv6 gộp theo mạng /64 (ví dụ `2001:db8:1:2:0:0:0:0/64`), vì một thuê bao thường được cấp cả /64 và đổi địa chỉ tùy ý trong đó. IPv4-mapped (`::ffff:a.b.c.d`) tính như IPv4. `X-Forwarded-For` và `X-Forwarded-Proto` chỉ được tin khi request đến từ proxy khai trong `server.tomcat.remoteip.internal-proxies`. Mặc định của Tomcat gồm loopback và mọi dải mạng private, nên khi deploy phải thu hẹp theo mạng của Nginx và không để cổng 8080 lộ ra ngoài mạng đó.
@@ -481,7 +482,8 @@ pnpm -F @oks/api-client check
 - **DTO response mới** phải đánh dấu mọi thành phần `@Schema(requiredMode = REQUIRED)` (xem `AuthDtos.MeResponse`): springdoc không suy ra `required` từ `@NullMarked`, và thiếu thì client TypeScript có mọi trường là tùy chọn. `OpenApiContractTest` báo lỗi và nói phải thêm gì khi một schema `*Response` thiếu.
 - Mọi operation liệt kê đủ 11 mã lỗi (`400, 401, 403, 404, 409, 412, 422, 428, 429, 500, 503`) với schema `Problem`: đồng nhất, không theo từng endpoint. Có endpoint đưa ra 412 hay 428 mà thực tế không bao giờ gặp (ví dụ đăng nhập); khi một module cần thu hẹp thì làm trong `OpenApiConfiguration`.
 - Gói export thẳng mã nguồn TypeScript (`"exports": "./src/index.ts"`, không có bước build): nơi dùng (storefront, admin) tự biên dịch. Client gửi `credentials: "include"` và tự gắn header `X-XSRF-TOKEN` từ cookie `XSRF-TOKEN` vào mọi request không phải `GET`/`HEAD`. **Người chưa đăng nhập phải gọi `GET /api/v1/auth/csrf` một lần** trước request ghi đầu tiên, vì cookie chỉ được tạo khi có người hỏi.
-- Chưa có endpoint nào trả `Money`. Khi có, schema của `Money.amount` phải được ép thành `string` (springdoc mặc định sinh `number`), để client TypeScript không nhận số thực và mất độ chính xác.
+- Thành phần có thể là `null` thì đánh dấu `@Nullable` trên DTO: schema ghi thêm kiểu `null` (`java-nullable-property-customizer` trong `application.yml`) và client TypeScript buộc nơi dùng phải xử lý. `REQUIRED` vẫn cần, vì trường luôn có mặt trong JSON.
+- `Money.amount` là `string` trong hợp đồng (`OpenApiConfiguration` thay schema mà springdoc suy ra), để client TypeScript không nhận số thực và mất độ chính xác.
 - Chưa có: `securitySchemes` (cookie session, `X-XSRF-TOKEN`) trong tài liệu, và thẻ (`tag`) đặt tên cho từng nhóm endpoint (đang là `auth-controller`).
 
 ## Cấu trúc module
@@ -596,6 +598,7 @@ Biến môi trường dùng ở staging/production. Bảng theo từng vai trò,
 | `JOBRUNR_DASHBOARD_USERNAME`, `JOBRUNR_DASHBOARD_PASSWORD` | Đăng nhập dashboard JobRunr; bắt buộc cho `worker`, không có mặc định ở `prod` |
 | `JOBRUNR_WORKER_COUNT` | Chỉ cho `worker`: số job chạy đồng thời (mặc định 5). Mỗi job đang chạy có thể giữ một kết nối, nên để thấp hơn `DB_POOL_SIZE` |
 | `OKS_BOOTSTRAP_ADMIN_EMAIL`, `OKS_BOOTSTRAP_ADMIN_PASSWORD`, `OKS_BOOTSTRAP_ADMIN_NAME` | Admin đầu tiên, chỉ đọc khi chưa có user nào (tên mặc định `Administrator`). **Gỡ mật khẩu khỏi cấu hình sau lần khởi động đầu** |
+| `OKS_INTERNAL_KEY` | Key storefront gửi để không bị tính vào rate limit `public-read` (mục [Rate limit](#rate-limit)); rỗng là không có |
 | `SERVER_PORT`, `MANAGEMENT_PORT` | Mặc định 8080 và 8081 |
 
 Profile `prod` tắt Swagger/OpenAPI, đặt cookie session `Secure` và ghi log dạng JSON. Mỗi module có `@ConfigurationProperties` dạng record với tiền tố `oks.<module>`, có kiểm tra giá trị khi khởi động; giá trị sai thì ứng dụng không khởi động. `spring.autoconfigure.exclude` đã có trong `application.yml` (tắt `UserDetailsServiceAutoConfiguration` và `EventPublicationAutoConfiguration`): đặt cùng khóa ở nơi khác sẽ **thay** cả danh sách, không nối thêm.
@@ -699,8 +702,8 @@ Hai workflow GitHub Actions ở `.github/workflows/` (chi tiết, tên check và
 
 ## Quyết định còn mở
 
-Code đang theo spec; chi tiết, giá trị hiện tại và cách đổi: [runbook, mục 11](../../docs/runbook.md#11-quyết-định-còn-mở-chờ-chủ-dự-án).
+Hiện không còn câu hỏi nào mở. Các quyết định đã chốt, giá trị hiện tại và cách đổi: [runbook, mục 11](../../docs/runbook.md#11-quyết-định-còn-mở-chờ-chủ-dự-án).
 
 Chủ dự án đã quyết ngày 22/12/2026: mật khẩu tối thiểu 8 ký tự; khóa đăng nhập sau 10 lần sai trong 30 phút (5 lần theo cặp email + IP); ghi audit cả lần đăng nhập bị chặn và lần có địa chỉ sai định dạng. Cùng ngày, chủ dự án chọn cách xử lý lỗ hổng của base image: `apt-get upgrade` ở stage chạy của image và ngoại lệ có hạn (đến 05/01/2027) cho `/usr/bin/pebble` ở cổng Trivy (mục CI).
 
-1. Rate limit cho lời gọi render phía server của Next.js (nhóm `public-read` tính cả storefront vào một hoặc hai địa chỉ): hai hướng ở runbook, mục 6; quyết định trước khi nối storefront.
+Rate limit cho lời gọi render phía server của Next.js đã chốt ngày 24/12/2026: key nội bộ (mục [Rate limit](#rate-limit)).

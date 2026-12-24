@@ -110,13 +110,13 @@ public record ProductsChanged(List<Change> changes) {
 - Tạo: `routing/adapter/in/web/RouteController.java`, `catalog/adapter/in/web/{ProductController,ProductDtos}.java`, `catalog/application/query/{GetProductPage,ListRelatedProducts}.java`
 - Tạo: `platform/ratelimit/TrustedCaller.java`; sửa `RateLimitFilter`, `RateLimitProperties`, `OpenApiConfiguration`
 
-- [ ] **Bước 1: Test API** theo bảng spec mục 6: 200, 404 cho slug lạ và bản nháp, `moved = true` cho slug cũ, `If-None-Match` trả 304, DTO có đủ `requiredMode`. `Money.amount` phải là `string` trong `openapi.json` (README backend đã báo trước việc này).
-- [ ] **Bước 2: Test rate limit:**
+- [x] **Bước 1: Test API** theo bảng spec mục 6: 200, 404 cho slug lạ và bản nháp, `moved = true` cho slug cũ, `If-None-Match` trả 304, DTO có đủ `requiredMode`. `Money.amount` phải là `string` trong `openapi.json` (README backend đã báo trước việc này).
+- [x] **Bước 2: Test rate limit:**
   - Key đúng: 301 request `GET` đều qua.
   - Key sai, key rỗng, hoặc server chưa cấu hình key: request thứ 301 nhận 429.
   - Key đúng gọi `POST /api/v1/auth/login`: vẫn bị giới hạn như thường.
-- [ ] **Bước 3: Viết code.** `TrustedCaller` so khớp bằng `MessageDigest.isEqual`. Cấu hình `oks.platform.rate-limit.internal-key: ${OKS_INTERNAL_KEY:}`; giá trị khác rỗng phải dài ít nhất 32 ký tự, ngắn hơn thì ứng dụng không khởi động. Key không được ghi ra log.
-- [ ] **Bước 4: Cập nhật hợp đồng OpenAPI, runbook** (biến mới; Nginx phải xóa header `X-OKS-Internal-Key` từ bên ngoài), `verify`, commit `feat(catalog): public product and route endpoints`.
+- [x] **Bước 3: Viết code.** `TrustedCaller` so khớp bằng `MessageDigest.isEqual`. Cấu hình `oks.platform.rate-limit.internal-key: ${OKS_INTERNAL_KEY:}`; giá trị khác rỗng phải dài ít nhất 32 ký tự, ngắn hơn thì ứng dụng không khởi động. Key không được ghi ra log.
+- [x] **Bước 4: Cập nhật hợp đồng OpenAPI, runbook** (biến mới; Nginx phải xóa header `X-OKS-Internal-Key` từ bên ngoài), `verify`, commit `feat(catalog): public product and route endpoints`.
 
 ## Task 5: API admin và làm sạch HTML
 

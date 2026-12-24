@@ -83,6 +83,7 @@ class RateLimitConfiguration {
         FilterRegistrationBean<RateLimitFilter> registration = new FilterRegistrationBean<>(new RateLimitFilter(
                 properties.limiting(),
                 new RateLimitRoutes(properties.groups()),
+                new TrustedCaller(properties.internalKey()),
                 new RateLimitBuckets(proxyManager::getObject),
                 problems,
                 meters));

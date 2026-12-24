@@ -109,7 +109,7 @@ class RateLimitSwitchTests {
         new ApplicationContextRunner()
                 .withUserConfiguration(Properties.class)
                 .run(context -> assertThat(context.getBean(RateLimitProperties.class))
-                        .hasToString("RateLimitProperties[enabled=true, groups=[]]"));
+                        .hasToString("RateLimitProperties[enabled=true, internalKey=not set, groups=[]]"));
     }
 
     /**

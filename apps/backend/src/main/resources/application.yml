@@ -73,6 +73,10 @@ spring:
 # describes a response it cannot tell the type of for "*/*", and the generated client has no type to give it.
 springdoc:
   default-produces-media-type: application/json
+  model-converters:
+    # Describes a member marked @Nullable as one that can be null, instead of promising the client a value.
+    java-nullable-property-customizer:
+      enabled: true
 
 # Background jobs. Every role can enqueue them; only the worker role runs them (application-worker.yml).
 jobrunr:
@@ -114,6 +118,10 @@ oks:
     rate-limit:
       # The kill switch. Only false switches limiting off; a value that is neither true nor false stops the application.
       enabled: true
+      # A request with this key in X-OKS-Internal-Key is not counted against public-read; every other group counts it as usual.
+      # For the server of the storefront, which reads for all visitors from one address. Empty means no such caller; a key has
+      # 32 characters or more.
+      internal-key: ${OKS_INTERNAL_KEY:}
       groups:
         # Every attempt counts, before the password is looked at; failed passwords are limited separately by identity.
         - name: login
