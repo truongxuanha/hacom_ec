@@ -243,6 +243,25 @@ class OpenApiContractTest {
                 .containsExactlyInAnyOrder("alt", "width", "height", "fallbackUrl");
         assertThat(nullableMembers(schemas.path("ProductCardResponse")))
                 .containsExactlyInAnyOrder("brandName", "sku", "price", "image");
+        assertThat(nullableMembers(schemas.path("CategoryResponse")))
+                .containsExactlyInAnyOrder("seoTitle", "seoDescription");
+    }
+
+    /** The server reads both as text to refuse what is no page number; the client is to know what they are. */
+    @Test
+    void aListSaysWhichPagesAndOrdersThereAre() {
+        JsonNode paths = JSON.readTree(apiDocs()).path("paths");
+
+        for (String path : List.of("/api/v1/products", "/api/v1/categories/{slug}/products")) {
+            JsonNode parameters = paths.path(path).path("get").path("parameters");
+            JsonNode page = querySchema(parameters, "page");
+            JsonNode sort = querySchema(parameters, "sort");
+
+            assertThat(page.path("type").asString()).isEqualTo("integer");
+            assertThat(page.path("maximum").asInt()).isEqualTo(9999);
+            assertThat(sort.path("enum").valueStream().map(JsonNode::asString))
+                    .containsExactly("newest", "name-asc", "name-desc");
+        }
     }
 
     /** The parameter is a type of ours, which springdoc would describe as a query parameter with the name of its member. */
@@ -284,6 +303,16 @@ class OpenApiContractTest {
         assertThat(nullableMembers(schemas.path("VariantRequest")))
                 .containsExactlyInAnyOrder("id", "name", "sku", "price");
         assertThat(nullableMembers(schemas.path("ImageRequest"))).containsExactlyInAnyOrder("alt", "width", "height");
+    }
+
+    private static JsonNode querySchema(JsonNode parameters, String name) {
+        return parameters
+                .valueStream()
+                .filter(parameter -> parameter.path("in").asString().equals("query"))
+                .filter(parameter -> parameter.path("name").asString().equals(name))
+                .findFirst()
+                .orElseThrow()
+                .path("schema");
     }
 
     /** Those with the type null, on their own or as an alternative to a schema. */

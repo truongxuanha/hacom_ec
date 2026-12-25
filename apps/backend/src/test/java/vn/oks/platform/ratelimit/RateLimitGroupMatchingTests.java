@@ -76,6 +76,7 @@ class RateLimitGroupMatchingTests {
         "GET, /api/v1/admin/x, admin",
         "DELETE, /api/v1/admin/x/1, admin",
         "GET, /api/v1/products, public-read",
+        "GET, /api/v1/categories/plc/products, public-read",
         // Spring MVC answers HEAD with the GET handler, so it must count like GET.
         "HEAD, /api/v1/products, public-read",
         "HEAD, /api/v1/search/suggest, search-suggest",

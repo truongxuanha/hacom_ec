@@ -26,7 +26,7 @@ import vn.oks.catalog.domain.CategoryId;
 import vn.oks.catalog.events.ProductsChanged.CategoryPage;
 
 /** Some categories together with everything they are inside, read in one statement. */
-final class CategoryTree {
+public final class CategoryTree {
 
     private static final Name REACHED = DSL.name("reached");
     private static final Field<UUID> REACHED_ID = DSL.field(DSL.name("reached", "id"), CATEGORIES.ID.getDataType());
@@ -39,7 +39,7 @@ final class CategoryTree {
         this.categories = categories;
     }
 
-    static CategoryTree above(DSLContext dsl, Collection<UUID> ids) {
+    public static CategoryTree above(DSLContext dsl, Collection<UUID> ids) {
         CommonTableExpression<?> reached = reach(ids, CATEGORIES.ID.eq(REACHED_PARENT));
         return new CategoryTree(dsl
                 .withRecursive(reached)
@@ -59,7 +59,7 @@ final class CategoryTree {
     }
 
     /** From the top category down to this one; empty for null. */
-    List<Category> pathTo(@Nullable CategoryId id) {
+    public List<Category> pathTo(@Nullable CategoryId id) {
         Deque<Category> path = new ArrayDeque<>();
         Set<CategoryId> seen = new HashSet<>();
         Category category = id == null ? null : categories.get(id);

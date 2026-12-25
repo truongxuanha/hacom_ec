@@ -32,6 +32,18 @@ public class StatementCounter implements ExecuteListenerProvider {
 
     /** The one statement that has this in its text. */
     public Query queryDuring(Runnable work, String part) {
+        List<Query> found = queriesDuring(work).stream()
+                .filter(query -> query.getSQL().contains(part))
+                .toList();
+        assertThat(found).hasSize(1);
+        return found.getFirst();
+    }
+
+    public Query lastDuring(Runnable work) {
+        return queriesDuring(work).getLast();
+    }
+
+    private List<Query> queriesDuring(Runnable work) {
         queries.clear();
         keeping = true;
         try {
@@ -39,10 +51,7 @@ public class StatementCounter implements ExecuteListenerProvider {
         } finally {
             keeping = false;
         }
-        List<Query> found =
-                queries.stream().filter(query -> query.getSQL().contains(part)).toList();
-        assertThat(found).hasSize(1);
-        return found.getFirst();
+        return List.copyOf(queries);
     }
 
     private void count(ExecuteContext context) {

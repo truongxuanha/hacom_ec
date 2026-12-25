@@ -32,7 +32,7 @@ public final class ProductDtos {
             @Schema(requiredMode = RequiredMode.REQUIRED) @Nullable
             UUID primaryCategoryId,
 
-            @Schema(requiredMode = RequiredMode.REQUIRED) List<CategoryResponse> breadcrumb,
+            @Schema(requiredMode = RequiredMode.REQUIRED) List<ProductCategoryResponse> breadcrumb,
 
             @Schema(requiredMode = RequiredMode.REQUIRED) @Nullable
             String summary,
@@ -55,7 +55,7 @@ public final class ProductDtos {
             @Schema(requiredMode = RequiredMode.REQUIRED) UUID id,
             @Schema(requiredMode = RequiredMode.REQUIRED) String name) {}
 
-    public record CategoryResponse(
+    public record ProductCategoryResponse(
             @Schema(requiredMode = RequiredMode.REQUIRED) UUID id,
             @Schema(requiredMode = RequiredMode.REQUIRED) String name,
             @Schema(requiredMode = RequiredMode.REQUIRED) String slug) {}
@@ -131,4 +131,18 @@ public final class ProductDtos {
 
             @Schema(requiredMode = RequiredMode.REQUIRED) @Nullable
             ImageResponse image) {}
+
+    /**
+     * A page of a list of products.
+     *
+     * @param pageSize how many products a full page has
+     * @param totalItems the products on all pages together
+     * @param totalPages 0 when there are no products; the first page can be asked for even then
+     */
+    public record ProductListResponse(
+            @Schema(requiredMode = RequiredMode.REQUIRED) List<ProductCardResponse> items,
+            @Schema(requiredMode = RequiredMode.REQUIRED) int page,
+            @Schema(requiredMode = RequiredMode.REQUIRED) int pageSize,
+            @Schema(requiredMode = RequiredMode.REQUIRED) long totalItems,
+            @Schema(requiredMode = RequiredMode.REQUIRED) int totalPages) {}
 }
