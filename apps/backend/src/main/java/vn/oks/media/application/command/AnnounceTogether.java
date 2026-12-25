@@ -26,6 +26,10 @@ class AnnounceTogether {
 
     /**
      * Leaves out those that somebody else has announced meanwhile. When a listener fails, all of them stay to be announced.
+     * <p>
+     * The listener that rebuilds pages takes the lock of the catalogue on brands and categories, and this has written to a
+     * table before. That is safe only as long as nobody who has that lock waits for {@code media.unannounced}: a migration
+     * that changes that table must not take it.
      *
      * @param pictures address by id
      */

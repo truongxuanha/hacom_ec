@@ -17,8 +17,8 @@ public interface Storefronts {
     void revalidate(List<String> tags);
 
     /**
-     * Requests the pages from every instance, in this order, for a limited time and as long as it answers. Pages that fail or are left out
-     * are logged: the next visitor renders them.
+     * Requests the pages from every instance, in this order, for a limited time and as long as it answers. Pages that fail or
+     * are left out are logged: the next visitor renders them.
      */
     void warmUp(List<PagePath> pages);
 }
