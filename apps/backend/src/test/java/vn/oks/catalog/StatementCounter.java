@@ -1,13 +1,14 @@
 package vn.oks.catalog;
 
-import java.util.Objects;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 import org.jooq.ExecuteContext;
 import org.jooq.ExecuteListener;
 import org.jooq.ExecuteListenerProvider;
 import org.jooq.Query;
-import org.jspecify.annotations.Nullable;
 import org.springframework.boot.test.context.TestComponent;
 
 /** Counts what jOOQ sends to the database, and keeps it for a closer look. */
@@ -15,7 +16,8 @@ import org.springframework.boot.test.context.TestComponent;
 public class StatementCounter implements ExecuteListenerProvider {
 
     private final AtomicInteger statements = new AtomicInteger();
-    private final AtomicReference<@Nullable Query> first = new AtomicReference<>();
+    private final List<Query> queries = new CopyOnWriteArrayList<>();
+    private volatile boolean keeping;
 
     @Override
     public ExecuteListener provide() {
@@ -28,14 +30,26 @@ public class StatementCounter implements ExecuteListenerProvider {
         return statements.get() - before;
     }
 
-    public Query firstDuring(Runnable work) {
-        first.set(null);
-        work.run();
-        return Objects.requireNonNull(first.get());
+    /** The one statement that has this in its text. */
+    public Query queryDuring(Runnable work, String part) {
+        queries.clear();
+        keeping = true;
+        try {
+            work.run();
+        } finally {
+            keeping = false;
+        }
+        List<Query> found =
+                queries.stream().filter(query -> query.getSQL().contains(part)).toList();
+        assertThat(found).hasSize(1);
+        return found.getFirst();
     }
 
     private void count(ExecuteContext context) {
         statements.incrementAndGet();
-        first.compareAndSet(null, context.query());
+        Query query = context.query();
+        if (keeping && query != null) {
+            queries.add(query);
+        }
     }
 }

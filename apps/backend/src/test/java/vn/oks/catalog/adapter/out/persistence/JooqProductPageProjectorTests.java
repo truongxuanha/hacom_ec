@@ -498,7 +498,8 @@ class JooqProductPageProjectorTests {
     /** Of the statement that is really sent. With a few pages PostgreSQL would read them all, whatever index there is. */
     @Test
     void pagesAreFoundByTheirPicturesThroughTheIndex() {
-        Query lookup = statements.firstDuring(() -> projector.rebuildUsing(List.of(address("nowhere"))));
+        Query lookup =
+                statements.queryDuring(() -> projector.rebuildUsing(List.of(address("nowhere"))), "picture_urls");
         dsl.execute("set local enable_seqscan = off");
         // Leaves the primary key out, which could be read from one end to the other; an index on arrays needs no such
         // scan.

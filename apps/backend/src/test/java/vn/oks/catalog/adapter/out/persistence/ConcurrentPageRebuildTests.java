@@ -3,6 +3,7 @@ package vn.oks.catalog.adapter.out.persistence;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
+import static org.junit.jupiter.api.DynamicTest.dynamicTest;
 import static vn.oks.catalog.ContentBuilder.content;
 import static vn.oks.catalog.ContentBuilder.like;
 import static vn.oks.jooq.catalog.Tables.PRODUCTS;
@@ -11,6 +12,7 @@ import static vn.oks.jooq.catalog.Tables.PRODUCT_PAGE_VIEW;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutionException;
@@ -21,7 +23,9 @@ import java.util.stream.Stream;
 import org.jooq.DSLContext;
 import org.jooq.JSONB;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -274,6 +278,28 @@ class ConcurrentPageRebuildTests {
             other.get(10, TimeUnit.SECONDS);
         }
         assertThat(page(last).media().getFirst().fallbackUrl()).isEqualTo(PageTestPictures.fallbackUrl('1'));
+    }
+
+    /** As a migration does that changes these tables: a rebuild that has read one of them would never get the lock. */
+    @TestFactory
+    Stream<DynamicTest> aRebuildReadsNothingBeforeItHasTheLockOnBrandsAndCategories() {
+        String url = address();
+        Category category = tx.execute(status -> data.category("Category", null));
+        assertThat(category).isNotNull();
+        Product shown = shownWith(url);
+        Map<String, Runnable> rebuilds = Map.of(
+                "of products", () -> data.rebuild(shown),
+                "of brands", () -> projector.rebuildOfBrands(List.of(brand.id())),
+                "of categories", () -> projector.rebuildOfCategories(List.of(category.id())),
+                "of pictures", () -> projector.rebuildUsing(List.of(url)));
+        return rebuilds.entrySet().stream()
+                .map(rebuild -> dynamicTest(
+                        rebuild.getKey(),
+                        () -> whileUncommitted(
+                                () -> TaxonomyLock.forTaxonomyChange(dsl),
+                                rebuild.getValue(),
+                                () -> dsl.execute("lock table catalog.products, catalog.categories,"
+                                        + " catalog.product_page_view in access exclusive mode"))));
     }
 
     /** More than are worked on at a time: the first half has one picture and the second half the other. */

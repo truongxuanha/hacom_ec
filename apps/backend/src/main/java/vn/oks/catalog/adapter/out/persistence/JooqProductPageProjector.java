@@ -48,6 +48,10 @@ import vn.oks.media.Picture;
 import vn.oks.media.PictureLibrary;
 import vn.oks.platform.persistence.Utc;
 
+/**
+ * Every method takes the lock on brands and categories before it reads anything. Whoever reads a table keeps others from
+ * changing its structure: a migration that has the lock already would wait for the reader, and the reader for the lock.
+ */
 @Repository
 class JooqProductPageProjector implements ProductPageProjector {
 
@@ -76,12 +80,14 @@ class JooqProductPageProjector implements ProductPageProjector {
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public List<Change> rebuild(Collection<ProductId> products) {
+        TaxonomyLock.forProductChange(dsl);
         return rebuildInChunks(products.stream().map(ProductId::value).collect(Collectors.toSet()));
     }
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public List<Change> rebuildOfBrands(Collection<BrandId> brands) {
+        TaxonomyLock.forProductChange(dsl);
         return rebuildPublished(
                 PRODUCTS.BRAND_ID.in(brands.stream().map(BrandId::value).toList()));
     }
@@ -89,6 +95,7 @@ class JooqProductPageProjector implements ProductPageProjector {
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public List<Change> rebuildOfCategories(Collection<CategoryId> categories) {
+        TaxonomyLock.forProductChange(dsl);
         List<UUID> changed = categories.stream().map(CategoryId::value).toList();
         return rebuildPublished(PRODUCTS.PRIMARY_CATEGORY_ID.in(CategoryTree.below(dsl, changed)));
     }
@@ -96,6 +103,7 @@ class JooqProductPageProjector implements ProductPageProjector {
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public List<Change> rebuildUsing(Collection<String> pictureUrls) {
+        TaxonomyLock.forProductChange(dsl);
         return rebuildInChunks(dsl.select(PRODUCT_PAGE_VIEW.PRODUCT_ID)
                 .from(PRODUCT_PAGE_VIEW)
                 .where(DSL.arrayOverlap(PRODUCT_PAGE_VIEW.PICTURE_URLS, pictureUrls.toArray(String[]::new)))
@@ -114,7 +122,6 @@ class JooqProductPageProjector implements ProductPageProjector {
         if (ids.isEmpty()) {
             return List.of();
         }
-        TaxonomyLock.forProductChange(dsl);
         List<UUID> ordered = ids.stream().sorted().toList();
         lock(ordered);
         Map<String, Picture> ready = pictures.pictures(pictureUrlsOf(ordered));
