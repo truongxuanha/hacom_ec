@@ -16,8 +16,9 @@ const WIDTHS = [160, 320, 480];
 const HEIGHT = 368;
 
 /**
- * Builds the application, starts it with the API of the tests, and opens a browser. The product has everything that a
- * page can show, and the page is in the cache, as it is for nearly every visitor.
+ * Builds the application, starts it with the API of the tests, and opens a browser. `work` gets the address of the page
+ * of a product that has everything a page can show; it is in the cache, as it is for nearly every visitor. On the same site
+ * is the page of its category, at `CATEGORY_PATH`, which is not in the cache yet.
  *
  * @template T
  * @param {(address: string, browser: import("@playwright/test").Browser, debuggingPort: number) => Promise<T>} work

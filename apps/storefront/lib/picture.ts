@@ -91,8 +91,8 @@ export function largeSizes(picture: SizedPicture): string {
 }
 
 /**
- * The picture of a card among the related products is 110 px high at most. The room beside it is 107 to 205 px wide, and up to 268 px in windows of
- * 500 to 640 px, which are rare: a very wide picture is a little less sharp there.
+ * The picture of a card among the related products is 110 px high at most. The room beside it is 107 to 205 px wide, and
+ * up to 268 px in windows of 500 to 640 px, which are rare: a very wide picture is a little less sharp there.
  */
 export function cardSizes(picture: SizedPicture): string {
   return `${Math.min(200, Math.round(110 * proportionsOf(picture)))}px`;

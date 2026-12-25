@@ -13,7 +13,9 @@ const config: NextConfig = {
   agentRules: false,
   env: { BUILT_WITH_NOINDEX: String(noindex) },
   // Pages are kept in memory only. On disk nothing would bound them, and anyone can ask for slugs that do not exist.
-  // About 700 pages of the site (estimate); beyond that, the least recently used goes.
+  // Not enough for the whole site: 256 MB hold about 660 pages of products or 340 pages of lists, with the answers they were
+  // made from (measured with made-up data on 25/12/2026). Beyond that, the least recently used goes and is made anew when
+  // somebody asks for it. Raise it only together with the heap, after measuring: docs/runbook.md, section 12.
   cacheHandler: join(process.cwd(), "lib/page-cache.ts"),
   cacheMaxMemorySize: 256 * 1024 * 1024,
   async rewrites() {
