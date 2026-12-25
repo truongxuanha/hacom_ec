@@ -84,6 +84,8 @@ public final class MediaContainers {
                 .withEnv("AWS_SECRET_ACCESS_KEY", "oks-imgproxy-secret")
                 .withEnv("IMGPROXY_ALLOWED_SOURCES", "s3://" + ORIGINALS + "/")
                 .withEnv("IMGPROXY_MAX_SRC_RESOLUTION", "50")
+                .withEnv("IMGPROXY_DOWNLOAD_TIMEOUT", "15")
+                .withEnv("IMGPROXY_TIMEOUT", "18")
                 .withEnv("IMGPROXY_ENABLE_DEBUG_HEADERS", "true")
                 .withEnv("IMGPROXY_SECRET", IMGPROXY_SECRET)
                 .withExposedPorts(IMGPROXY_PORT)

@@ -94,6 +94,10 @@ services:
       IMGPROXY_ALLOWED_SOURCES: s3://oks-originals/
       # Million pixels. The worker refuses larger ones as well, by what the file says about itself.
       IMGPROXY_MAX_SRC_RESOLUTION: "50"
+      # Seconds, below the 20 the worker waits for one size: imgproxy then says what is wrong (504 while it takes the
+      # original, 503 for the whole request). By default it gives up after 5 and 10.
+      IMGPROXY_DOWNLOAD_TIMEOUT: "15"
+      IMGPROXY_TIMEOUT: "18"
       # The worker reads the size of the result from the headers this adds.
       IMGPROXY_ENABLE_DEBUG_HEADERS: "true"
       # The same as in application-local.yml.

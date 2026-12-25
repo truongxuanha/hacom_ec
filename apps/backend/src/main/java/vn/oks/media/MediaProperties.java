@@ -13,7 +13,8 @@ import vn.oks.platform.security.Secrets;
  * <p>
  * The time limits belong together. A worker has a picture for five minutes (300 seconds), and one picture takes up to 2 fetches,
  * because it can have two addresses to try, 7 renderings and 8 writes: with every one of them at its limit that is
- * 2 x 30 + 7 x 20 + 8 x 10 = 280 seconds.
+ * 2 x 30 + 7 x 20 + 8 x 10 = 280 seconds. imgproxy has limits of its own, IMGPROXY_DOWNLOAD_TIMEOUT and IMGPROXY_TIMEOUT:
+ * keep them just below {@code renderTimeout}, as in docker-compose.yml, or a slow picture gets less time than it says here.
  *
  * @param publicBaseUrl the address the stored pictures are served at; empty when there is none
  * @param allowedHosts the only ones pictures are fetched from, always over https
