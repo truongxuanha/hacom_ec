@@ -186,6 +186,19 @@ class ProductListApiTests {
         }
     }
 
+    /** Not the first or the last of them: which one a cache in front would mean is anybody's guess. */
+    @Test
+    void aRepeatedParameterIsRefused() throws Exception {
+        for (String list : lists()) {
+            for (String pages : new String[] {"page=1&page=2", "page=1&page=1"}) {
+                expectProblem(mvc.perform(get(URI.create(list + "?" + pages))), 400, "platform.invalid-paging");
+            }
+            for (String orders : new String[] {"sort=newest&sort=name-asc", "sort=newest&sort=newest"}) {
+                expectProblem(mvc.perform(get(URI.create(list + "?" + orders))), 400, "platform.invalid-sort");
+            }
+        }
+    }
+
     @Test
     void aSizeCannotBeAskedFor() throws Exception {
         data.shown(content().primary(plc));
