@@ -4,13 +4,16 @@ import { useRouter } from "next/navigation";
 import { startTransition, useEffect, useOptimistic, useRef } from "react";
 import { Button } from "@/components/ui/Button";
 import { Select } from "@/components/ui/Input";
-import { FIRST_PAGE, listingHref, type Sort } from "@/lib/listing";
+import { FIRST_PAGE, listingHref, SORT_NAMES, type Sort } from "@/lib/listing";
 import { LIST_ID } from "./list-id";
 
-const LABELS: Record<Sort, string> = { newest: "Mới nhất", "name-asc": "Tên A – Z", "name-desc": "Tên Z – A" };
+/**
+ * The address of the order that was chosen last. It is a page of its own, whose list is a new element: that one takes
+ * over the focus. No other does, when the visitor has gone elsewhere before it came.
+ */
+let awaited: string | null = null;
 
-/** Each order is a page of its own, whose list is a new element: that one takes over the focus. */
-let isChanging = false;
+const hrefOf = (path: string, sort: Sort) => listingHref(path, { sort, page: FIRST_PAGE.page });
 
 /** Goes to the first page in the order that is chosen. Without JavaScript it is a form with a button. */
 export function SortSelect({ path, sort }: { path: string; sort: Sort }) {
@@ -20,15 +23,16 @@ export function SortSelect({ path, sort }: { path: string; sort: Sort }) {
 
   useEffect(() => {
     // Whoever goes through the orders with the arrow keys would have to come back here after each.
-    if (isChanging) select.current?.focus({ preventScroll: true });
-    isChanging = false;
-  }, [sort]);
+    if (awaited === hrefOf(path, sort)) select.current?.focus({ preventScroll: true });
+    awaited = null;
+  }, [path, sort]);
 
   function change(next: Sort): void {
-    isChanging = true;
+    const href = hrefOf(path, next);
+    awaited = href;
     startTransition(() => {
       show(next);
-      router.push(listingHref(path, { sort: next, page: FIRST_PAGE.page }), { scroll: false });
+      router.push(href, { scroll: false });
     });
   }
 
@@ -44,7 +48,7 @@ export function SortSelect({ path, sort }: { path: string; sort: Sort }) {
         value={shown}
         onChange={(event) => change(event.target.value as Sort)}
       >
-        {Object.entries(LABELS).map(([value, label]) => (
+        {Object.entries(SORT_NAMES).map(([value, label]) => (
           <option key={value} value={value}>
             {label}
           </option>

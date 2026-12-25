@@ -170,6 +170,72 @@ test("a category without products says so, and leads to others", async ({ page, 
   await expect(page.getByRole("dialog")).toBeVisible();
 });
 
+test("an empty category leads to those next to it, not to the empty ones below", async ({ page, api, site }) => {
+  api.addCategory("cha", { id: id(9003), name: "Cha trống", parent: "nhom" });
+  api.addCategory("con", { id: id(9004), name: "Con trống", parent: "cha" });
+  await site.revalidate("categories");
+  await openPage(page, "/cha");
+  await expect(categories(page).getByRole("heading", { level: 3 })).toHaveText("Danh mục cùng cấp");
+  await expect(categories(page).getByRole("link")).toHaveText(["Van công nghiệp", "Cha trống"]);
+  await expect(categories(page).locator('[aria-current="page"]')).toHaveText("Cha trống");
+});
+
+test("a change of the page or the order is announced, once", async ({ page }) => {
+  await openPage(page, `/${slug}`);
+  const status = page.locator("[data-list-status]");
+  /** What Next.js says: the heading when it is another one, or the title when that is there in time. */
+  const route = () => page.evaluate(() => document.querySelector("next-route-announcer")?.shadowRoot?.textContent);
+  await expect(status).toHaveAttribute("role", "status");
+  await expect(status).toBeEmpty();
+  // The same element all the time: a new one is not announced.
+  await status.evaluate((it) => it.setAttribute("data-first", ""));
+  await pages(page).getByRole("link", { name: "Trang sau" }).click();
+  await expect(status).toHaveText("Trang 2, sắp xếp: Mới nhất");
+  await sort(page).selectOption({ label: "Tên A – Z" });
+  await expect(status).toHaveText("Trang 1, sắp xếp: Tên A – Z");
+  expect(await route()).toBe("");
+  // Next.js names the page, and only the order is left to say.
+  await page.goBack();
+  await expect.poll(route).toBe("Van công nghiệp - Trang 2");
+  await expect(status).toHaveText("sắp xếp: Mới nhất");
+  await page.goBack();
+  await expect.poll(route).toBe("Van công nghiệp");
+  await expect(status).toHaveText("Trang 1, sắp xếp: Mới nhất");
+  await expect(status).toHaveAttribute("data-first", "");
+});
+
+test("another list is announced by its name only", async ({ page }) => {
+  await openPage(page, `/${slug}`);
+  const status = page.locator("[data-list-status]");
+  const route = () => page.evaluate(() => document.querySelector("next-route-announcer")?.shadowRoot?.textContent);
+  await pages(page).getByRole("link", { name: "Trang sau" }).click();
+  await expect(status).not.toBeEmpty();
+  await page.getByRole("navigation", { name: "Đường dẫn" }).getByRole("link", { name: "Sản phẩm" }).click();
+  await expect.poll(route).toBe("Tất cả sản phẩm");
+  await expect(status).toBeEmpty();
+  await pages(page).getByRole("link", { name: "Trang sau" }).click();
+  await expect(status).toHaveText("Trang 2, sắp xếp: Mới nhất");
+  await products(page).first().click();
+  await expect.poll(route).toBe(nameOf(26));
+  await expect(status).toBeEmpty();
+  await page.goBack();
+  await expect.poll(route).toBe("Tất cả sản phẩm - Trang 2");
+  await expect(status).toBeEmpty();
+});
+
+test("an order that never came does not take the focus on a later page", async ({ page }) => {
+  await openPage(page, `/${slug}`);
+  await page.route(/sort=name-asc/, () => {});
+  await sort(page).selectOption({ label: "Tên A – Z" });
+  await products(page).first().click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(nameOf(50));
+  await page.getByRole("banner").getByRole("link", { name: "Sản phẩm", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Tất cả sản phẩm");
+  await expect(sort(page)).toBeVisible();
+  await page.waitForTimeout(300);
+  await expect(sort(page)).not.toBeFocused();
+});
+
 test("the pictures of the first row load at once, the others when they are near", async ({ page, api, site }) => {
   for (let n = 1; n <= 50; n++) {
     api.add(`${slug}-${n}`, { id: id(100 + n), name: nameOf(n), categoryId: id(9001), media: [processed(`h${n}`, 800, 600)] });

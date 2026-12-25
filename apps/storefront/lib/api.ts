@@ -129,11 +129,10 @@ export async function getTopCategories(): Promise<CategoryLink[]> {
 }
 
 /**
- * The categories next to one without children, itself among them; none for one that has children. Without numbers: a
- * change of a product in another category does not renew the page.
+ * The categories next to one, itself among them. Without numbers: a change of a product in another category does not
+ * renew the page.
  */
-export async function getSiblings({ breadcrumb, children }: Category): Promise<CategoryLink[]> {
-  if (children.length > 0) return [];
+export async function getSiblings({ breadcrumb }: Category): Promise<CategoryLink[]> {
   const parent = breadcrumb.at(-1);
   const siblings = parent
     ? (await read<Category>(`/api/v1/categories/${parent.slug}`, ["categories"]))?.children

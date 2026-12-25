@@ -49,7 +49,9 @@ export async function SlugPage(address: Address) {
       </>
     );
   }
-  const siblings = await linksOrNone(getSiblings(category), categoryTag(category.id));
+  // An empty list means that those below are empty, too: they would lead nowhere.
+  const showsChildren = category.children.length > 0 && list.totalItems > 0;
+  const siblings = showsChildren ? null : await linksOrNone(getSiblings(category), categoryTag(category.id));
   return (
     <>
       <script

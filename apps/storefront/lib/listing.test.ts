@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { listingHref, parseListing, shownPages } from "./listing";
+import { listingHref, parseListing, readListing, shownPages } from "./listing";
 
 describe("listingHref", () => {
   it.each([
@@ -30,6 +30,19 @@ describe("parseListing", () => {
     ["newest", ""],
   ])("refuses sort %j with page %j", (sort, page) => {
     expect(parseListing({ sort, page })).toBeNull();
+  });
+});
+
+describe("readListing", () => {
+  it.each([
+    ["", "newest", 1],
+    ["page=2", "newest", 2],
+    ["sort=name-asc&page=27&utm_source=zalo", "name-asc", 27],
+    ["sort=evil&page=2", "newest", 2],
+    ["sort=name-desc&page=02", "name-desc", 1],
+    ["page=10000", "newest", 1],
+  ])("reads %j like the rewrites", (query, sort, page) => {
+    expect(readListing(new URLSearchParams(query))).toEqual({ sort, page });
   });
 });
 

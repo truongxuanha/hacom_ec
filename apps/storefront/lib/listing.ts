@@ -3,6 +3,9 @@ const SORTS = ["newest", "name-asc", "name-desc"] as const;
 
 export type Sort = (typeof SORTS)[number];
 
+/** What visitors read. */
+export const SORT_NAMES: Record<Sort, string> = { newest: "Mới nhất", "name-asc": "Tên A – Z", "name-desc": "Tên Z – A" };
+
 /** Which part of a list of products a page shows. */
 export interface Listing {
   sort: Sort;
@@ -32,6 +35,15 @@ export function parseListing(parameters: { sort: string; page: string }): Listin
   const sort = SORTS.find((known) => known === parameters.sort);
   if (sort === undefined || !/^[1-9]\d{0,3}$/.test(parameters.page)) return null;
   return { sort, page: Number(parameters.page) };
+}
+
+/** What the public address of a list says: as `listingRewrites`, for the browser. */
+export function readListing(query: Pick<URLSearchParams, "get">): Listing {
+  const { sort, page } = FIRST_PAGE;
+  return {
+    sort: parseListing({ sort: query.get("sort") ?? "", page: "1" })?.sort ?? sort,
+    page: parseListing({ sort, page: query.get("page") ?? "" })?.page ?? page,
+  };
 }
 
 const PAGE = { type: "query", key: "page", value: "(?<page>[2-9]|[1-9]\\d{1,3})" } as const;

@@ -108,7 +108,7 @@ Server kiểm các biến khi khởi động; thiếu hoặc sai thì dừng nga
 | `app/[slug]/slug-page.tsx` | Trang của một slug: sản phẩm hoặc danh mục. Slug cũ thì chuyển hướng 308, slug không có thì 404 |
 | `app/[slug]/page.tsx`, `app/[slug]/view/` | Hai route dùng file trên: không có tham số, và có `?sort=`, `?page=`. Xem [Địa chỉ của danh sách](#địa-chỉ-của-danh-sách) |
 | `app/collections/all/view/` | Trang tất cả sản phẩm |
-| `components/category/` | Các phần của trang danh sách, ghép trong `CategoryView.tsx`. Chỉ `SortSelect` chạy ở trình duyệt |
+| `components/category/` | Các phần của trang danh sách, ghép trong `CategoryView.tsx`. Ở trình duyệt chỉ có `SortSelect` và `ListStatus` (đọc số trang và thứ tự mới cho trình đọc màn hình; nằm trong `layout.tsx` của mỗi danh sách, vì Next.js thường không đọc gì khi chỉ đổi trang hoặc thứ tự) |
 | `components/ui/` | Component dùng chung, xem bên dưới |
 | `components/product/` | Các phần của trang sản phẩm, ghép trong `ProductView.tsx` |
 | `components/layout/` | Đầu trang, menu danh mục, chân trang: nằm trong layout nên có ở mọi trang. `Breadcrumb` và `ContactBanner` (khung liên hệ cuối trang) thì trang nào cần tự đặt |

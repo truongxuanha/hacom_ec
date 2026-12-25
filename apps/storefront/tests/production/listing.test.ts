@@ -282,6 +282,24 @@ describe("a category", () => {
     expect((await get(`/${slug}?page=2`)).status).toBe(404);
   });
 
+  it("shows the categories below it, and those next to it while there is nothing in any of them", async () => {
+    api.addCategory("ke-ben", { id: id(999_200), name: "Kế bên" });
+    api.addCategory("ben-duoi", { id: id(999_201), name: "Bên dưới", parent: slug });
+    const shown = async () => {
+      const { html } = await get(`/${slug}`);
+      return ["Danh mục con", "Bên dưới", "Danh mục cùng cấp", "Kế bên"].filter((text) => html.includes(text));
+    };
+    await revalidate("categories");
+    expect(await shown()).toEqual(["Danh mục con", "Bên dưới"]);
+    api.products.clear();
+    // As when a product changes: nothing happened to the categories.
+    await revalidate(`category:${categoryId}`);
+    expect(await shown()).toEqual(["Danh mục cùng cấp", "Kế bên"]);
+    fill(1);
+    await revalidate(`category:${categoryId}`);
+    expect(await shown()).toEqual(["Danh mục con", "Bên dưới"]);
+  });
+
   it("asks for each thing once", async () => {
     await revalidate("categories");
     await get(`/${slug}?page=2`);

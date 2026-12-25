@@ -163,18 +163,13 @@ describe("getSiblings", () => {
   const named = { id: LINK.id, name: LINK.name, slug: LINK.slug };
   const parent = { name: "Phòng sạch", slug: "phong-sach" };
 
-  it("asks nobody when the category has children, which are shown instead", async () => {
-    expect(await getSiblings({ ...CATEGORY, children: [LINK] })).toEqual([]);
-    expect(backend).not.toHaveBeenCalled();
-  });
-
   // The page has no tag that would keep the numbers of other categories right.
   it.each([
     ["the first level", [], "/api/v1/categories", [LINK]],
     ["the parent", [{ name: "Trên cùng", slug: "tren-cung" }, parent], "/api/v1/categories/phong-sach", { ...CATEGORY, children: [LINK] }],
   ])("are the categories of %s, without their numbers", async (_name, breadcrumb, path, body) => {
     backend.mockResolvedValue(Response.json(body));
-    expect(await getSiblings({ ...CATEGORY, breadcrumb })).toEqual([named]);
+    expect(await getSiblings({ ...CATEGORY, breadcrumb, children: [LINK] })).toEqual([named]);
     expect(backend.mock.calls[0]![0]).toBe(`http://api:8080${path}`);
     expect(backend.mock.calls[0]![1]?.next?.tags).toEqual(["categories"]);
   });

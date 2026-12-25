@@ -18,8 +18,8 @@ import { SortSelect } from "./SortSelect";
 interface Props {
   /** null for all products. */
   category: Category | null;
-  /** Shown when the category has no children. For all products, the categories of the first level. */
-  siblings: readonly CategoryLink[];
+  /** The categories next to it, or null to show those below it. For all products, the categories of the first level. */
+  siblings: readonly CategoryLink[] | null;
   list: ProductList;
   sort: Sort;
 }
@@ -62,10 +62,9 @@ export function CategoryView({ category, siblings, list, sort }: Props) {
   );
 }
 
-function categoriesAround(category: Category | null, siblings: readonly CategoryLink[]) {
-  if (category === null) return { title: "Danh mục chính", links: siblings };
-  if (category.children.length > 0) return { title: "Danh mục con", links: category.children };
-  return { title: "Danh mục cùng cấp", links: siblings };
+function categoriesAround(category: Category | null, siblings: readonly CategoryLink[] | null) {
+  if (siblings === null) return { title: "Danh mục con", links: category?.children ?? [] };
+  return { title: category ? "Danh mục cùng cấp" : "Danh mục chính", links: siblings };
 }
 
 /** Which products the page shows, and of how many. */
