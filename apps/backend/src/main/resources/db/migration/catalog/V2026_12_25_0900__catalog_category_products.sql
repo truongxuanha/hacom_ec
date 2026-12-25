@@ -1,13 +1,9 @@
 -- Waits for every change to the catalogue under way and holds off the next (AdvisoryLock.CATALOG_TAXONOMY): the rows below
--- are then made from data nobody is changing, and no writer can hold one of these tables while it waits for another.
+-- are then made from data nobody is changing.
+-- It relies on every transaction that takes this lock doing so before it writes to the catalogue or reads
+-- product_page_view. One that has read that table and then waits for the lock ends in a deadlock with the ALTER TABLE at the
+-- end. PostgreSQL then stops one of the two; if that is this migration, nothing of it is left and it can be run again.
 SELECT pg_advisory_xact_lock(7100002);
-
--- Generated, so that an instance of the previous version, which does not know the column, keeps it right as well.
--- Sorted by the rules for Vietnamese, whatever collation the database was created with.
-ALTER TABLE catalog.product_page_view
-    ADD COLUMN name text COLLATE "vi-x-icu" GENERATED ALWAYS AS (card ->> 'name') STORED;
-
-CREATE INDEX idx_product_page_view_name ON catalog.product_page_view (name, product_id);
 
 -- What the page of a category lists: a row for each published product and each category it is in, or that such a category is
 -- inside of. Rebuilt with product_page_view and by the same code. The key also gives the newest first: ids go up with time.
@@ -34,6 +30,15 @@ WITH RECURSIVE listed AS (
     JOIN catalog.categories category ON category.id = listed.category_id
     WHERE category.parent_id IS NOT NULL
 )
-SELECT listed.category_id, listed.product_id, page.name
+SELECT listed.category_id, listed.product_id, page.card ->> 'name'
 FROM listed
 JOIN catalog.product_page_view page ON page.product_id = listed.product_id;
+
+-- Last, because from here to the end nobody can read the pages of products. Until then they can be read, but not written.
+--
+-- Generated, so that an instance of the previous version, which does not know the column, keeps it right as well.
+-- Sorted by the rules for Vietnamese, whatever collation the database was created with.
+ALTER TABLE catalog.product_page_view
+    ADD COLUMN name text COLLATE "vi-x-icu" GENERATED ALWAYS AS (card ->> 'name') STORED;
+
+CREATE INDEX idx_product_page_view_name ON catalog.product_page_view (name, product_id);

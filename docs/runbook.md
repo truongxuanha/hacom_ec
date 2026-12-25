@@ -29,6 +29,7 @@ docker run --rm -e SPRING_PROFILES_ACTIVE=prod,migrate \
 - `migrate` không mở cổng, không cần Valkey hay OpenTelemetry. Mã thoát khác `0` thì **dừng deploy**: các instance đang chạy chưa bị đụng tới.
 - `api` và `worker` ở `prod` chỉ `validate` schema, bằng user `oks_app` (chỉ có DML). Khởi động khi schema cũ hơn code thì dừng ngay. Vì vậy một instance mới không bao giờ chạy trên schema thiếu.
 - Rolling deploy: migration phải tương thích ngược với bản code đang chạy (expand → migrate → contract, technical-design mục 9.5). Migration đã chạy ở môi trường thật thì không sửa.
+- Migration `V2026_12_25_0900` (danh sách theo danh mục): trong lúc nó chạy, mọi thao tác ghi sản phẩm, thương hiệu, danh mục phải chờ, và ở `api` thì lỗi nếu chờ quá 5 giây; trang sản phẩm vẫn đọc được, trừ bước cuối (thêm cột và index cho `product_page_view`). Nếu `migrate` dừng vì deadlock hoặc quá giờ thì chạy lại là được: transaction của migration này đã được hủy trọn vẹn.
 - Thêm vai trò (`identity.roles`): **deploy code biết vai trò đó trước**, rồi mới gán cho người dùng. Instance cũ đọc phải vai trò lạ sẽ lỗi (`RoleCode.valueOf`).
 
 ### Quay về bản cũ

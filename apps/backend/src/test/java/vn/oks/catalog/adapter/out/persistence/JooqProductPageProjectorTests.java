@@ -580,7 +580,7 @@ class JooqProductPageProjectorTests {
         int forFifty =
                 statements.during(() -> assertThat(projector.rebuild(fifty)).hasSize(50));
 
-        assertThat(forFifty).isEqualTo(forTwo).isBetween(1, 16);
+        assertThat(forFifty).isEqualTo(forTwo).isEqualTo(15);
     }
 
     @Test
