@@ -64,7 +64,7 @@ Trình duyệt chưa có Popover API (Chrome dưới 114, Firefox dưới 125, S
 
 ### Dung lượng JavaScript và Lighthouse
 
-Hai lệnh dưới build bản production, mở trang sản phẩm bằng Chromium và báo lỗi khi vượt giới hạn. CI (`.github/workflows/storefront.yml`) chạy đúng hai lệnh này.
+Hai lệnh dưới build bản production, mở trang sản phẩm bằng Chromium và báo lỗi khi vượt giới hạn. `check:bundle` đo thêm một trang danh mục. CI (`.github/workflows/storefront.yml`) chạy đúng hai lệnh này.
 
 ```bash
 # Máy dùng scripts/pnpm-docker.sh
@@ -78,7 +78,7 @@ pnpm check:lighthouse
 
 | Lệnh | Đo gì | Giới hạn |
 |---|---|---|
-| `check:bundle` | Mọi file JavaScript trình duyệt tải khi mở trang và cuộn tới cuối, dung lượng sau gzip (1 KB = 1000 byte). Có liệt kê từng file. Script không tải được thì báo lỗi | 165 KB |
+| `check:bundle` | Với mỗi trang: mọi file JavaScript trình duyệt tải khi mở trang và cuộn tới cuối, dung lượng sau gzip (1 KB = 1000 byte). Có liệt kê từng file. Script không tải được thì báo lỗi | 165 KB |
 | `check:lighthouse` | Lighthouse giả lập điện thoại, 5 lượt, lấy trung vị. Báo cáo từng lượt ở `.lighthouse/` | LCP 2,0 s, CLS 0,05 |
 
 - Thử với giới hạn khác: `check:bundle 100`, `check:lighthouse --lcp 1.5 --cls 0.01`.
@@ -108,17 +108,17 @@ Server kiểm các biến khi khởi động; thiếu hoặc sai thì dừng nga
 | `app/[slug]/slug-page.tsx` | Trang của một slug: sản phẩm hoặc danh mục. Slug cũ thì chuyển hướng 308, slug không có thì 404 |
 | `app/[slug]/page.tsx`, `app/[slug]/view/` | Hai route dùng file trên: không có tham số, và có `?sort=`, `?page=`. Xem [Địa chỉ của danh sách](#địa-chỉ-của-danh-sách) |
 | `app/collections/all/view/` | Trang tất cả sản phẩm |
-| `components/category/` | Các phần của trang danh sách, ghép trong `CategoryView.tsx` |
+| `components/category/` | Các phần của trang danh sách, ghép trong `CategoryView.tsx`. Chỉ `SortSelect` chạy ở trình duyệt |
 | `components/ui/` | Component dùng chung, xem bên dưới |
 | `components/product/` | Các phần của trang sản phẩm, ghép trong `ProductView.tsx` |
-| `components/layout/` | Đầu trang, menu danh mục, chân trang: nằm trong layout nên có ở mọi trang |
+| `components/layout/` | Đầu trang, menu danh mục, chân trang: nằm trong layout nên có ở mọi trang. `Breadcrumb` và `ContactBanner` (khung liên hệ cuối trang) thì trang nào cần tự đặt |
 | `components/overlay/` | Hộp danh sách báo giá và hộp liên hệ, nằm trong layout. Mở từ bất cứ đâu bằng `openOverlay` của `lib/overlay.ts`; sang trang khác thì tự đóng |
 | `components/layout/HistoryGuard.tsx` | Tải lại trang khi khách bấm Back về một link `#...` mà Next.js bỏ qua, để nội dung khớp với địa chỉ |
 | `components/Icon.tsx`, `lib/icons.ts` | Icon SVG của prototype |
 | `lib/navigation.ts` | Cây danh mục và các link cố định. Đổi tên hay thứ tự danh mục thì sửa ở đây |
-| `lib/listing.ts` | Thứ tự và số trang của danh sách: `listingHref` viết địa chỉ, `listingRewrites` cho `next.config.ts` |
+| `lib/listing.ts` | Thứ tự và số trang của danh sách: `listingHref` viết địa chỉ, `shownPages` chọn số trang hiện ra, `listingRewrites` cho `next.config.ts` |
 | `lib/contact.ts` | Điện thoại, email, tên công ty |
-| `lib/picture.ts` | `sizes` của từng chỗ có ảnh, và ảnh rút gọn cho `localStorage`. Đổi khung ảnh chính, thẻ hay hộp ảnh lớn thì sửa số ở đây |
+| `lib/picture.ts` | `sizes` của từng chỗ có ảnh, và ảnh rút gọn cho `localStorage`. Đổi khung ảnh chính, thẻ, lưới của danh sách hay hộp ảnh lớn thì sửa số ở đây |
 | `lib/description.ts`, `lib/price.ts` | Ảnh trong mô tả tải khi cần, đúng cỡ, mỗi bảng nằm trong khung cuộn riêng; cách viết giá |
 | `lib/api.ts` | Nơi duy nhất gọi backend. Mỗi câu trả lời được giữ tối đa 1 giờ, gắn tag. Trong một lượt xem, request đã lỗi thì không gọi lại |
 | `lib/backend-fetch.ts` | Giới hạn 5 giây cho mỗi request tới backend, kể cả phần thân. `instrumentation.ts` đặt nó bên dưới `fetch` của Next.js |
@@ -158,6 +158,8 @@ Trang đọc `searchParams` thì Next.js không cache. Vì vậy `rewrites` tron
 | `/collections/all` | `/collections/all/view/newest/1` |
 
 - Luôn viết link bằng `listingHref` của `lib/listing.ts`: bỏ giá trị mặc định, `sort` trước `page`.
+- Link phân trang có thêm `#danh-sach` để khách tới đầu danh sách, có hay không có JavaScript. Phần này không tới server, nên cache và canonical không đổi.
+- Đổi thứ tự thì về trang 1 và giữ nguyên chỗ đang xem. Không có JavaScript thì ô sắp xếp là form có nút bấm.
 - Số trang từ 1 đến 9999, không có số 0 ở đầu. Giá trị khác, `sort` lạ và tham số lạ bị bỏ qua: khách nhận đúng trang đã cache của địa chỉ không có chúng.
 - Gọi thẳng đường dẫn nội bộ thì nhận 404, để mỗi trang chỉ có một địa chỉ.
 - `/collections/all` không có `page.tsx` riêng: route không tham số được render lúc build, khi chưa có backend.
@@ -196,12 +198,12 @@ Có sẵn gì trong `components/ui/`, dùng khi nào:
 
 | Component | Dùng khi | Chọn |
 |---|---|---|
-| `Button` | Mọi nút có chữ | `variant`: `primary`, `outline`, `brand` (ô tìm kiếm), `card` (thẻ sản phẩm). `size`: `medium` (mặc định), `heading` (cạnh tiêu đề), `column` (cột hẹp, chữ được xuống dòng), `card`, `search` |
+| `Button` | Mọi nút có chữ | `variant`: `primary`, `outline`, `brand` (ô tìm kiếm), `card` (thẻ sản phẩm), `dark` (trên nền tối). `size`: `medium` (mặc định), `heading` (cạnh tiêu đề), `banner` (khung liên hệ), `column` (cột hẹp, chữ được xuống dòng), `card`, `search` |
 | `Button variant="bare"` | Bấm được nhưng không có dáng nút: mục menu, khung ảnh, chữ ở chân trang | `className` là toàn bộ giao diện |
 | `ButtonLink` | Link có dáng nút. Đường dẫn trong site hoặc `tel:`, `mailto:` | Như `Button` |
 | `IconButton` | Nút chỉ có icon. Bắt buộc có `label` cho trình đọc màn hình | `variant`: `outline`, `floating` (nổi trên ảnh), `soft` (nút đóng) |
 | `Field` | Nhãn, gợi ý, báo lỗi, dấu bắt buộc quanh một ô nhập | `{(control) => <Input {...control} name="email" />}` |
-| `Input`, `Textarea`, `Select` | Ô nhập, trong hoặc ngoài `Field` | `Input variant="bare"` khi khung bên ngoài đã hiện viền và focus |
+| `Input`, `Textarea`, `Select` | Ô nhập, trong hoặc ngoài `Field` | `Input variant="bare"` khi khung bên ngoài đã hiện viền và focus; `Select variant="compact"` trên thanh công cụ |
 | `QuantityInput` | Số lượng từ 1 đến `MAX_QUANTITY` | `size`: `page` (trang sản phẩm), `row` (dòng trong giỏ) |
 | `Dialog` | Hộp thoại. Nội dung vẫn được render khi hộp đóng, để giữ chữ đã gõ; thứ nặng như ảnh lớn thì chỉ render khi mở: `{open && <img … />}` | `size`: `form`, `picture` |
 | `Toast` | Đã có sẵn trong layout và trong mỗi `Dialog` đang mở; chỉ cần gọi `notify` | |
@@ -232,6 +234,7 @@ Khai trong `@theme` của `app/globals.css`, giá trị lấy từ computed styl
 | Đầu trang | `company`, `slogan`, `search-*`, `menu-*` | Tên cạnh logo; ô tìm kiếm; menu danh mục |
 | Form, hộp thoại | `field-line`, `placeholder`, `hint`, `danger`, `control-hover`, `quantity*`, `backdrop`, `close*`, `notice*`, `toast`, `saved*` | Ô nhập và chữ quanh nó; ô số lượng; nền mờ và nút đóng; khung liên hệ; thông báo; nút lưu đang bật |
 | Thẻ sản phẩm | `card-*`, `floating-*` | Từng phần của thẻ; nút lưu nổi trên ảnh |
+| Trang danh sách | `compact*`, `range*`, `filter-count`, `page-link*`, `page-gap`, `page-note`, `banner*` | Ô chọn gọn; dòng "Hiển thị"; số ở cột danh mục; phân trang; khung liên hệ |
 | Trang sản phẩm | `meta*`, `badge*`, `sku*`, `summary`, `price*`, `picture*`, `help*`, `jump-link`, `document*`, `table-*` | Tên theo phần của trang. `table-*` dùng cho cả bảng thông số và bảng trong mô tả |
 | Focus | `focus` | Viền focus, đã đặt sẵn cho link, nút và ô nhập |
 | Cỡ chữ | `text-11` … `text-25` | Tên là số px ở cỡ chữ gốc 16px. Không kèm `line-height`: mặc định kế thừa 1.6 |

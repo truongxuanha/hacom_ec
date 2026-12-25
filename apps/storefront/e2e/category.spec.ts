@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, id, openPage, test } from "./stub-api";
+import { expect, id, openPage, processed, test, widthsOf } from "./stub-api";
 
 /** Pages stay cached for the whole run, so each test has a category of its own. */
 let slug: string;
@@ -20,7 +20,15 @@ test.beforeEach(async ({ api, site }, { testId }) => {
 const nameOf = (n: number) => `Hàng ${String(n).padStart(2, "0")}`;
 const products = (page: Page) => page.getByRole("main").getByRole("article").getByRole("link", { name: /^Hàng/ });
 const pages = (page: Page) => page.getByRole("navigation", { name: "Phân trang" });
-const address = (query: string) => new RegExp(`/${slug}${query.replace("?", "\\?")}$`);
+const sort = (page: Page) => page.getByRole("combobox", { name: "Sắp xếp" });
+/** Links to pages lead to the list, below the name of the category. */
+const address = (query: string) => new RegExp(`/${slug}${query.replace("?", "\\?")}(#danh-sach)?$`);
+const categories = (page: Page) => page.getByRole("navigation", { name: "Danh mục", exact: true });
+
+/** The list is at the top of the window, a little below its edge. */
+async function expectTopOfList(page: Page) {
+  await expect.poll(() => page.locator("#danh-sach").evaluate((it) => Math.round(it.getBoundingClientRect().top))).toBe(16);
+}
 
 async function expectPage(page: Page, query: string, first: number, size: number) {
   await expect(page).toHaveURL(address(query));
@@ -50,10 +58,32 @@ test.describe("without JavaScript", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(["Van công nghiệp"]);
     const way = page.getByRole("navigation", { name: "Đường dẫn" });
     await expect(way.getByRole("link")).toHaveText(["Trang chủ", "Sản phẩm", "Nhóm"]);
-    const categories = page.getByRole("navigation", { name: "Danh mục", exact: true });
-    await expect(categories.locator('[aria-current="page"]')).toHaveText("Van công nghiệp");
+    await expect(categories(page).locator('[aria-current="page"]')).toHaveText("Van công nghiệp");
     await way.getByRole("link", { name: "Nhóm" }).click();
-    await expect(categories).toHaveText("Van công nghiệp (50)");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(["Nhóm"]);
+    await expect(categories(page).getByRole("link")).toHaveAccessibleName("Van công nghiệp 50 sản phẩm");
+  });
+
+  test("an order is chosen with a button, and starts at page 1", async ({ page }) => {
+    await page.goto(`/${slug}?page=2`);
+    await sort(page).selectOption({ label: "Tên A – Z" });
+    await page.getByRole("button", { name: "Sắp xếp" }).click();
+    await expectPage(page, "?sort=name-asc", 1, 24);
+    await expect(sort(page)).toHaveValue("name-asc");
+    await expectTopOfList(page);
+    await pages(page).getByRole("link", { name: "Trang sau" }).click();
+    await expectPage(page, "?sort=name-asc&page=2", 25, 24);
+    await expectTopOfList(page);
+  });
+
+  test("on a phone the categories open and close", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/${slug}`);
+    await expect(categories(page).getByRole("link")).toHaveCount(0);
+    await categories(page).locator("summary").click();
+    await expect(categories(page).getByRole("link", { name: "Van công nghiệp" })).toBeVisible();
+    await categories(page).locator("summary").click();
+    await expect(categories(page).getByRole("link")).toHaveCount(0);
   });
 });
 
@@ -91,4 +121,79 @@ test("an open dialog closes when the visitor goes back to another page of the li
   await page.goBack();
   await expectPage(page, "", 50, 24);
   await expect(page.getByRole("dialog")).toBeHidden();
+});
+
+test("the order is chosen with the keyboard, which stays where it is", async ({ page }) => {
+  await openPage(page, `/${slug}?page=2`);
+  await expect(sort(page).getByRole("option")).toHaveText(["Mới nhất", "Tên A – Z", "Tên Z – A"]);
+  await sort(page).focus();
+  const { y } = (await sort(page).boundingBox())!;
+  await page.keyboard.press("ArrowDown");
+  await expectPage(page, "?sort=name-asc", 1, 24);
+  await expect(sort(page)).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expectPage(page, "?sort=name-desc", 50, 24);
+  await expect(sort(page)).toBeFocused();
+  await expect(sort(page)).toHaveValue("name-desc");
+  expect((await sort(page).boundingBox())!.y).toBe(y);
+  await page.goBack();
+  await expectPage(page, "?sort=name-asc", 1, 24);
+  await expect(sort(page)).toHaveValue("name-asc");
+});
+
+test("a link to a page leads to the top of the list, Back to where the visitor was", async ({ page }) => {
+  await openPage(page, `/${slug}`);
+  const next = pages(page).getByRole("link", { name: "Trang sau" });
+  await next.scrollIntoViewIfNeeded();
+  const before = await page.evaluate(() => scrollY);
+  await next.click();
+  await expectPage(page, "?page=2", 26, 24);
+  await expectTopOfList(page);
+  await expect(page.getByText("Hiển thị 25–48 / 50 sản phẩm")).toBeVisible();
+  await page.goBack();
+  await expectPage(page, "", 50, 24);
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(before);
+});
+
+test("a category without products says so, and leads to others", async ({ page, api, site }) => {
+  api.addCategory("trong", { id: id(9002), name: "Đang trống", parent: "nhom" });
+  await site.revalidate("categories");
+  // A phone, where the categories are closed otherwise.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openPage(page, "/trong");
+  const main = page.getByRole("main");
+  await expect(main.getByRole("heading", { name: "Danh mục chưa có sản phẩm" })).toBeVisible();
+  await expect(sort(page)).toHaveCount(0);
+  await expect(categories(page).getByRole("link", { name: "Van công nghiệp" })).toBeVisible();
+  await expect(main.getByRole("link", { name: "Xem tất cả sản phẩm" })).toHaveAttribute("href", "/collections/all");
+  await main.getByRole("button", { name: "Liên hệ OKS" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+});
+
+test("the pictures of the first row load at once, the others when they are near", async ({ page, api, site }) => {
+  for (let n = 1; n <= 50; n++) {
+    api.add(`${slug}-${n}`, { id: id(100 + n), name: nameOf(n), categoryId: id(9001), media: [processed(`h${n}`, 800, 600)] });
+  }
+  await site.revalidate("products", "categories");
+  await page.goto(`/${slug}`);
+  const loading = await page.getByRole("article").locator("picture img").evaluateAll((all) => all.map((it) => it.getAttribute("loading")));
+  expect(loading).toEqual([...Array(3).fill("eager"), ...Array(21).fill("lazy")]);
+});
+
+test("the pictures are drawn as wide as the page says", async ({ page, api, site }) => {
+  const shapes = [[1000, 1000], [1280, 500], [600, 900], [800, 600]] as const;
+  for (let n = 1; n <= 50; n++) {
+    const [width, height] = shapes[n % 4]!;
+    api.add(`${slug}-${n}`, { id: id(100 + n), name: nameOf(n), categoryId: id(9001), media: [processed(`k${n}`, width, height)] });
+  }
+  await site.revalidate("products", "categories");
+  await page.goto(`/${slug}`);
+  for (const width of [320, 390, 640, 641, 768, 1000, 1001, 1250, 1251, 1423, 1424, 1920]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const [i, { said, drawn }] of (await widthsOf(page, "article picture img")).slice(0, 4).entries()) {
+      const where = `card ${i} at ${width} px`;
+      expect(said, where).toBeGreaterThan(drawn - 2);
+      expect(said, where).toBeLessThan(drawn + 16);
+    }
+  }
 });

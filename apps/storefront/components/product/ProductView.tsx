@@ -128,6 +128,7 @@ function Help({ topic }: { topic: string }) {
         {PHONE.text}
       </a>
       <SupportButton
+        variant="bare"
         className="rounded-[6px] border border-help-button-line bg-white p-2 py-[7px] text-12 font-bold whitespace-nowrap text-brand hover:bg-control-hover max-xl:col-[2/4] max-xl:justify-self-start"
         topic={topic}
       >

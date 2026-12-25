@@ -7,7 +7,15 @@ import type { ProductReference } from "@/lib/product-reference";
 import { AddButton } from "./AddButton";
 import { SaveButton } from "./SaveButton";
 
-export function ProductCard({ product }: { product: Card }) {
+interface Props {
+  product: Card;
+  /** For the attribute `sizes` of the picture: the width of a card depends on the grid around it. */
+  sizesOf?: typeof cardSizes;
+  /** `eager` for the cards that a visitor sees first. */
+  loading?: "eager" | "lazy";
+}
+
+export function ProductCard({ product, sizesOf = cardSizes, loading = "lazy" }: Props) {
   const { slug, name, sku, image, price, brandName } = product;
   const reference: ProductReference = {
     productId: product.id,
@@ -29,14 +37,14 @@ export function ProductCard({ product }: { product: Card }) {
           <Picture
             className="size-full object-contain mix-blend-multiply transition-transform duration-400 ease-[cubic-bezier(0.22,0.61,0.36,1)] group-hover:scale-[1.035]"
             picture={image}
-            sizes={cardSizes(image)}
+            sizes={sizesOf(image)}
             alt={image.alt ?? name}
             width={image.width ?? undefined}
             height={image.height ?? undefined}
-            loading="lazy"
+            loading={loading}
           />
         ) : (
-          <img className="w-20 opacity-60 mix-blend-multiply" src="/assets/logo.jpg" alt="" width={80} height={40} loading="lazy" />
+          <img className="w-20 opacity-60 mix-blend-multiply" src="/assets/logo.jpg" alt="" width={80} height={40} loading={loading} />
         )}
       </Link>
       <SaveButton

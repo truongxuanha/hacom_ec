@@ -8,6 +8,9 @@ import { openBrowser } from "./browser.mjs";
 
 const SLUG = "san-pham";
 
+/** The page of the category that the product is in, on the same site. */
+export const CATEGORY_PATH = "/danh-muc";
+
 /** The sizes of the one picture in scripts/pictures/, as our storage has them of a picture that is 480 px wide. */
 const WIDTHS = [160, 320, 480];
 const HEIGHT = 368;
@@ -66,6 +69,7 @@ function addProducts(api, pictureOrigin) {
       return `<picture><source type="image/avif" srcset="${srcset}">${shown}</picture>`;
     })
     .repeat(5);
+  api.addCategory(CATEGORY_PATH.slice(1), { id: COMPLETE.categoryId, name: "Danh mục" });
   api.add(SLUG, { ...COMPLETE, descriptionHtml, media: media(0) });
   for (let n = 1; n <= 5; n++) {
     api.add(`${SLUG}-${n}`, { ...COMPLETE, id: id(100 + n), name: `${COMPLETE.name} ${n}`, media: media(n) });

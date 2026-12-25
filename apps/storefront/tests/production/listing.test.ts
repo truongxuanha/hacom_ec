@@ -236,7 +236,7 @@ describe("a category", () => {
     api.products.clear();
     const empty = await get(`/${slug}`);
     expect([empty.status, empty.names]).toEqual([200, []]);
-    expect(empty.html).toContain("Chưa có sản phẩm");
+    expect(empty.html).toContain("Danh mục chưa có sản phẩm");
     expect((await get(`/${slug}?page=2`)).status).toBe(404);
   });
 
@@ -274,13 +274,19 @@ it("the numbers next to all products are right, also when a category has read th
   await get("/collections/all");
   await revalidate("categories");
   const page = await get(`/${slug}`);
-  expect(page.html).toContain(`aria-label="Danh mục"`);
-  expect(page.html).not.toContain("(50)");
+  expect(numberNextTo(page.html, `Danh mục ${count}`)).toBeNull();
 
   api.products.delete(`${slug}-p1`);
   await revalidate("products");
-  expect((await get("/collections/all")).html).toContain(`Danh mục ${count}</a> (49)`);
+  expect(numberNextTo((await get("/collections/all")).html, `Danh mục ${count}`)).toBe("49");
 });
+
+/** How many products the link to a category names, or null when it names none. */
+function numberNextTo(html: string, category: string): string | null {
+  const [, content] = new RegExp(`<a [^>]*><span[^>]*>${category}</span>(.*?)</a>`).exec(html) ?? [];
+  if (content === undefined) throw new Error(`No link to ${category}`);
+  return /^<small[^>]*>(\d+)</.exec(content)?.[1] ?? null;
+}
 
 describe("a product", () => {
   it("is the same with a page number or an order, of which no copy is kept", async () => {

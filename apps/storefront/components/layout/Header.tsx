@@ -86,7 +86,7 @@ export function Header() {
                 {link.name}
               </Link>
             ))}
-            <SupportButton className={`${barItem} ml-auto text-brand max-2xl:hidden`}>
+            <SupportButton variant="bare" className={`${barItem} ml-auto text-brand max-2xl:hidden`}>
               <Icon name="headset" className="size-5" /> Hỗ trợ kỹ thuật
             </SupportButton>
           </div>

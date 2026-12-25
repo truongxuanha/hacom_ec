@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import type { FakeApi } from "../tests/production/fake-api";
-import { BARE, COMPLETE, expect, id, LONG, processed, test } from "./stub-api";
+import { BARE, COMPLETE, expect, id, LONG, processed, test, widthsOf } from "./stub-api";
 
 /** Pages stay cached for the whole run, so each test has a slug of its own. */
 let slug: string;
@@ -433,37 +433,20 @@ test.describe("processed pictures", () => {
     addPictures(api, processed("rong", 1280, 960));
     await page.goto(`/${slug}`);
     const strip = main(page).getByRole("list", { name: "Các ảnh của sản phẩm" }).getByRole("button");
-    /** What `sizes` comes to in this window, and the width of what is seen: the box may be wider than the picture. */
-    const widthsOf = (selector: string) =>
-      page.locator(selector).evaluateAll((all) =>
-        Promise.all(
-          all.map(async (element) => {
-            const image = element as HTMLImageElement;
-            // A picture that is said to be 1,000 px wide has the width of `sizes`.
-            const probe = new Image();
-            probe.sizes = image.parentElement!.querySelector("source")!.sizes;
-            probe.srcset = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000"/>')} 1000w`;
-            await probe.decode();
-            const proportions = Number(image.getAttribute("width")) / Number(image.getAttribute("height"));
-            const [boxWidth, boxHeight] = [image.clientWidth, image.clientHeight];
-            return { said: probe.naturalWidth, drawn: Math.min(boxWidth, boxHeight * proportions) };
-          }),
-        ),
-      );
     for (const width of [320, 390, 640, 641, 768, 900, 901, 1000, 1001, 1011, 1012, 1150, 1151, 1250, 1251, 1423, 1424, 1920]) {
       await page.setViewportSize({ width, height: 900 });
       for (let i = 0; i < 3; i++) {
         await strip.nth(i).evaluate((button: HTMLButtonElement) => button.click());
         await expect(strip.nth(i)).toHaveAttribute("aria-current", "true");
-        const [{ said, drawn }] = (await widthsOf("[data-frame] picture img")) as [{ said: number; drawn: number }];
+        const [{ said, drawn }] = (await widthsOf(page, "[data-frame] picture img")) as [{ said: number; drawn: number }];
         const where = `picture ${i} at ${width} px`;
         expect(said, where).toBeGreaterThan(drawn - 2);
         expect(said, where).toBeLessThan(drawn + 16);
       }
-      const [{ said, drawn }] = (await widthsOf("#mo-ta picture img")) as [{ said: number; drawn: number }];
+      const [{ said, drawn }] = (await widthsOf(page, "#mo-ta picture img")) as [{ said: number; drawn: number }];
       expect(said, `the description at ${width} px`).toBeGreaterThan(drawn - 2);
       expect(said, `the description at ${width} px`).toBeLessThan(drawn + 16);
-      for (const { said, drawn } of await widthsOf("#san-pham-lien-quan picture img")) {
+      for (const { said, drawn } of await widthsOf(page, "#san-pham-lien-quan picture img")) {
         // One number stands for all windows, though the width of a card changes with the columns (lib/picture.ts).
         expect(said, `a card at ${width} px`).toBeGreaterThan(Math.min(drawn, 200) - 2);
       }

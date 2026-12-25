@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { listingHref, parseListing } from "./listing";
+import { listingHref, parseListing, shownPages } from "./listing";
 
 describe("listingHref", () => {
   it.each([
@@ -30,5 +30,26 @@ describe("parseListing", () => {
     ["newest", ""],
   ])("refuses sort %j with page %j", (sort, page) => {
     expect(parseListing({ sort, page })).toBeNull();
+  });
+});
+
+describe("shownPages", () => {
+  it.each([
+    [1, 1, "1"],
+    [1, 2, "1 2"],
+    [2, 2, "1 2"],
+    [4, 7, "1 2 3 4 5 6 7"],
+    [1, 8, "1 2 … 8"],
+    [3, 8, "1 2 3 4 … 8"],
+    [4, 8, "1 … 3 4 5 … 8"],
+    [6, 8, "1 … 5 6 7 8"],
+    [8, 8, "1 … 7 8"],
+    [1, 27, "1 2 … 27"],
+    [2, 27, "1 2 3 … 27"],
+    [14, 27, "1 … 13 14 15 … 27"],
+    [26, 27, "1 … 25 26 27"],
+    [27, 27, "1 … 26 27"],
+  ])("page %i of %i", (page, total, shown) => {
+    expect(shownPages(page, total).map((it) => it ?? "…").join(" ")).toBe(shown);
   });
 });

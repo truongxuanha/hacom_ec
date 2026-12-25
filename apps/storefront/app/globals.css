@@ -104,6 +104,23 @@
   --color-floating-saved-line: #f4cbd2;
   --color-floating-saved-soft: #fff0f2;
 
+  /* Lists of products */
+  --color-compact: #32526b;
+  --color-compact-line: #dbe5ed;
+  --color-compact-arrow: #45647b;
+  --color-range: #647c8e;
+  --color-range-value: #143f5e;
+  --color-filter-count: #8398a5;
+  --color-page-link: #264b66;
+  --color-page-link-line: #dce5eb;
+  --color-page-link-soft: #edf7ff;
+  --color-page-gap: #8ba0af;
+  --color-page-note: #728999;
+  --color-banner: #0c3559;
+  --color-banner-ink: #e4f5ff;
+  --color-banner-line: #7189a3;
+  --color-banner-hover: #ffffff13;
+
   /* Product page */
   --color-meta: #61798a;
   --color-meta-arrow: #94a5af;

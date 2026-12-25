@@ -10,6 +10,8 @@ export const ICONS = {
   down: '<path d="m6 9 6 6 6-6"/>',
   factory: '<path d="M3 21V8l6 4V8l6 4V3h4l2 18zM7 17h1m4 0h1m4 0h1"/>',
   file: '<path d="M5 3h9l5 5v13H5zM14 3v6h5M9 13h6M9 17h6"/>',
+  filter:
+    '<path d="M3 6h18M6 12h12M9 18h6"/><circle cx="8" cy="6" r="2" fill="white"/><circle cx="16" cy="12" r="2" fill="white"/>',
   gear:
     '<circle cx="12" cy="12" r="3"/><path d="m10 2-1 3-3 1-3-1-2 4 3 2v3l-3 2 2 4 3-1 3 1 1 3h4l1-3 3-1 3 1 2-4-3-2v-3l3-2-2-4-3 1-3-1-1-3z" transform="translate(2 2) scale(.83)"/>',
   headset: '<path d="M3 13v-1a9 9 0 0 1 18 0v1M3 13h4v7H5a2 2 0 0 1-2-2zm18 0h-4v7h2a2 2 0 0 0 2-2zM17 20h-5"/>',

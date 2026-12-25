@@ -1,4 +1,5 @@
 import type { ComponentProps } from "react";
+import { Icon } from "@/components/Icon";
 import { classes } from "./classes";
 
 const framed =
@@ -23,6 +24,23 @@ export function Textarea({ className, ...props }: ComponentProps<"textarea">) {
   return <textarea className={classes(framed, className)} {...props} />;
 }
 
-export function Select({ className, ...props }: ComponentProps<"select">) {
-  return <select className={classes(framed, className)} {...props} />;
+interface SelectProps extends ComponentProps<"select"> {
+  /** `compact` is as wide as its longest option, for a bar above a list. */
+  variant?: "framed" | "compact";
+}
+
+export function Select({ variant = "framed", className, ...props }: SelectProps) {
+  if (variant === "framed") return <select className={classes(framed, className)} {...props} />;
+  return (
+    <span className={classes("relative inline-flex", className)}>
+      <select
+        className="min-h-9 appearance-none rounded-[6px] border border-compact-line bg-white py-[7px] pr-[30px] pl-2.5 text-14 text-compact max-sm:text-12"
+        {...props}
+      />
+      <Icon
+        name="down"
+        className="pointer-events-none absolute top-1/2 right-2 size-[15px] -translate-y-1/2 stroke-2 text-compact-arrow"
+      />
+    </span>
+  );
 }

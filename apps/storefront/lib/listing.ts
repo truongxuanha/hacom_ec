@@ -20,6 +20,13 @@ export function listingHref(path: string, { sort, page }: Listing): string {
   return parameters.size > 0 ? `${path}?${parameters}` : path;
 }
 
+/** The numbers under a list of several pages: the ends and what is next to the page. null stands for those left out. */
+export function shownPages(page: number, total: number): (number | null)[] {
+  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
+  const around = [page - 1, page, page + 1].filter((it) => it > 1 && it < total);
+  return [1, ...(page > 3 ? [null] : []), ...around, ...(page < total - 2 ? [null] : []), total];
+}
+
 /** What the internal path of a list says, or null when `listingRewrites` does not make such a path. */
 export function parseListing(parameters: { sort: string; page: string }): Listing | null {
   const sort = SORTS.find((known) => known === parameters.sort);

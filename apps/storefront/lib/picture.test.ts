@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cardSizes, largeSizes, mainSizes, smallPicture } from "./picture";
+import { cardSizes, largeSizes, listCardSizes, mainSizes, smallPicture } from "./picture";
 
 const variants = (...widths: number[]) => widths.map((width) => ({ url: `https://pictures.example/i/abc/${width}.avif`, width }));
 const picture = (width: number | null, height: number | null, ...widths: number[]) => ({
@@ -61,6 +61,20 @@ describe("the large picture", () => {
 
 it("the picture of a card is limited by the height, or by the width of the card", () => {
   expect([square, wide, tall, unknown].map(cardSizes)).toEqual(["110px", "200px", "73px", "200px"]);
+});
+
+describe("the picture of a card in a list", () => {
+  it.each([
+    ["square", square, "(max-width: 640px) 100px, (max-width: 1000px) 102px, (max-width: 1423px) 110px, 110px"],
+    [
+      "wide",
+      wide,
+      "(max-width: 594px) calc(50vw - 41px), (max-width: 640px) 256px, (max-width: 924px) calc(50vw - 201px), " +
+        "(max-width: 1000px) 261px, (max-width: 1387px) calc(33.3vw - 180px), (max-width: 1423px) 282px, 282px",
+    ],
+  ])("%s", (_, it, sizes) => {
+    expect(listCardSizes(it)).toBe(sizes);
+  });
 });
 
 describe("the small picture", () => {

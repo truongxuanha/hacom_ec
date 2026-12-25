@@ -63,7 +63,7 @@ export function Footer() {
               <BasketButton className={item}>Yêu cầu báo giá</BasketButton>
             </li>
             <li>
-              <SupportButton className={item}>Hỗ trợ kỹ thuật</SupportButton>
+              <SupportButton variant="bare" className={item}>Hỗ trợ kỹ thuật</SupportButton>
             </li>
           </Column>
         </div>
@@ -71,7 +71,10 @@ export function Footer() {
           © {new Date().getFullYear()} OKS Việt Nam.
         </div>
       </footer>
-      <SupportButton className="fixed right-[23px] bottom-[23px] z-45 flex h-12 items-center gap-[9px] rounded-[30px] bg-brand px-[18px] text-13 font-bold text-white shadow-support transition duration-200 hover:-translate-y-[3px] hover:bg-brand-dark hover:shadow-support-hover max-sm:right-3.5 max-sm:bottom-3.5 max-sm:size-[45px] max-sm:justify-center max-sm:px-0">
+      <SupportButton
+        variant="bare"
+        className="fixed right-[23px] bottom-[23px] z-45 flex h-12 items-center gap-[9px] rounded-[30px] bg-brand px-[18px] text-13 font-bold text-white shadow-support transition duration-200 hover:-translate-y-[3px] hover:bg-brand-dark hover:shadow-support-hover max-sm:right-3.5 max-sm:bottom-3.5 max-sm:size-[45px] max-sm:justify-center max-sm:px-0"
+      >
         <Icon name="chat" className="size-5 max-sm:size-6" />
         <span className="max-sm:sr-only">Hỗ trợ trực tuyến</span>
       </SupportButton>

@@ -30,6 +30,25 @@ export async function reactIsReady(page: Page): Promise<void> {
   );
 }
 
+/** What `sizes` of each picture comes to in this window, and the width of what is seen: the box may be wider. */
+export function widthsOf(page: Page, selector: string): Promise<{ said: number; drawn: number }[]> {
+  return page.locator(selector).evaluateAll((all) =>
+    Promise.all(
+      all.map(async (element) => {
+        const image = element as HTMLImageElement;
+        // A picture that is said to be 1,000 px wide has the width of `sizes`.
+        const probe = new Image();
+        probe.sizes = image.parentElement!.querySelector("source")!.sizes;
+        probe.srcset = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000"/>')} 1000w`;
+        await probe.decode();
+        const proportions = Number(image.getAttribute("width")) / Number(image.getAttribute("height"));
+        const [boxWidth, boxHeight] = [image.clientWidth, image.clientHeight];
+        return { said: probe.naturalWidth, drawn: Math.min(boxWidth, boxHeight * proportions) };
+      }),
+    ),
+  );
+}
+
 interface Fixtures {
   /** Fails the test when the browser reports an error. A test that expects one empties the list. */
   errors: string[];
