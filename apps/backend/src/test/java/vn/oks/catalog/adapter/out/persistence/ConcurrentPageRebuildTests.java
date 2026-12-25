@@ -30,6 +30,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.security.authentication.TestingAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import vn.oks.catalog.CatalogStorageTest;
@@ -38,6 +40,8 @@ import vn.oks.catalog.PageTestPictures;
 import vn.oks.catalog.application.ProductPageView;
 import vn.oks.catalog.application.ProductPageView.BrandView;
 import vn.oks.catalog.application.ProductPageView.ImageView;
+import vn.oks.catalog.application.command.ProductEdit;
+import vn.oks.catalog.application.command.UpdateProduct;
 import vn.oks.catalog.application.port.out.ProductPageProjector;
 import vn.oks.catalog.application.port.out.ProductPages;
 import vn.oks.catalog.application.port.out.ProductRepository;
@@ -48,6 +52,7 @@ import vn.oks.catalog.domain.Category;
 import vn.oks.catalog.domain.HttpsUrl;
 import vn.oks.catalog.domain.MediaItem;
 import vn.oks.catalog.domain.Product;
+import vn.oks.catalog.domain.ProductContent;
 import vn.oks.catalog.domain.ProductId;
 import vn.oks.media.PictureLibrary;
 
@@ -69,6 +74,9 @@ class ConcurrentPageRebuildTests {
 
     @Autowired
     private ProductPages pages;
+
+    @Autowired
+    private UpdateProduct updateProduct;
 
     @Autowired
     private CatalogTestData data;
@@ -327,9 +335,9 @@ class ConcurrentPageRebuildTests {
         assertThat(page(last).media().getFirst().fallbackUrl()).isEqualTo(PageTestPictures.fallbackUrl('1'));
     }
 
-    /** As a migration does that changes these tables: a rebuild that has read one of them would never get the lock. */
+    /** As a migration does that changes these tables: whoever has read one of them would never get the lock. */
     @TestFactory
-    Stream<DynamicTest> aRebuildReadsNothingBeforeItHasTheLockOnBrandsAndCategories() {
+    Stream<DynamicTest> nothingIsReadBeforeTheLockOnBrandsAndCategories() {
         String url = address();
         Category category = tx.execute(status -> data.category("Category", null));
         assertThat(category).isNotNull();
@@ -338,7 +346,8 @@ class ConcurrentPageRebuildTests {
                 "of products", () -> data.rebuild(shown),
                 "of brands", () -> projector.rebuildOfBrands(List.of(brand.id())),
                 "of categories", () -> projector.rebuildOfCategories(List.of(category.id())),
-                "of pictures", () -> projector.rebuildUsing(List.of(url)));
+                "of pictures", () -> projector.rebuildUsing(List.of(url)),
+                "of a product that is edited", () -> editAsAnEditor(shown));
         return rebuilds.entrySet().stream()
                 .map(rebuild -> dynamicTest(
                         rebuild.getKey(),
@@ -349,6 +358,39 @@ class ConcurrentPageRebuildTests {
                                         + " catalog.product_page_view, catalog.product_pictures,"
                                         + " catalog.product_categories, catalog.category_products"
                                         + " in access exclusive mode"))));
+    }
+
+    /** Through the use case, which reads the product itself before it has the page rebuilt. */
+    private void editAsAnEditor(Product edited) {
+        SecurityContextHolder.getContext()
+                .setAuthentication(
+                        new TestingAuthenticationToken(UUID.randomUUID().toString(), "n/a", "catalog:write"));
+        try {
+            updateProduct.execute(edited.id(), edited.version(), withName(edited.content(), "Edited"));
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    private static ProductEdit withName(ProductContent content, String name) {
+        return new ProductEdit(
+                name,
+                content.slug(),
+                content.status(),
+                content.brandId(),
+                content.primaryCategoryId(),
+                content.categoryIds(),
+                content.summary(),
+                content.descriptionHtml(),
+                content.specifications(),
+                content.variants().stream()
+                        .map(variant -> new ProductEdit.VariantEdit(
+                                variant.id(), variant.name(), variant.sku(), variant.price(), variant.priceVisible()))
+                        .toList(),
+                content.media(),
+                content.documents(),
+                content.seoTitle(),
+                content.seoDescription());
     }
 
     /** More than are worked on at a time: the first half has one picture and the second half the other. */

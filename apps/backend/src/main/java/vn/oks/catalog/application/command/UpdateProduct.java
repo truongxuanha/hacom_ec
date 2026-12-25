@@ -69,6 +69,12 @@ public class UpdateProduct {
     @PreAuthorize("hasAuthority('catalog:write')")
     @Transactional
     public ProductForEdit execute(ProductId id, long expectedVersion, ProductEdit edit) {
+        // The locks in the order of every write to the catalogue: brands and categories, slugs, products. With the slug
+        // first, an import that has written a category and wants the same slug would end in a deadlock with this.
+        // Before anything is read, too: a migration that has this lock and changes a table that was read here would
+        // wait
+        // for this transaction, and this one for the lock.
+        taxonomy.lockAgainstChanges();
         Product product = stored(id);
         OptimisticLock.requireSameVersion(product.version(), expectedVersion, "product");
         ProductContent before = product.content();
@@ -76,9 +82,6 @@ public class UpdateProduct {
         if (!product.edit(wanted)) {
             return ProductForEdit.of(product);
         }
-        // The locks in the order of every write to the catalogue: brands and categories, slugs, products. With the slug
-        // first, an import that has written a category and wants the same slug would end in a deadlock with this.
-        taxonomy.lockAgainstChanges();
         checkReferences(wanted);
 
         SlugChange slug = storage.assignSlug(product);
