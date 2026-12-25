@@ -196,7 +196,7 @@ class JooqProductPageProjector implements ProductPageProjector {
                 .fetchMap(PRODUCT_PAGE_VIEW.PRODUCT_ID);
         Map<UUID, Map<UUID, String>> storedLists = CategoryProductRows.fetch(dsl, ids);
         Map<UUID, Brand> brands = brandsOf(products);
-        CategoryTree categories = categoriesOf(products, storedLists);
+        CategoryTree categories = categoriesOf(products, stored.values(), storedLists);
 
         List<ProductPageViewRecord> toStore = new ArrayList<>();
         List<UUID> toDelete = new ArrayList<>();
@@ -276,13 +276,20 @@ class JooqProductPageProjector implements ProductPageProjector {
         return dsl.selectFrom(BRANDS).where(BRANDS.ID.in(ids)).fetchMap(BRANDS.ID, JooqTaxonomyRepository::toDomain);
     }
 
-    /** Those the products are in now, and those that still list them. */
-    private CategoryTree categoriesOf(List<Product> products, Map<UUID, Map<UUID, String>> storedLists) {
+    /** Those the products are in now, and those that the stored pages and lists have them in. */
+    private CategoryTree categoriesOf(
+            List<Product> products,
+            Collection<ProductPageViewRecord> storedPages,
+            Map<UUID, Map<UUID, String>> storedLists) {
         Set<UUID> ids = products.stream()
                 .flatMap(product -> product.content().categoryIds().stream())
                 .map(CategoryId::value)
                 .collect(Collectors.toSet());
         storedLists.values().forEach(lists -> ids.addAll(lists.keySet()));
+        storedPages.stream()
+                .map(ProductPageViewRecord::getPrimaryCategoryId)
+                .filter(Objects::nonNull)
+                .forEach(ids::add);
         return CategoryTree.above(dsl, ids);
     }
 
@@ -357,7 +364,7 @@ class JooqProductPageProjector implements ProductPageProjector {
         return new Change(
                 product.id().value(),
                 slugs,
-                categoriesConcerned(before, after, categories),
+                categories.pagesOf(categoriesConcerned(before, after, categories)),
                 !sameCard(before.page(), after.page()));
     }
 

@@ -60,6 +60,7 @@ import vn.oks.catalog.domain.ProductId;
 import vn.oks.catalog.domain.ProductStatus;
 import vn.oks.catalog.domain.Variant;
 import vn.oks.catalog.events.ProductsChanged;
+import vn.oks.catalog.events.ProductsChanged.CategoryPage;
 import vn.oks.catalog.events.ProductsChanged.Change;
 import vn.oks.jooq.identity.tables.records.AuditLogRecord;
 import vn.oks.routing.RouteLookup;
@@ -464,7 +465,7 @@ class AdminProductApiTests {
                 .containsExactly(new Change(
                         product.id().value(),
                         Set.of(slug(product)),
-                        Set.of(plc.id().value()),
+                        Set.of(new CategoryPage(plc.id().value(), plc.content().slug())),
                         true));
     }
 

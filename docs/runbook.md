@@ -336,13 +336,15 @@ Kiểm lại sau khi triển khai, qua địa chỉ khách dùng: `curl -sI http
 
 ### Làm mới trang sau khi sửa sản phẩm
 
-Mỗi lần sửa hoặc nhập sản phẩm tạo job `RefreshPagesJob` trong cùng transaction. Nhập hàng loạt gom tối đa 100 tag mỗi job. `worker` chạy từng job theo đúng thứ tự:
+Mỗi lần sửa hoặc nhập sản phẩm, danh mục tạo job `RefreshPagesJob` trong cùng transaction. Nhập hàng loạt gom tối đa 100 tag mỗi job. `worker` chạy từng job theo đúng thứ tự:
 
 1. `POST /internal/revalidate` tới **mọi** instance storefront. Một instance không trả `204` thì job lỗi và chạy lại sau; các instance khác vẫn được làm mới, và Cloudflare chưa bị đụng tới.
 2. Gọi lại từng trang trên từng instance. Lỗi ở bước này chỉ ghi một dòng `WARN` cho mỗi instance (`... pages were not warmed up on ...`): khách kế tiếp chờ trang dựng lại, không ai thấy bản cũ. Phần còn lại của một instance bị bỏ qua sau ba trang liên tiếp không có trả lời hoặc trả `5xx`, hoặc khi đã hết `oks.delivery.warm-up-limit` (mặc định 30 giây cho **mỗi** instance; đổi bằng biến `OKS_DELIVERY_WARMUPLIMIT`, ví dụ `60s`). Request đang chạy lúc hết giờ vẫn được chờ, thêm tối đa khoảng 10 giây. Dòng `WARN` ghi số trang chưa gọi.
-3. Purge các URL đó ở Cloudflare, nếu đã cấu hình. Bước này chờ bước 2 ở mọi instance. Cloudflare từ chối hoặc giới hạn (`429`) thì job lỗi và chạy lại cả ba bước; chạy lại không gây hại.
+3. Purge các URL đó ở Cloudflare (tối đa 100 URL mỗi request), nếu đã cấu hình. Bước này chờ bước 2 ở mọi instance. Cloudflare từ chối hoặc giới hạn (`429`) thì job lỗi và chạy lại cả ba bước; chạy lại không gây hại.
 
-**Trang nào được làm mới:** luôn có trang của sản phẩm vừa sửa. Các trang khác trong danh mục chỉ được làm mới khi khối sản phẩm liên quan của chúng phải đổi: sản phẩm được đăng, ẩn hoặc chuyển danh mục (cả danh mục cũ và mới), đổi tên, slug, thương hiệu, ảnh đầu, hoặc SKU và giá của biến thể đầu. Đổi tên hay chuyển chỗ một danh mục chỉ làm mới các trang có danh mục đó trên breadcrumb.
+**Trang nào được làm mới:** luôn có trang của sản phẩm vừa sửa. Các trang khác trong danh mục chỉ được làm mới khi khối sản phẩm liên quan của chúng phải đổi: sản phẩm được đăng, ẩn hoặc chuyển danh mục (cả danh mục cũ và mới), đổi tên, slug, thương hiệu, ảnh đầu, hoặc SKU và giá của biến thể đầu. Đổi tên hay chuyển chỗ một danh mục chỉ làm mới các trang **sản phẩm** có danh mục đó trên breadcrumb.
+
+**Trang danh sách:** trang đầu của mỗi danh mục bị ảnh hưởng (kể cả cấp cha) được gọi lại và purge, thêm `/collections/all` nếu sản phẩm được đăng, ẩn hoặc đổi thẻ. Một lần sửa hoặc một lô nhập 50 sản phẩm chỉ gọi mỗi trang này một lần, ở job cuối cùng có tag của nó. Thêm hoặc sửa một danh mục thì gọi lại và purge trang đầu của **mọi** danh mục và `/collections/all`. Trang 2 trở đi và các thứ tự khác mới ngay ở Next.js, nhưng ở Cloudflare có thể cũ tối đa 1 giờ.
 
 **Bao lâu thì trang đổi:** `worker` hỏi hàng đợi 5 giây một lần, nên mất 0 đến 5 giây cộng thời gian chạy job. Đo ngày 24/12/2026 ở máy dev, từ lúc `PUT` trả lời tới lúc trang có nội dung mới, 10 lần: trung vị 2,96 giây, chậm nhất 4,96 giây. Hàng đợi dài hoặc nhiều instance thì lâu hơn.
 
@@ -357,7 +359,7 @@ Mỗi lần sửa còn ghi vào `identity.audit_log` cả nội dung trước v�
 **Xem và chạy lại job lỗi:**
 
 1. Mở dashboard JobRunr của `worker` (cổng 8000, mục 6), vào *Jobs*. Job đang chờ thử lại nằm ở *Scheduled*; đã hết 10 lần thử thì nằm ở *Failed*.
-2. Mở job `RefreshPagesJob`. Tham số cho biết tag và slug; lỗi cho biết instance nào hoặc Cloudflare, kèm mã trạng thái. Key, token và nội dung trả lời không bao giờ có ở đây.
+2. Mở job `RefreshPagesJob`. Tham số cho biết tag, slug và đường dẫn không có slug (`paths`); lỗi cho biết instance nào hoặc Cloudflare, kèm mã trạng thái. Key, token và nội dung trả lời không bao giờ có ở đây.
 3. Sửa nguyên nhân theo bảng, rồi bấm *Requeue*.
 
 | Lỗi | Nguyên nhân thường gặp |

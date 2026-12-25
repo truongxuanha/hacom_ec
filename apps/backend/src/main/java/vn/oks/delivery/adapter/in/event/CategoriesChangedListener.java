@@ -17,6 +17,6 @@ class CategoriesChangedListener {
 
     @EventListener
     void on(CategoriesChanged event) {
-        enqueueRefresh.ofCategories(event.slugs());
+        enqueueRefresh.ofCategories(event);
     }
 }

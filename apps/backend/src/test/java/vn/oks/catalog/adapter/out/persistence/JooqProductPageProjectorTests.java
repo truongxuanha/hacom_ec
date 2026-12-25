@@ -57,6 +57,7 @@ import vn.oks.catalog.domain.ProductId;
 import vn.oks.catalog.domain.ProductStatus;
 import vn.oks.catalog.domain.Variant;
 import vn.oks.catalog.domain.VariantId;
+import vn.oks.catalog.events.ProductsChanged.CategoryPage;
 import vn.oks.catalog.events.ProductsChanged.Change;
 import vn.oks.jooq.catalog.tables.records.ProductPageViewRecord;
 
@@ -386,9 +387,7 @@ class JooqProductPageProjectorTests {
                         content.media(picture("https://cdn.oks.vn/two.jpg"), picture("https://cdn.oks.vn/one.jpg")));
         edits.put("draft", (content, variant) -> content.status(ProductStatus.DRAFT));
         return changesBy(
-                edits,
-                Set.of(idOf(bottom), idOf(middle), idOf(top), idOf(elsewhere)),
-                edit -> !edit.equals("brand of the same name"));
+                edits, pagesOf(Set.of(bottom, middle, top, elsewhere)), edit -> !edit.equals("brand of the same name"));
     }
 
     /** Otherwise every edit would empty the cache of a whole category. */
@@ -410,7 +409,8 @@ class JooqProductPageProjectorTests {
         return changesBy(edits, Set.of(), edit -> false);
     }
 
-    private Stream<DynamicTest> changesBy(Map<String, Edit> edits, Set<UUID> categories, Predicate<String> listed) {
+    private Stream<DynamicTest> changesBy(
+            Map<String, Edit> edits, Set<CategoryPage> categories, Predicate<String> listed) {
         return edits.entrySet().stream()
                 .map(edit -> dynamicTest(edit.getKey(), () -> {
                     Variant variant = variant(VariantId.newId(), "Small", "S-1", "1", true);
@@ -423,7 +423,7 @@ class JooqProductPageProjectorTests {
 
                     assertThat(data.edit(product, edit.getValue().of(like(product.content()), variant)))
                             .singleElement()
-                            .extracting(Change::categoryIds, Change::listed)
+                            .extracting(Change::categories, Change::listed)
                             .containsExactly(categories, listed.test(edit.getKey()));
                 }));
     }
@@ -495,6 +495,19 @@ class JooqProductPageProjectorTests {
         assertThat(pageOf(product).content().breadcrumb())
                 .extracting(CategoryView::name)
                 .containsExactly("Elsewhere", "Middle", "Bottom");
+    }
+
+    /** The address of a category is the one it has now, also for the products of the same change. */
+    @Test
+    void aCategoryWithAnotherSlugIsNamedWithTheNewOne() {
+        Product product = data.shown(content().primary(elsewhere));
+        String slug = unique("renamed");
+        data.change(elsewhere, new Content("Elsewhere", slug, null, 0, null, null));
+
+        assertThat(data.edit(product, like(product.content()).name("Other")))
+                .singleElement()
+                .extracting(Change::categories)
+                .isEqualTo(Set.of(new CategoryPage(idOf(elsewhere), slug)));
     }
 
     /** Whatever the product has in its breadcrumb. */
@@ -876,8 +889,13 @@ class JooqProductPageProjectorTests {
     }
 
     private static Change change(Product product, Set<String> slugs, Set<Category> categories, boolean listed) {
-        Set<UUID> ids =
-                categories.stream().map(JooqProductPageProjectorTests::idOf).collect(Collectors.toSet());
-        return new Change(product.id().value(), slugs, ids, listed);
+        return new Change(product.id().value(), slugs, pagesOf(categories), listed);
+    }
+
+    private static Set<CategoryPage> pagesOf(Set<Category> categories) {
+        return categories.stream()
+                .map(category ->
+                        new CategoryPage(idOf(category), category.content().slug()))
+                .collect(Collectors.toSet());
     }
 }

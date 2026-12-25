@@ -199,13 +199,21 @@ def parse_inventory(text: str) -> dict[str, SeoTexts]:
     missing = {"slug", "status", "title", "description"}.difference(rows.fieldnames or ())
     if missing:
         raise ValueError(f"the inventory has no column {', '.join(sorted(missing))}")
-    return {
-        row["slug"]: SeoTexts(
-            _without_private_addresses(row["title"]) or None, _without_private_addresses(row["description"]) or None
-        )
-        for row in rows
-        if row["slug"] and row["status"] == "200"
-    }
+    pages: dict[str, SeoTexts] = {}
+    for row in rows:
+        # What a row is too short for is None, and not the empty text of a page that has nothing there.
+        absent = [column for column in ("slug", "status", "title", "description") if row[column] is None]
+        if absent:
+            raise ValueError(f"the row of {row['slug']!r} in the inventory is too short: no {', '.join(absent)}")
+        if row["slug"] and row["status"] == "200":
+            pages[row["slug"]] = SeoTexts(_seo_text(row["title"], " "), _seo_text(row["description"], "\n"))
+    return pages
+
+
+def _seo_text(raw: str, line_break: str) -> str | None:
+    """As the page has it, but for the line breaks: a title is one line."""
+    lines = (line.strip() for line in _without_private_addresses(raw).splitlines())
+    return line_break.join(line for line in lines if line) or None
 
 
 def add_seo_texts(categories: list[Record], pages: dict[str, SeoTexts]) -> None:

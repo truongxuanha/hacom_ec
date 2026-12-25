@@ -4,6 +4,7 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.Locale;
 import org.springframework.web.util.UriComponentsBuilder;
+import vn.oks.delivery.application.PagePath;
 
 /** The scheme, host and port of a site, and nothing else. */
 record SiteAddress(URI origin) {
@@ -43,13 +44,9 @@ record SiteAddress(URI origin) {
                 .toUri();
     }
 
-    /** One segment below the root, whatever the slug holds. */
-    URI page(String slug) {
-        if (slug.isEmpty() || slug.equals(".") || slug.equals("..")) {
-            throw new IllegalArgumentException("Not a slug: '" + slug + "'");
-        }
+    URI page(PagePath path) {
         return UriComponentsBuilder.fromUri(origin)
-                .pathSegment(slug)
+                .pathSegment(path.segments().toArray(String[]::new))
                 .build()
                 .encode()
                 .toUri();

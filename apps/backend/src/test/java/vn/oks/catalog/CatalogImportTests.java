@@ -23,7 +23,6 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
-import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
@@ -62,6 +61,7 @@ import vn.oks.catalog.domain.ProductStatus;
 import vn.oks.catalog.domain.Variant;
 import vn.oks.catalog.events.CategoriesChanged;
 import vn.oks.catalog.events.ProductsChanged;
+import vn.oks.catalog.events.ProductsChanged.CategoryPage;
 import vn.oks.catalog.events.ProductsChanged.Change;
 import vn.oks.routing.RouteLookup;
 import vn.oks.testsupport.FixtureTables;
@@ -665,8 +665,9 @@ class CatalogImportTests {
                 List.of(brand(maker, "Old")),
                 List.of(category(group, record -> {}), category(below, with("parentSourceId", "'" + group + "'"))),
                 List.of(product(id, placed), product(other, placed))));
-        Set<UUID> both = Set.of(
-                storedCategory(below).id().value(), storedCategory(group).id().value());
+        CategoryPage lower = new CategoryPage(storedCategory(below).id().value(), below);
+        CategoryPage upper = new CategoryPage(storedCategory(group).id().value(), group);
+        CategoryPage renamed = new CategoryPage(upper.id(), group + "-new");
 
         assertThat(categoriesReportedBy(products(
                         product(id, placed.andThen(with("descriptionHtml", "'<p>New</p>'"))), product(other, placed))))
@@ -675,9 +676,9 @@ class CatalogImportTests {
                         category(group, with("name", "'New'").andThen(with("slug", "'" + group + "-new'"))))))
                 .containsExactly(Set.of(), Set.of());
         assertThat(categoriesReportedBy(new CatalogBatch(List.of(brand(maker, "New")), List.of(), List.of())))
-                .containsExactly(both, both);
+                .containsExactly(Set.of(lower, renamed), Set.of(lower, renamed));
         assertThat(categoriesReportedBy(products(product(id, placed.andThen(with("name", "'New'"))))))
-                .containsExactly(both);
+                .containsExactly(Set.of(lower, renamed));
     }
 
     @Test
@@ -723,7 +724,7 @@ class CatalogImportTests {
 
     /** The former ones redirect to the current one. Those that are as before are not named. */
     @Test
-    void aChangedCategoryIsReportedWithEveryAddressItEverHad() {
+    void aCategoryWithAnotherSlugIsReportedWithEveryAddressItEverHad() {
         String second = unique("second");
         String third = unique("third");
         catalog.apply(categories(category(id, record -> {}), category(other, record -> {})));
@@ -756,23 +757,37 @@ class CatalogImportTests {
 
         assertThat(result.updated()).isEqualTo(1);
         assertThat(events.heard).isEmpty();
-        assertThat(slugsOfCategoriesReported()).containsExactly(Set.of(other));
+        assertThat(slugsOfCategoriesReported()).containsExactly(Set.of());
         assertThat(dsl.fetchCount(
                         CATEGORY_PRODUCTS,
                         CATEGORY_PRODUCTS.PRODUCT_ID.eq(stored(id).id().value())))
                 .isZero();
     }
 
+    /** Those that did not change too: they can name one that did. */
+    @Test
+    void aChangeToOneCategoryNamesThePagesOfAll() {
+        catalog.apply(categories(category(id, record -> {}), category(other, record -> {})));
+        events.heardOfCategories.clear();
+
+        catalog.apply(categories(category(id, with("name", "'New'"))));
+
+        assertThat(events.heardOfCategories).singleElement().satisfies(event -> {
+            assertThat(event.slugs()).isEmpty();
+            assertThat(event.allCategories()).contains(id, other).isEqualTo(taxonomy.findCategorySlugs());
+        });
+    }
+
     private List<Set<String>> slugsOfCategoriesReported() {
         return events.heardOfCategories.stream().map(CategoriesChanged::slugs).toList();
     }
 
-    private List<Set<UUID>> categoriesReportedBy(CatalogBatch batch) {
+    private List<Set<CategoryPage>> categoriesReportedBy(CatalogBatch batch) {
         events.heard.clear();
         catalog.apply(batch);
         return events.heard.stream()
                 .flatMap(event -> event.changes().stream())
-                .map(Change::categoryIds)
+                .map(Change::categories)
                 .toList();
     }
 

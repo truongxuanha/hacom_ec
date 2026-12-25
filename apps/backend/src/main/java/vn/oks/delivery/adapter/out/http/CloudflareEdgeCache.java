@@ -13,6 +13,7 @@ import org.springframework.web.util.UriComponentsBuilder;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import vn.oks.delivery.application.PagePath;
 import vn.oks.delivery.application.port.out.EdgeCache;
 import vn.oks.platform.http.OutgoingHttp;
 
@@ -49,10 +50,10 @@ final class CloudflareEdgeCache implements EdgeCache {
     }
 
     @Override
-    public void purge(List<String> slugs) {
-        for (int from = 0; from < slugs.size(); from += MAX_URLS) {
-            purgeUrls(slugs.subList(from, Math.min(from + MAX_URLS, slugs.size())).stream()
-                    .map(slug -> site.page(slug).toString())
+    public void purge(List<PagePath> pages) {
+        for (int from = 0; from < pages.size(); from += MAX_URLS) {
+            purgeUrls(pages.subList(from, Math.min(from + MAX_URLS, pages.size())).stream()
+                    .map(page -> site.page(page).toString())
                     .toList());
         }
     }

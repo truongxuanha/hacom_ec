@@ -46,18 +46,20 @@ class ImportTaxonomy {
      * What pages have to follow.
      *
      * @param brands those that were there before and are different now
-     * @param categories those that were there before, and are different now in what the pages of products show or in where
-     *     they are
-     * @param categorySlugs every address of the categories that are new or different in anything, former ones included
      */
-    record Changed(Set<BrandId> brands, Set<CategoryId> categories, Set<String> categorySlugs) {}
+    record Changed(Set<BrandId> brands, ChangedCategories categories) {}
+
+    /**
+     * @param any whether one is new, or different in anything
+     * @param ofProducts those that were there before, and are different now in what the pages of products show or in where
+     *     they are
+     * @param slugs the addresses that answer differently now: of the new ones, and of those with another slug the former ones
+     *     as well
+     */
+    record ChangedCategories(boolean any, Set<CategoryId> ofProducts, Set<String> slugs) {}
 
     Changed apply(List<BrandRecord> brands, List<CategoryRecord> categories, ImportReport report) {
-        Set<BrandId> changedBrands = storeBrands(brands, report);
-        Set<CategoryId> changedCategories = new HashSet<>();
-        Set<String> categorySlugs = new HashSet<>();
-        storeCategories(categories, report, changedCategories, categorySlugs);
-        return new Changed(changedBrands, changedCategories, categorySlugs);
+        return new Changed(storeBrands(brands, report), storeCategories(categories, report));
     }
 
     private Set<BrandId> storeBrands(List<BrandRecord> brands, ImportReport report) {
@@ -83,9 +85,7 @@ class ImportTaxonomy {
         return changed;
     }
 
-    /** Adds to the two sets what {@link Changed} has of them. */
-    private void storeCategories(
-            List<CategoryRecord> categories, ImportReport report, Set<CategoryId> changed, Set<String> changedSlugs) {
+    private ChangedCategories storeCategories(List<CategoryRecord> categories, ImportReport report) {
         Map<String, CategoryRecord> records = RecordChecks.bySourceId(
                 categories, CategoryRecord::sourceId, CatalogErrorCode.INVALID_CATEGORY, report);
         Set<String> mentioned = Stream.concat(
@@ -96,6 +96,9 @@ class ImportTaxonomy {
         taxonomy.findCategoriesBySourceIds(mentioned)
                 .forEach(category -> known.put(Objects.requireNonNull(category.sourceId()), category));
 
+        Set<CategoryId> stored = new HashSet<>();
+        Set<CategoryId> ofProducts = new HashSet<>();
+        Set<String> changedSlugs = new HashSet<>();
         for (Map.Entry<String, CategoryRecord> next : parentsFirst(records, report)) {
             String sourceId = next.getKey();
             isolated(sourceId, report, () -> {
@@ -108,7 +111,8 @@ class ImportTaxonomy {
                         taxonomy.insert(added);
                     });
                     known.put(sourceId, added);
-                    changedSlugs.addAll(slugs.slugsOf(page(added)));
+                    stored.add(added.id());
+                    changedSlugs.add(added.content().slug());
                     report.created();
                     return;
                 }
@@ -119,15 +123,19 @@ class ImportTaxonomy {
                         taxonomy.update(category);
                     });
                     if (!sameForProducts(before, category.content())) {
-                        changed.add(category.id());
+                        ofProducts.add(category.id());
                     }
-                    changedSlugs.addAll(slugs.slugsOf(page(category)));
+                    if (!before.slug().equals(category.content().slug())) {
+                        changedSlugs.addAll(slugs.slugsOf(page(category)));
+                    }
+                    stored.add(category.id());
                     report.updated();
                 } else {
                     report.unchanged();
                 }
             });
         }
+        return new ChangedCategories(!stored.isEmpty(), ofProducts, changedSlugs);
     }
 
     /**

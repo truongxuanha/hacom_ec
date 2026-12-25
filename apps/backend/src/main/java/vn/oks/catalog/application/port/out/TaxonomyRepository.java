@@ -3,6 +3,7 @@ package vn.oks.catalog.application.port.out;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import vn.oks.catalog.domain.Brand;
 import vn.oks.catalog.domain.BrandId;
 import vn.oks.catalog.domain.CatalogErrorCode;
@@ -56,6 +57,9 @@ public interface TaxonomyRepository {
 
     /** Those that exist, in no particular order. */
     List<Category> findCategoriesBySourceIds(Collection<String> sourceIds);
+
+    /** The current slug of every category there is. */
+    Set<String> findCategorySlugs();
 
     /** The parent must be stored already. */
     void insert(Category category);

@@ -42,7 +42,7 @@ class RefreshPagesJobHandlerTests {
     private static final String ZONE = "0123456789abcdef0123456789abcdef";
     private static final String PURGE = "cloudflare POST /client/v4/zones/" + ZONE + "/purge_cache";
     private static final RefreshPagesJob JOB =
-            new RefreshPagesJob(List.of("product:1", "slug:new", "slug:old"), List.of("new", "old"));
+            new RefreshPagesJob(List.of("product:1", "slug:new", "slug:old"), List.of("new", "old"), List.of());
 
     @ComponentScan("vn.oks.delivery")
     static class DeliveryModule {}
@@ -113,6 +113,20 @@ class RefreshPagesJobHandlerTests {
         assertThat(purge.headers())
                 .containsEntry("authorization", "Bearer " + TOKEN)
                 .containsEntry("content-type", "application/json");
+    }
+
+    @Test
+    void aPageWithoutASlugIsRequestedAndPurgedAfterTheOthers() {
+        withCloudflare(handler ->
+                handler.handle(new RefreshPagesJob(List.of("products"), List.of("new"), List.of("/collections/all"))));
+
+        assertThat(journal)
+                .filteredOn(request -> request.server().equals("one"))
+                .extracting(Request::line)
+                .containsExactly("one POST /internal/revalidate", "one GET /new", "one GET /collections/all");
+        assertThat(json.readTree(journal.getLast().body()))
+                .isEqualTo(json.readTree(
+                        "{\"files\":[\"https://oks.example/new\",\"https://oks.example/collections/all\"]}"));
     }
 
     /** 200 is what a page answers that is not the endpoint at all; a redirect leads away from it. */
@@ -369,7 +383,8 @@ class RefreshPagesJobHandlerTests {
     private static RefreshPagesJob pages(int count) {
         return new RefreshPagesJob(
                 List.of("product:1"),
-                IntStream.range(0, count).mapToObj(i -> "page-" + i).toList());
+                IntStream.range(0, count).mapToObj(i -> "page-" + i).toList(),
+                List.of());
     }
 
     private void withCloudflare(Consumer<RefreshPagesJobHandler> test, String... more) {

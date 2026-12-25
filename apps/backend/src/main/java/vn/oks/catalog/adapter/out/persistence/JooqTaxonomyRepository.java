@@ -7,6 +7,7 @@ import java.time.Clock;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.jooq.DSLContext;
 import org.springframework.stereotype.Repository;
@@ -94,6 +95,11 @@ class JooqTaxonomyRepository implements TaxonomyRepository {
         return dsl.selectFrom(CATEGORIES)
                 .where(CATEGORIES.SOURCE_ID.in(sourceIds))
                 .fetch(JooqTaxonomyRepository::toDomain);
+    }
+
+    @Override
+    public Set<String> findCategorySlugs() {
+        return dsl.select(CATEGORIES.SLUG).from(CATEGORIES).fetchSet(CATEGORIES.SLUG);
     }
 
     @Override

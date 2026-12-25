@@ -61,9 +61,9 @@ class ImportCatalog implements CatalogImport {
         // The products of the batch first: their pages have the new names then, and are not reported twice.
         List<Change> changes = new ArrayList<>(storage.rebuildPages(stored));
         changes.addAll(pages.rebuildOfBrands(changed.brands()));
-        changes.addAll(pages.rebuildOfCategories(changed.categories()));
-        if (!changed.categorySlugs().isEmpty()) {
-            events.publishEvent(new CategoriesChanged(changed.categorySlugs()));
+        changes.addAll(pages.rebuildOfCategories(changed.categories().ofProducts()));
+        if (changed.categories().any()) {
+            events.publishEvent(new CategoriesChanged(changed.categories().slugs(), taxonomy.findCategorySlugs()));
         }
         if (!changes.isEmpty()) {
             events.publishEvent(new ProductsChanged(changes));

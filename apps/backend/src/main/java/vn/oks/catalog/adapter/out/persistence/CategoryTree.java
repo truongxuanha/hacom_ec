@@ -8,6 +8,7 @@ import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
@@ -22,6 +23,7 @@ import org.jooq.impl.DSL;
 import org.jspecify.annotations.Nullable;
 import vn.oks.catalog.domain.Category;
 import vn.oks.catalog.domain.CategoryId;
+import vn.oks.catalog.events.ProductsChanged.CategoryPage;
 
 /** Some categories together with everything they are inside, read in one statement. */
 final class CategoryTree {
@@ -74,6 +76,16 @@ final class CategoryTree {
         return ids.stream()
                 .flatMap(id -> pathTo(new CategoryId(id)).stream())
                 .map(category -> category.id().value())
+                .collect(Collectors.toSet());
+    }
+
+    /** Where the pages of these categories are. */
+    Set<CategoryPage> pagesOf(Collection<UUID> ids) {
+        return ids.stream()
+                .map(id -> categories.get(new CategoryId(id)))
+                .filter(Objects::nonNull)
+                .map(category -> new CategoryPage(
+                        category.id().value(), category.content().slug()))
                 .collect(Collectors.toSet());
     }
 

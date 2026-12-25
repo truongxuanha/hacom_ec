@@ -243,6 +243,19 @@ class CatalogueTests(unittest.TestCase):
         self.assertEqual({member: category[member] for member in before}, before)
         self.assertEqual(list(category), [*before, "seoTitle", "seoDescription"])
 
+    def test_a_row_that_is_too_short_is_refused_with_its_slug(self):
+        header = "url,slug,status,title,description\n"
+        for row in ("https://x/dien,dien,200,Điện", "https://x/dien,dien,200", "https://x/dien,dien"):
+            with self.assertRaisesRegex(ValueError, "dien"):
+                make_seed.parse_inventory(header + row + "\n")
+
+    def test_a_title_is_one_line_and_a_description_keeps_its_own(self):
+        texts = make_seed.parse_inventory(
+            'slug,status,title,description\ndien,200,"Điện  nhẹ |\r\n  OKS\n","Một\nhai"\n'
+        )["dien"]
+
+        self.assertEqual(texts, ("Điện  nhẹ | OKS", "Một\nhai"))
+
     def test_an_inventory_without_the_columns_is_refused(self):
         with self.assertRaises(ValueError):
             make_seed.parse_inventory("url,slug,status,title\n")

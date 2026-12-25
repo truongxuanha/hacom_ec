@@ -82,6 +82,17 @@ class JooqTaxonomyRepositoryTests {
     }
 
     @Test
+    void knowsTheCurrentSlugOfEveryCategory() {
+        String former = bottom.content().slug();
+        String slug = unique("renamed");
+        data.change(bottom, new Content("Bottom", slug, middle.id(), 0, null, null));
+
+        assertThat(taxonomy.findCategorySlugs())
+                .contains(top.content().slug(), middle.content().slug(), slug)
+                .doesNotContain(former);
+    }
+
+    @Test
     void updateStoresTheChangesAndRaisesTheVersion() {
         Brand brand = data.brand("Simens");
         Content moved = new Content("Renamed", unique("renamed"), null, 9, "New title", "New text");

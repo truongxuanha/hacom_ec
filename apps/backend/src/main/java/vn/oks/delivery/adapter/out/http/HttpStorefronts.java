@@ -11,6 +11,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
+import vn.oks.delivery.application.PagePath;
 import vn.oks.delivery.application.port.out.Storefronts;
 import vn.oks.platform.http.OutgoingHttp;
 
@@ -81,17 +82,17 @@ final class HttpStorefronts implements Storefronts {
     }
 
     @Override
-    public void warmUp(List<String> slugs) {
-        instances.forEach(instance -> warmUp(instance, slugs));
+    public void warmUp(List<PagePath> pages) {
+        instances.forEach(instance -> warmUp(instance, pages));
     }
 
-    private void warmUp(SiteAddress instance, List<String> slugs) {
+    private void warmUp(SiteAddress instance, List<PagePath> pages) {
         long start = System.nanoTime();
         int asked = 0;
         int warm = 0;
         int failuresInARow = 0;
         String reason = "";
-        for (String slug : slugs) {
+        for (PagePath page : pages) {
             if (System.nanoTime() - start >= warmUpLimit.toNanos()) {
                 reason = reason.isEmpty() ? "oks.delivery.warm-up-limit of " + warmUpLimit + " is over" : reason;
                 break;
@@ -101,7 +102,7 @@ final class HttpStorefronts implements Storefronts {
             boolean serverFailed;
             try {
                 int status = Objects.requireNonNull(http.get()
-                        .uri(instance.page(slug))
+                        .uri(instance.page(page))
                         .exchange((request, response) -> OutgoingHttp.status(response)));
                 serverFailed = status >= SERVER_ERROR;
                 if (WARM.contains(status)) {
@@ -114,21 +115,21 @@ final class HttpStorefronts implements Storefronts {
                 failure = OutgoingHttp.reason(e);
             }
             if (reason.isEmpty() && !failure.isEmpty()) {
-                reason = "/" + slug + ": " + failure;
+                reason = page + ": " + failure;
             }
             failuresInARow = serverFailed ? failuresInARow + 1 : 0;
             if (failuresInARow == MAX_FAILURES) {
                 break;
             }
         }
-        if (warm < slugs.size()) {
+        if (warm < pages.size()) {
             log.warn(
                     "{} of {} pages were not warmed up on {}, and {} of them were not requested; their next visitors wait"
                             + " for them. First reason: {}",
-                    slugs.size() - warm,
-                    slugs.size(),
+                    pages.size() - warm,
+                    pages.size(),
                     instance,
-                    slugs.size() - asked,
+                    pages.size() - asked,
                     reason);
         }
     }

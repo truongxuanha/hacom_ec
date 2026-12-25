@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import vn.oks.delivery.application.PagePath;
 
 class SiteAddressTests {
 
@@ -18,7 +19,8 @@ class SiteAddressTests {
         "http://[::1]:3000, http://[::1]:3000/plc-s7-200"
     })
     void aSlugIsAPageBelowTheRoot(String address, String page) {
-        assertThat(SiteAddress.parse(address, "p").page("plc-s7-200")).hasToString(page);
+        assertThat(SiteAddress.parse(address, "p").page(PagePath.ofSlug("plc-s7-200")))
+                .hasToString(page);
     }
 
     @ParameterizedTest
@@ -60,15 +62,27 @@ class SiteAddressTests {
         "%2e%2e, http://shop:3000/%252e%252e"
     })
     void nothingInASlugChangesTheHostOrTheStructureOfThePath(String slug, String page) {
-        assertThat(SiteAddress.parse("http://shop:3000", "p").page(slug)).hasToString(page);
+        assertThat(SiteAddress.parse("http://shop:3000", "p").page(PagePath.ofSlug(slug)))
+                .hasToString(page);
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"", ".", ".."})
     void aSlugThatStandsForAnotherPathIsRefused(String slug) {
-        SiteAddress shop = SiteAddress.parse("http://shop:3000", "p");
+        assertThatIllegalArgumentException().isThrownBy(() -> PagePath.ofSlug(slug));
+    }
 
-        assertThatIllegalArgumentException().isThrownBy(() -> shop.page(slug));
+    @Test
+    void aPathKeepsItsSlashes() {
+        assertThat(SiteAddress.parse("http://shop:3000", "p").page(PagePath.parse("/collections/all")))
+                .hasToString("http://shop:3000/collections/all");
+        assertThat(PagePath.parse("/collections/all")).hasToString("/collections/all");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "/", "collections", "//evil.example", "/collections/", "/a/../internal"})
+    void whatIsNoPathOfAPageIsRefused(String path) {
+        assertThatIllegalArgumentException().isThrownBy(() -> PagePath.parse(path));
     }
 
     @Test

@@ -33,11 +33,11 @@ public class RefreshPages {
         if (!storefronts.configured()) {
             log.info(
                     "No storefront to refresh {} pages in: oks.delivery.storefront-origins is not set",
-                    job.slugs().size());
+                    job.pages().size());
             return;
         }
         storefronts.revalidate(job.tags());
-        storefronts.warmUp(job.slugs());
-        edge.purge(job.slugs());
+        storefronts.warmUp(job.pages());
+        edge.purge(job.pages());
     }
 }

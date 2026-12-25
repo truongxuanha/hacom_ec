@@ -18,6 +18,7 @@ import tools.jackson.databind.json.JsonMapper;
 import vn.oks.TestcontainersConfiguration;
 import vn.oks.catalog.events.CategoriesChanged;
 import vn.oks.catalog.events.ProductsChanged;
+import vn.oks.catalog.events.ProductsChanged.CategoryPage;
 import vn.oks.catalog.events.ProductsChanged.Change;
 import vn.oks.delivery.application.RefreshPagesJob;
 
@@ -41,8 +42,8 @@ class CatalogEventsTests {
 
     private final UUID product = UUID.randomUUID();
     private final UUID category = UUID.randomUUID();
-    private final ProductsChanged event =
-            new ProductsChanged(List.of(new Change(product, Set.of("new-" + product), Set.of(category), false)));
+    private final ProductsChanged event = new ProductsChanged(List.of(new Change(
+            product, Set.of("new-" + product), Set.of(new CategoryPage(category, "group-" + category)), false)));
 
     @Test
     void aCommittedChangeLeavesAJobTheWorkerCanRead() {
@@ -51,7 +52,8 @@ class CatalogEventsTests {
         assertThat(jobsMentioning(product))
                 .containsExactly(new RefreshPagesJob(
                         List.of("product:" + product, "category:" + category, "slug:new-" + product),
-                        List.of("new-" + product)));
+                        List.of("new-" + product, "group-" + category),
+                        List.of()));
     }
 
     @Test
@@ -68,8 +70,11 @@ class CatalogEventsTests {
     @Test
     void anImportBatchLeavesOneJobPer100Tags() {
         List<Change> changes = IntStream.range(0, 250)
-                .mapToObj(i ->
-                        new Change(UUID.randomUUID(), Set.of("slug-" + i + "-" + category), Set.of(category), false))
+                .mapToObj(i -> new Change(
+                        UUID.randomUUID(),
+                        Set.of("slug-" + i + "-" + category),
+                        Set.of(new CategoryPage(category, "group-" + category)),
+                        false))
                 .toList();
 
         transaction.executeWithoutResult(status -> events.publishEvent(new ProductsChanged(changes)));
@@ -81,7 +86,8 @@ class CatalogEventsTests {
 
     @Test
     void changedCategoriesLeaveAJobWhenTheyAreCommittedAndNoneWhenRolledBack() {
-        CategoriesChanged changed = new CategoriesChanged(Set.of("group-" + category));
+        CategoriesChanged changed =
+                new CategoriesChanged(Set.of("group-" + category), Set.of("group-" + category, "other"));
 
         transaction.executeWithoutResult(status -> {
             events.publishEvent(changed);
@@ -93,7 +99,9 @@ class CatalogEventsTests {
         transaction.executeWithoutResult(status -> events.publishEvent(changed));
         assertThat(jobsMentioning(category))
                 .containsExactly(new RefreshPagesJob(
-                        List.of("categories", "slug:group-" + category), List.of("group-" + category)));
+                        List.of("categories", "slug:group-" + category),
+                        List.of("group-" + category, "other"),
+                        List.of("/collections/all")));
     }
 
     private List<RefreshPagesJob> jobsMentioning(UUID id) {
