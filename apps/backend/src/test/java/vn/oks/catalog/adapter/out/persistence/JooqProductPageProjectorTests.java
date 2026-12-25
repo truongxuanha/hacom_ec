@@ -175,7 +175,7 @@ class JooqProductPageProjectorTests {
         assertListed(product, elsewhere, bottom, middle, top);
 
         assertThat(data.edit(product, like(product.content()).categories()))
-                .containsExactly(change(product, Set.of(), Set.of(bottom, middle, top)));
+                .containsExactly(listed(product, Set.of(), Set.of(bottom, middle, top)));
 
         assertListed(product, elsewhere);
     }
@@ -249,7 +249,7 @@ class JooqProductPageProjectorTests {
         ProductPageViewRecord before = rowOf(product);
 
         assertThat(data.edit(product, like(product.content()).categories(middle.id())))
-                .containsExactly(change(product, Set.of(), Set.of(middle, top)));
+                .containsExactly(listed(product, Set.of(), Set.of(middle, top)));
 
         assertThat(rowOf(product)).isEqualTo(before);
         assertListed(product, elsewhere, middle, top);
@@ -262,9 +262,18 @@ class JooqProductPageProjectorTests {
         Product product = data.shown(content().primary(bottom));
 
         assertThat(data.edit(product, like(product.content()).categories(sibling.id())))
-                .containsExactly(change(product, Set.of(), Set.of(sibling, middle, top)));
+                .containsExactly(listed(product, Set.of(), Set.of(sibling, middle, top)));
         assertThat(data.edit(product, like(product.content()).categories()))
-                .containsExactly(change(product, Set.of(), Set.of(sibling, middle, top)));
+                .containsExactly(listed(product, Set.of(), Set.of(sibling, middle, top)));
+    }
+
+    /** The card is the same, but the page with all products also shows how many are in each top category. */
+    @Test
+    void aMoveFromOneTopCategoryToAnotherChangesThePageOfAllProducts() {
+        Product product = data.shown(content().primary(top));
+
+        assertThat(data.edit(product, like(product.content()).categories().primary(elsewhere)))
+                .containsExactly(listed(product, Set.of(slugOf(product)), Set.of(top, elsewhere)));
     }
 
     /** An instance of the previous version writes the pages and does not know the lists. */
@@ -283,7 +292,7 @@ class JooqProductPageProjectorTests {
 
         assertThat(data.rebuild(unknown, renamed))
                 .containsExactlyInAnyOrder(
-                        change(unknown, Set.of(), Set.of(bottom, middle, top)),
+                        listed(unknown, Set.of(), Set.of(bottom, middle, top)),
                         change(renamed, Set.of(), Set.of(elsewhere)));
 
         assertListed(unknown, bottom, middle, top);
@@ -300,7 +309,7 @@ class JooqProductPageProjectorTests {
                 .execute();
 
         assertThat(data.edit(product, like(product.content()).categories().primary(elsewhere)))
-                .containsExactly(change(product, Set.of(slugOf(product)), Set.of(bottom, elsewhere)));
+                .containsExactly(listed(product, Set.of(slugOf(product)), Set.of(bottom, elsewhere)));
     }
 
     /** With only the columns the previous version knows. */
@@ -521,7 +530,7 @@ class JooqProductPageProjectorTests {
 
         assertThat(projector.rebuildOfCategories(List.of(middle.id())))
                 .containsExactlyInAnyOrder(
-                        change(beside, Set.of(), Set.of(top, target)), change(inBoth, Set.of(), Set.of(target)));
+                        listed(beside, Set.of(), Set.of(top, target)), listed(inBoth, Set.of(), Set.of(target)));
 
         assertListed(beside, elsewhere, bottom, middle, target);
         assertListed(inBoth, elsewhere, bottom, middle, target, top);
@@ -878,12 +887,12 @@ class JooqProductPageProjectorTests {
         return new CategoryView(category.id().value(), name, slug);
     }
 
-    /** The list of all products shows it as before. */
+    /** The page with all products is as before. */
     private static Change change(Product product, Set<String> slugs, Set<Category> categories) {
         return change(product, slugs, categories, false);
     }
 
-    /** The list of all products is different too. */
+    /** The page with all products is different too. */
     private static Change listed(Product product, Set<String> slugs, Set<Category> categories) {
         return change(product, slugs, categories, true);
     }

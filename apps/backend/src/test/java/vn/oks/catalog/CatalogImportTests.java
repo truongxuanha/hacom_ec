@@ -681,6 +681,32 @@ class CatalogImportTests {
                 .containsExactly(Set.of(lower, renamed));
     }
 
+    /** The page with all products shows how many are in each of them, and nothing else that the import changes. */
+    @Test
+    void aProductThatOnlyMovesToAnotherTopCategoryChangesThePageOfAllProducts() {
+        String from = unique("from");
+        String to = unique("to");
+        catalog.apply(new CatalogBatch(
+                List.of(),
+                List.of(category(from, record -> {}), category(to, record -> {})),
+                List.of(
+                        product(id, with("primaryCategorySourceId", "'" + from + "'")),
+                        product(other, with("primaryCategorySourceId", "'" + from + "'")))));
+        events.heard.clear();
+
+        catalog.apply(products(
+                product(id, with("primaryCategorySourceId", "'" + to + "'")),
+                product(other, with("primaryCategorySourceId", "'" + from + "'").andThen(with("summary", "'New'")))));
+
+        assertThat(events.heard)
+                .singleElement()
+                .satisfies(event -> assertThat(event.changes())
+                        .extracting(Change::productId, Change::listed)
+                        .containsExactlyInAnyOrder(
+                                tuple(stored(id).id().value(), true),
+                                tuple(stored(other).id().value(), false)));
+    }
+
     @Test
     void theSeoTextsOfACategoryAreStoredAndFollowTheFile() {
         catalog.apply(categories(

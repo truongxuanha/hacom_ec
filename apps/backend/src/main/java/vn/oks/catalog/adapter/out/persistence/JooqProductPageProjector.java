@@ -340,7 +340,7 @@ class JooqProductPageProjector implements ProductPageProjector {
                 && sameCard(one, other);
     }
 
-    /** The list of all products shows nothing else, and has every product with a page. */
+    /** Also what the page with all products shows of it, which has every product with a page. */
     private boolean sameCard(@Nullable ProductPageViewRecord one, @Nullable ProductPageViewRecord other) {
         if (one == null || other == null) {
             return one == null && other == null;
@@ -365,7 +365,15 @@ class JooqProductPageProjector implements ProductPageProjector {
                 product.id().value(),
                 slugs,
                 categories.pagesOf(categoriesConcerned(before, after, categories)),
-                !sameCard(before.page(), after.page()));
+                !sameCard(before.page(), after.page()) || !sameCategories(before, after));
+    }
+
+    /**
+     * The page with all products also shows how many are in each top category. A move inside one of those changes no number
+     * there and counts all the same, which costs one more page to be made again.
+     */
+    private static boolean sameCategories(Shown one, Shown other) {
+        return one.lists().keySet().equals(other.lists().keySet());
     }
 
     private Set<UUID> categoriesConcerned(Shown before, Shown after, CategoryTree categories) {

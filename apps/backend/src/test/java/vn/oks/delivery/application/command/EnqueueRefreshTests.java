@@ -64,13 +64,17 @@ class EnqueueRefreshTests {
 
     @Test
     void aMoveRefreshesTheListsOfBothCategories() {
-        enqueueRefresh.execute(List.of(new Change(PRODUCT, Set.of("pump-1"), Set.of(VALVES, PUMPS), false)));
+        enqueueRefresh.execute(List.of(new Change(PRODUCT, Set.of("pump-1"), Set.of(VALVES, PUMPS), true)));
 
         assertThat(stored)
                 .singleElement()
                 .extracting(RefreshPagesJob::tags)
                 .isEqualTo(List.of(
-                        "product:" + PRODUCT, "category:" + PUMPS.id(), "category:" + VALVES.id(), "slug:pump-1"));
+                        "product:" + PRODUCT,
+                        "products",
+                        "category:" + PUMPS.id(),
+                        "category:" + VALVES.id(),
+                        "slug:pump-1"));
     }
 
     @Test
@@ -84,14 +88,14 @@ class EnqueueRefreshTests {
     void anImportIsDividedIntoJobsThatEachKeepTheirProductsWhole() {
         List<Change> changes = IntStream.range(0, 250)
                 .mapToObj(i ->
-                        new Change(UUID.randomUUID(), Set.of("slug-" + i), Set.of(i % 2 == 0 ? PUMPS : VALVES), false))
+                        new Change(UUID.randomUUID(), Set.of("slug-" + i), Set.of(i % 2 == 0 ? PUMPS : VALVES), true))
                 .toList();
 
         enqueueRefresh.execute(changes);
 
-        // Two categories and 49 products of two tags fill a job.
+        // The list of all products, two categories and 48 products of two tags: one more would not fit into the job.
         assertThat(stored).hasSize(6).allSatisfy(EnqueueRefreshTests::canRunOnItsOwn);
-        assertThat(stored.getFirst().tags()).hasSize(100);
+        assertThat(stored.getFirst().tags()).hasSize(99);
         assertThat(stored.stream().flatMap(job -> job.slugs().stream()).filter(slug -> slug.startsWith("slug-")))
                 .containsExactlyElementsOf(changes.stream()
                         .flatMap(change -> change.slugs().stream())
@@ -144,13 +148,13 @@ class EnqueueRefreshTests {
     /** As after a product was put into one more category: its own page is the same. */
     @Test
     void aChangeOfListsAloneRefreshesOnlyThose() {
-        enqueueRefresh.execute(List.of(new Change(PRODUCT, Set.of(), Set.of(PUMPS, VALVES), false)));
+        enqueueRefresh.execute(List.of(new Change(PRODUCT, Set.of(), Set.of(PUMPS, VALVES), true)));
 
         assertThat(stored)
                 .containsExactly(new RefreshPagesJob(
-                        List.of("category:" + PUMPS.id(), "category:" + VALVES.id()),
+                        List.of("products", "category:" + PUMPS.id(), "category:" + VALVES.id()),
                         List.of("pumps", "valves"),
-                        List.of()));
+                        List.of("/collections/all")));
     }
 
     /** None is left out, and no page is requested in a job that has not dropped it. */

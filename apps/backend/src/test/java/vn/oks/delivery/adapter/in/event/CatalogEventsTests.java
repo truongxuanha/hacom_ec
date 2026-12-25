@@ -74,7 +74,7 @@ class CatalogEventsTests {
                         UUID.randomUUID(),
                         Set.of("slug-" + i + "-" + category),
                         Set.of(new CategoryPage(category, "group-" + category)),
-                        false))
+                        true))
                 .toList();
 
         transaction.executeWithoutResult(status -> events.publishEvent(new ProductsChanged(changes)));

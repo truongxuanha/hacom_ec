@@ -21,8 +21,9 @@ public record ProductsChanged(List<Change> changes) {
      * @param categories the categories whose pages are different now, with everything they are inside: all that listed the
      *     product before or do so after when it came or went, or has another card, brand or primary category; those it was
      *     added to or taken from when only that has changed; empty when only its own page has changed
-     * @param listed whether the list of all products is different now: the product came or went, or has another card. A product
-     *     without a category is on that list too, and another category alone does not change it
+     * @param listed whether the page with all products can be different now: the product came or went, has another card, or
+     *     is in other categories, since that page also shows how many products each top category has. A product without a
+     *     category is on that page too
      */
     public record Change(UUID productId, Set<String> slugs, Set<CategoryPage> categories, boolean listed) {
 
