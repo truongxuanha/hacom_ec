@@ -354,7 +354,7 @@ Thứ tự: **dữ liệu và backend trước, storefront trước admin**. Sto
   - Purge Cloudflare mới thử với server giả.
   - Chưa có Compose production, Nginx và monitoring.
 - **Ảnh ở kho riêng, đã xong ở máy dev:** ảnh sản phẩm được chép về, tạo các cỡ và dùng trên trang. LCP của bốn trang đã đo giảm từ 1,97–3,53 s xuống 1,50–1,73 s (mục tiêu 2,0 s). Chưa chạy với R2 thật.
-- **Trang danh mục (bước 2 và 3), đã xong ở máy dev:** mọi danh mục và trang tất cả sản phẩm, có phân trang, sắp xếp và title, description lấy từ Sapo. Sửa sản phẩm thì các trang này tự đổi: đo 40 lần, trung vị 2,64 giây, chậm nhất 5,08 giây (mục tiêu 5 giây). LCP 0,91–1,43 s. Bộ lọc thương hiệu chưa làm, vì gần như sản phẩm nào cũng chưa có thương hiệu.
+- **Trang danh mục (bước 2 và 3), đã xong ở máy dev:** mọi danh mục và trang tất cả sản phẩm, có phân trang, sắp xếp và title, description lấy từ Sapo. Sửa sản phẩm thì các trang này tự đổi. Tiêu chí 4 chưa đạt trọn: 39 trên 40 lần trong 5 giây, trung vị 2,61 giây, chậm nhất 5,04 giây. LCP 0,91–1,43 s. Bộ lọc thương hiệu chưa làm, vì gần như sản phẩm nào cũng chưa có thương hiệu.
 - **Chưa có:** gửi yêu cầu báo giá (giỏ chỉ lưu trên trình duyệt), bộ lọc, tìm kiếm, bài viết, trang chủ, giao diện admin.
 - **Trước khi hủy Sapo:** phần chuyển ảnh sang kho của mình đã có, còn phải bật R2 và chạy nó với dữ liệu thật ([runbook, mục 13](docs/runbook.md#13-ảnh-sản-phẩm)).
 

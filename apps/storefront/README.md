@@ -84,7 +84,7 @@ pnpm check:lighthouse
 - Thử với giới hạn khác: `check:bundle 100`, `check:lighthouse --lcp 1.5 --cls 0.01`.
 - Trang đo có đủ mọi phần, đã nằm trong cache, dùng API giả. Ảnh là file AVIF thật trong `scripts/pictures/`, có các cỡ như ảnh đã xử lý. Điện thoại lấy bản 20 KB cho ảnh chính, nặng hơn ảnh chính của mọi sản phẩm trong dữ liệu mẫu (trung vị 6 KB, nặng nhất 19 KB). Ảnh nào không tải được thì lệnh báo lỗi, vì số đo khi đó không đúng. Dung lượng ảnh quyết định phần lớn LCP.
 - **Check nên bắt buộc trên GitHub:** `storefront-check` và `storefront-browser` (có `check:bundle`). Workflow chỉ chạy khi PR sửa các đường dẫn khai trong file đó; PR khác sẽ chờ mãi một check bắt buộc không chạy, nên phải xử lý bộ lọc `paths` trước khi bật.
-- **Chưa đặt `storefront-lighthouse` làm check bắt buộc** cho tới khi có 10 đến 20 lượt chạy trên GitHub để biết số dao động bao nhiêu. Job này vẫn báo đỏ khi vượt giới hạn. Số đo trong CI không phải số của mọi trang. Ở máy dev 12 nhân ngày 25/12/2026, LCP trung vị 5 lượt của bốn trang thật là 1,50, 1,58, 1,73 và 1,73 s (ảnh từ kho riêng, cùng máy); trung vị của trang trong CI là 1,58 s. Trang danh mục và trang 2 của nó là 0,91 s, `/collections/all` 1,43 s; CI chưa đo các trang này.
+- **Chưa đặt `storefront-lighthouse` làm check bắt buộc** cho tới khi có 10 đến 20 lượt chạy trên GitHub để biết số dao động bao nhiêu. Job này vẫn báo đỏ khi vượt giới hạn. Số đo trong CI không phải số của mọi trang. Ở máy dev 12 nhân ngày 25/12/2026, LCP trung vị 5 lượt của bốn trang thật là 1,50, 1,58, 1,73 và 1,73 s (ảnh từ kho riêng, cùng máy); trung vị của trang trong CI là 1,58 s. Trang danh mục và trang 2 của nó là 0,91 s, `/collections/all` 1,43 s; CI chưa đo các trang này. Cùng ngày, khi đã có trang danh mục, ba trang sản phẩm là 1,52, 1,81 và 1,81 s.
 - Không chấm điểm SEO của Lighthouse, vì bản build này có `noindex`.
 
 ## Biến môi trường
@@ -169,12 +169,13 @@ Trang đọc `searchParams` thì Next.js không cache. Vì vậy `rewrites` tron
 
 ## Cache
 
-Cache nằm trong bộ nhớ (tối đa 256 MB mỗi instance), không ghi ra đĩa. Khởi động lại là cache trống. Cả tiến trình dùng nhiều hơn số đó: lên tới 1,1 GB khi đo tải, xem [runbook, mục 12](../../docs/runbook.md#12-storefront).
+Cache nằm trong bộ nhớ (tối đa 256 MB mỗi instance, khoảng 660 trang sản phẩm hoặc 340 trang danh sách: không đủ cho cả website), không ghi ra đĩa. Khởi động lại là cache trống. Cả tiến trình dùng nhiều hơn số đó: lên tới 1,1 GB khi đo tải, xem [runbook, mục 12](../../docs/runbook.md#12-storefront).
 
 - **Quá 1 giờ:** khách nhận trang cũ ngay, Next.js làm mới ở phía sau. Backend lỗi hoặc treo quá 5 giây thì giữ trang cũ.
 - **Không lấy được sản phẩm liên quan:** trang vẫn hiện, thiếu khối đó, và chỉ được giữ 1 phút thay vì 1 giờ.
 - **Không lấy được các link danh mục** (cùng cấp, hay cấp một ở `/collections/all`): cũng như vậy, trang hiện thiếu các link đó và chỉ được giữ 1 phút. Lỗi được ghi vào log.
 - **Không lấy được danh sách sản phẩm:** cả trang danh mục lỗi 500 và không được giữ.
+- **API trả 404 cho thứ phải có** (danh mục mà route đã nêu, trang đầu của một danh sách): cũng là lỗi 500, không phải "không tìm thấy", vì `404` sẽ được giữ 1 giờ. Trang cũ còn trong cache thì vẫn được dùng. Số trang vượt quá vẫn là `404`.
 - **Tag của danh sách:** trang danh mục có `category:{id}` và `categories`; `/collections/all` có `products` và `categories`. Số sản phẩm chỉ hiện ở nơi tag của trang giữ cho nó đúng: danh mục con, và danh mục cấp một ở `/collections/all`.
 - **Khi tag hết hạn** (`POST /internal/revalidate`): trang và câu trả lời có tag đó bị bỏ, kể cả khi chúng được đọc trước thay đổi mà lưu sau. Request đang chờ backend có tag đó được gửi lại, vẫn trong 5 giây ban đầu. Nếu trang liên quan đang được làm mới, câu trả lời `204` chờ việc đó xong, tối đa 8 giây; quá thì trả `503` để worker gửi lại.
 - Dùng `expireTags` của `lib/page-cache.ts`, không dùng `revalidateTag` của Next.js: hàm đó không chờ như trên.

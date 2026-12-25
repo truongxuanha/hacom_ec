@@ -3,7 +3,7 @@
 | Mục | Nội dung |
 |---|---|
 | Ngày | 25/12/2026 |
-| Trạng thái | Đã làm và nghiệm thu ở máy dev ngày 25/12/2026, theo mặc định ở mục 10; chờ chủ dự án xem lại. Tiêu chí 4 chưa đạt trọn: 39 trên 40 lần trong 5 giây, chậm nhất 5,08 giây |
+| Trạng thái | Đã làm và nghiệm thu ở máy dev ngày 25/12/2026, theo mặc định ở mục 10; chờ chủ dự án xem lại. Tiêu chí 4 chưa đạt trọn: 39 trên 40 lần trong 5 giây, trung vị 2,61 giây, chậm nhất 5,04 giây |
 | Thuộc | [Overview.md](../../../Overview.md) mục 10, giai đoạn 1, bước 2 và 3 |
 | Liên quan | [technical-design.md](../../technical-design.md) mục 6–8, 11; [lát cắt trang sản phẩm](2026-12-24-product-detail-slice-design.md); [baseline](../../baseline/README.md) |
 | Kế hoạch | [2026-12-25-category-page-slice.md](../plans/2026-12-25-category-page-slice.md) |
@@ -74,14 +74,14 @@ Phương án bỏ: gom cây danh mục lúc đọc. Ít bảng hơn, nhưng ph�
 | Tag | Gắn vào | Làm mới khi |
 |---|---|---|
 | `category:{id}` (đã có) | Trang danh mục, mọi trang phân trang và thứ tự; khối sản phẩm liên quan | Sản phẩm vào, ra, đổi thẻ hay thương hiệu, với **mọi** danh mục chứa nó, trước và sau khi sửa |
-| `products` (mới) | `/collections/all` | Như trên, với mọi sản phẩm |
+| `products` (mới) | `/collections/all` | Sản phẩm vào, ra, đổi thẻ, hoặc đổi danh mục: trang này hiện số sản phẩm của các danh mục cấp một |
 | `categories` (mới) | Mọi trang danh mục và `/collections/all` | Một danh mục được thêm hoặc sửa |
 
 - `category:` của cấp cha cũng làm mới khối liên quan của sản phẩm có danh mục chính là cấp cha đó. Thừa nhưng đúng.
 - Số lượng chỉ hiện cho danh mục con trực tiếp. Sản phẩm của con cũng thuộc cha, nên tag của trang đang xem đã phủ các con số này.
-- Danh mục đổi thì phát event `CategoriesChanged` trong cùng transaction, gồm slug hiện tại và slug cũ.
+- Danh mục được thêm hoặc sửa thì phát event `CategoriesChanged` trong cùng transaction, gồm `slugs` (slug hiện tại và slug cũ của danh mục mới hoặc đổi slug) và `allCategories` (slug hiện tại của mọi danh mục).
 - Một job vẫn tối đa 100 tag. Sản phẩm nằm trong quá nhiều danh mục thì chia thành nhiều job, không báo lỗi.
-- Warm-up và purge Cloudflare chỉ gọi trang đầu của danh mục bị ảnh hưởng. Trang 2 trở đi mới ngay ở Next.js, nhưng ở Cloudflare có thể cũ tối đa 1 giờ. Purge mọi trang và mọi thứ tự sẽ tốn hàng chục URL cho mỗi lần sửa.
+- Sản phẩm đổi thì warm-up và purge Cloudflare gọi trang đầu của các danh mục bị ảnh hưởng, và `/collections/all` nếu có tag `products`. Danh mục đổi thì gọi trang đầu của **mọi** danh mục và `/collections/all`: tên, danh mục con và danh mục cùng cấp hiện ở nhiều trang, chỉ có vài chục trang như vậy, và việc này hiếm. Trang 2 trở đi mới ngay ở Next.js, nhưng ở Cloudflare có thể cũ tối đa 1 giờ. Purge mọi trang và mọi thứ tự sẽ tốn hàng chục URL cho mỗi lần sửa.
 
 ## 7. Storefront
 
@@ -131,6 +131,8 @@ Danh mục trống hiện câu báo chưa có sản phẩm, nút liên hệ và 
 
 Như lát cắt trang sản phẩm, mục 9. Danh sách sản phẩm lỗi thì cả trang lỗi: trang danh mục không có danh sách là vô dụng, và không được cache.
 
+Slug là danh mục mà API trả 404 cho danh mục đó, hoặc trả 404 cho trang đầu của một danh sách, thì cũng là lỗi: `500`, không được giữ, và trang cũ còn trong cache thì vẫn được dùng. Một `404` sai sẽ nằm lại 1 giờ sau khi nguyên nhân đã hết. Trang vượt quá trang cuối vẫn là `404`.
+
 ## 9. Tiêu chí hoàn thành
 
 | # | Tiêu chí |
@@ -138,7 +140,7 @@ Như lát cắt trang sản phẩm, mục 9. Danh sách sản phẩm lỗi thì 
 | 1 | Mọi danh mục trong dữ liệu dev trả 200; tắt JavaScript vẫn đọc được danh sách và đi hết các trang |
 | 2 | Đủ các dòng ở bảng mục 7.1 với bản build production |
 | 3 | Lượt xem thứ hai của `?page=2` và của trang có `sort` trả `x-nextjs-cache: HIT`, không gọi backend |
-| 4 | Sửa tên, ẩn, chuyển danh mục một sản phẩm: trang của danh mục cũ, mới, mọi cấp cha và `/collections/all` đúng trong 5 giây |
+| 4 | Sửa tên, ẩn, chuyển danh mục một sản phẩm: trang của danh mục cũ, mới, mọi cấp cha và `/collections/all`, kể cả số sản phẩm cạnh các danh mục, đúng trong 5 giây |
 | 5 | Đi hết các trang gặp mỗi sản phẩm đúng một lần, ở cả ba thứ tự; tên có dấu xếp đúng tiếng Việt |
 | 6 | 100.000 sản phẩm giả: danh sách ở trang đầu và trang cuối trả lời ≤ 50 ms (p95) |
 | 7 | Giao diện khớp prototype ở 390, 768, 1440 px, trừ các khác biệt ở mục 7.2 |
@@ -155,4 +157,4 @@ Như lát cắt trang sản phẩm, mục 9. Danh sách sản phẩm lỗi thì 
 4. **Trang vượt quá số trang trả 404**, thay cho trang trống trả 200 của Sapo.
 5. **Ba màu chữ xám giữ như prototype**, dù độ tương phản trên nền trắng dưới mức 4,5:1 của WCAG AA: số cạnh danh mục 3,0; dòng "Trang n / m" 3,65; dòng "Hiển thị" 4,36. Muốn đạt thì chỉ đổi ba giá trị màu.
 6. **Sản phẩm có `?page=` hay `?sort=` được render mỗi lượt và không giữ lại**, để không ai làm đầy cache bằng các bản giống nhau. Các lượt này không gọi backend.
-7. **Sửa sản phẩm có thể lâu hơn 5 giây một chút mới hiện ra** (tiêu chí 4). `worker` hỏi hàng đợi 5 giây một lần, là mức thấp nhất JobRunr cho phép. Muốn chắc chắn dưới 5 giây thì phải thêm cách báo cho `worker` ngay khi có job.
+7. **Sửa sản phẩm có thể lâu hơn 5 giây một chút mới hiện ra.** Tiêu chí 4 chưa đạt trọn: 39 trên 40 lần trong 5 giây, trung vị 2,61 giây, chậm nhất 5,04 giây. `worker` hỏi hàng đợi 5 giây một lần, là mức thấp nhất JobRunr cho phép. Muốn chắc chắn dưới 5 giây thì phải thêm cách báo cho `worker` ngay khi có job.

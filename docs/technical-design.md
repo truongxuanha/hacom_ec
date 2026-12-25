@@ -351,7 +351,7 @@ sequenceDiagram
 | `slug:{slug}` | Kết quả tra slug, kể cả 404 và chuyển hướng | Slug được thêm, đổi, ẩn hoặc hiện |
 | `product:{id}` | Trang sản phẩm | Sửa sản phẩm |
 | `category:{id}` | Trang danh mục, ở mọi số trang và thứ tự; khối sản phẩm liên quan | Sản phẩm vào, ra, đổi thẻ hay thương hiệu, với mọi danh mục chứa nó trước và sau khi sửa, kể cả cấp cha. Sửa phần khác, như mô tả, thì không |
-| `products` | `/collections/all`, ở mọi số trang và thứ tự | Sản phẩm được đăng, ẩn hoặc đổi thẻ |
+| `products` | `/collections/all`, ở mọi số trang và thứ tự | Sản phẩm được đăng, ẩn, đổi thẻ hoặc đổi danh mục (trang này hiện số sản phẩm của danh mục cấp một) |
 | `categories` | Mọi trang danh mục và `/collections/all` | Một danh mục được thêm hoặc sửa |
 | `brand:{id}` | Trang thương hiệu | Sửa thương hiệu |
 | `article:{id}` | Trang bài viết | Sửa bài viết |
@@ -364,7 +364,7 @@ sequenceDiagram
 
 - **Thứ tự:** revalidate Next.js, rồi warm-up, rồi mới purge Cloudflare. Nếu purge Cloudflare trước, edge sẽ lấy lại bản cũ từ Next.js và cache tiếp. Warm-up có giới hạn thời gian cho mỗi instance (mặc định 30 giây), để purge không phải chờ lâu.
 - **Tag phải hết hạn ngay.** `/internal/revalidate` dùng `expireTags` của `lib/page-cache.ts`, không dùng `revalidateTag` của Next.js: hàm đó không chờ trang đang được làm mới dở, và bản cũ có thể được lưu lại thêm 1 giờ. Trả `204` là xong; `503` là còn trang cũ, worker gửi lại.
-- **Thời gian:** worker hỏi hàng đợi 5 giây một lần, nên trang đổi sau 0 đến 5 giây cộng thời gian chạy. Đo ở máy dev: trang sản phẩm, 10 lần sửa (24/12/2026), trung vị 2,96 giây, chậm nhất 4,96 giây; trang danh mục, 40 lần (25/12/2026), trung vị 2,64 giây, chậm nhất 5,08 giây. 5 giây là mức hỏi thấp nhất JobRunr cho phép, nên không bảo đảm được mọi lần đều dưới 5 giây.
+- **Thời gian:** worker hỏi hàng đợi 5 giây một lần, nên trang đổi sau 0 đến 5 giây cộng thời gian chạy. Đo ở máy dev: trang sản phẩm, 10 lần sửa (24/12/2026), trung vị 2,96 giây, chậm nhất 4,96 giây; trang danh mục, 40 lần (25/12/2026). Tiêu chí 4 của lát cắt trang danh mục chưa đạt trọn: 39 trên 40 lần trong 5 giây, trung vị 2,61 giây, chậm nhất 5,04 giây. 5 giây là mức hỏi thấp nhất JobRunr cho phép, nên không bảo đảm được mọi lần đều dưới 5 giây.
 - **Trang danh sách:** warm-up và purge chỉ gồm trang đầu của các danh mục bị ảnh hưởng, và `/collections/all`. Danh mục đổi thì gồm trang đầu của mọi danh mục, vì tên và số lượng hiện ở nhiều trang; chỉ có vài chục trang và việc này hiếm. Trang 2 trở đi và các thứ tự khác mới ngay ở Next.js, còn ở Cloudflare cũ tối đa 1 giờ. Purge hết thì mỗi lần sửa tốn hàng chục URL.
 - **Giới hạn purge của Cloudflare Free** (đã kiểm tra tài liệu Cloudflare, 19/12/2026): mọi gói đều có purge theo URL, tag, hostname, prefix. Gói Free giới hạn purge theo tag/hostname/prefix ở **5 request/phút** (bucket 25), purge theo URL **800 URL/giây**, tối đa 100 mục mỗi request. Giới hạn dùng chung cho mọi zone cùng gói trong một tài khoản.
 - Vì vậy trên gói Free: **purge theo URL là cách chính**. Worker dùng luôn danh sách URL đã tính ở bước warm-up. Purge theo tag chỉ dùng cho thay đổi lan rộng (ví dụ `nav`), gom tối đa 100 tag mỗi request.
@@ -474,7 +474,7 @@ Giỏ hàng và đặt hàng (không thanh toán online) vẫn nằm trong đị
 
 **JavaScript:** trang Next.js gần như trống đã tải 140 KB, nên mục tiêu 120 KB trước đây không đạt được với App Router. Chủ dự án chốt 165 KB ngày 24/12/2026. Trang sản phẩm và trang danh mục hiện là 153,8 KB.
 
-**LCP đạt ở máy dev, chưa đo ở production.** Đo ngày 25/12/2026, Lighthouse giả lập điện thoại: LCP trung vị 5 lượt của bốn trang thật là 1,50, 1,58, 1,73 và 1,73 s, CLS không quá 0,004. Đo cùng cách và cùng ngày: trang danh mục (126 sản phẩm) 0,91 s, trang 2 của nó 0,91 s, `/collections/all` 1,43 s, CLS 0,002. Trước khi có kho ảnh riêng, bốn trang sản phẩm đó là 1,97 đến 3,53 s. Trong lần đo này kho ảnh nằm cùng máy, nên phải đo lại khi ảnh đi qua CDN thật. `storefront-lighthouse` chưa phải check bắt buộc cho tới khi biết độ dao động trên GitHub (runbook, mục 10).
+**LCP đạt ở máy dev, chưa đo ở production.** Đo ngày 25/12/2026, Lighthouse giả lập điện thoại: LCP trung vị 5 lượt của bốn trang thật là 1,50, 1,58, 1,73 và 1,73 s, CLS không quá 0,004. Đo cùng cách và cùng ngày: trang danh mục (126 sản phẩm) 0,91 s, trang 2 của nó 0,91 s, `/collections/all` 1,43 s, CLS 0,002. Đo lại ba trang sản phẩm khi đã có trang danh mục: 1,52, 1,81 và 1,81 s, CLS không quá 0,004. Trước khi có kho ảnh riêng, bốn trang sản phẩm đó là 1,97 đến 3,53 s. Trong lần đo này kho ảnh nằm cùng máy, nên phải đo lại khi ảnh đi qua CDN thật. `storefront-lighthouse` chưa phải check bắt buộc cho tới khi biết độ dao động trên GitHub (runbook, mục 10).
 
 Các con số trong bảng là **mục tiêu**, chưa phải kết quả đo. Lưu lượng đỉnh dự kiến cần lấy từ GA hoặc Search Console hiện tại (mục 18).
 

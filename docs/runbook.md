@@ -29,7 +29,8 @@ docker run --rm -e SPRING_PROFILES_ACTIVE=prod,migrate \
 - `migrate` không mở cổng, không cần Valkey hay OpenTelemetry. Mã thoát khác `0` thì **dừng deploy**: các instance đang chạy chưa bị đụng tới.
 - `api` và `worker` ở `prod` chỉ `validate` schema, bằng user `oks_app` (chỉ có DML). Khởi động khi schema cũ hơn code thì dừng ngay. Vì vậy một instance mới không bao giờ chạy trên schema thiếu.
 - Rolling deploy: migration phải tương thích ngược với bản code đang chạy (expand → migrate → contract, technical-design mục 9.5). Migration đã chạy ở môi trường thật thì không sửa.
-- Migration `V2026_12_25_0900` (danh sách theo danh mục): trong lúc nó chạy, mọi thao tác ghi sản phẩm, thương hiệu, danh mục phải chờ, và ở `api` thì lỗi nếu chờ quá 5 giây; trang sản phẩm vẫn đọc được, trừ bước cuối (thêm cột và index cho `product_page_view`). Nếu `migrate` dừng vì deadlock hoặc quá giờ thì chạy lại là được: transaction của migration này đã được hủy trọn vẹn.
+- Migration `V2026_12_25_0900` (danh sách theo danh mục): trong lúc nó chạy, mọi thao tác ghi sản phẩm, thương hiệu, danh mục phải chờ, và ở `api` thì lỗi nếu chờ quá 5 giây; trang sản phẩm vẫn đọc được, trừ bước cuối (thêm cột và index cho `product_page_view`).
+- **Không chạy `migrate` trong lúc backup.** Migration trên và `V2026_12_25_0910` (cột SEO của `catalog.categories`) phải khóa hẳn một bảng để thêm cột. Ai đang đọc bảng đó trong một transaction dài, như `pg_dump`, thì chặn chúng, và mọi lượt đọc đến sau phải xếp hàng theo. Vì vậy hai migration chờ khóa tối đa 3 giây rồi dừng với lỗi `canceling statement due to lock timeout`. Gặp lỗi này, hoặc deadlock, thì đợi backup xong rồi chạy lại `migrate`: migration bị dừng không để lại gì, và cái đã xong trước nó không chạy lại.
 - Thêm vai trò (`identity.roles`): **deploy code biết vai trò đó trước**, rồi mới gán cho người dùng. Instance cũ đọc phải vai trò lạ sẽ lỗi (`RoleCode.valueOf`).
 
 ### Lần deploy đầu tiên có trang danh mục
@@ -37,7 +38,18 @@ docker run --rm -e SPRING_PROFILES_ACTIVE=prod,migrate \
 Thứ tự: `migrate` → storefront → `api` → `worker`. Đã thử từng cặp bản cũ và mới ngày 25/12/2026.
 
 1. **Storefront trước `api` và `worker`.** Bản mới của chúng gửi hai tag `products` và `categories`. Storefront cũ không biết hai tag này, nên từ chối cả request (`status 400`): không trang nào được làm mới hay purge.
-2. **`api` mới chạy xong thì khởi động lại từng storefront, rồi purge cả website ở Cloudflare** (theo hostname của website; chưa thử với Cloudflare thật). Trong lúc storefront mới còn đọc `api` cũ, trang danh mục trả `404`, và `404` đó được giữ tới 1 giờ, kể cả khi `api` mới đã chạy. Trang sản phẩm không bị ảnh hưởng.
+2. **`api` cũ cuối cùng đã dừng thì làm mới mọi danh sách ở từng storefront, rồi purge cả website ở Cloudflare** (theo hostname của website; chưa thử với Cloudflare thật). Trong lúc storefront mới còn đọc `api` cũ:
+   - Trang danh mục và trang đầu của `/collections/all` trả `500`. Lỗi không được giữ ở đâu, nên các trang này đúng ngay khi `api` mới chạy.
+   - `/collections/all` từ trang 2 trả `404`, vì storefront không phân biệt được với số trang vượt quá. `404` này được giữ tới 1 giờ, nên mới cần bước này.
+   - Trang sản phẩm không bị ảnh hưởng.
+
+   Làm mới mọi danh sách, gọi thẳng từng instance trong mạng nội bộ; phải nhận `204`. Khởi động lại storefront cũng được, nhưng khi đó mất cả các trang sản phẩm đã cache:
+
+   ```bash
+   curl -i -X POST http://<storefront>:3000/internal/revalidate \
+     -H "X-OKS-Revalidate-Key: $OKS_REVALIDATE_KEY" -d '{"tags":["products","categories"]}'
+   ```
+
 3. Instance cũ cuối cùng đã dừng thì [dựng lại mọi trang](#dựng-lại-mọi-trang-sản-phẩm).
 
 Lỡ thay `worker` trước storefront: job lỗi `status 400` tự thử lại, và xong khi storefront mới chạy. Job đã nằm ở *Failed* thì phải bấm *Requeue* ([cách làm](#làm-mới-trang-sau-khi-sửa-sản-phẩm)).
@@ -65,24 +77,26 @@ Database để nguyên, không chạy ngược migration. **Thứ tự tùy bả
 
 Danh sách theo tên dùng collation `vi-x-icu`, và thứ tự của nó thuộc về thư viện ICU trong image. Image mới có ICU khác phiên bản thì hai index theo tên có thể sai thứ tự: danh sách theo tên thiếu hoặc lặp sản phẩm. PostgreSQL chỉ ghi một dòng `WARNING` (`collation "vi-x-icu" has version mismatch`).
 
-Sau mỗi lần đổi image, so hai phiên bản:
+Sau mỗi lần đổi image, kết nối vào database `oks` (collation và index thuộc về từng database, không phải cả server) và so hai phiên bản:
 
 ```sql
 SELECT collversion, pg_collation_actual_version(oid) FROM pg_collation WHERE collname = 'vi-x-icu';
 ```
 
-Khác nhau thì dựng lại hai index bằng `oks_migrator`, từng câu một và ngoài transaction. Website vẫn chạy trong lúc đó:
+Khác nhau thì dựng lại hai index trong database `oks` bằng `oks_migrator`, từng câu một và ngoài transaction. Website vẫn chạy trong lúc đó:
 
 ```sql
 REINDEX INDEX CONCURRENTLY catalog.idx_category_products_name;
 REINDEX INDEX CONCURRENTLY catalog.idx_product_page_view_name;
 ```
 
-Rồi bằng superuser, để hết cảnh báo:
+Rồi bằng superuser, cũng trong database `oks`, để hết cảnh báo:
 
 ```sql
 ALTER COLLATION pg_catalog."vi-x-icu" REFRESH VERSION;
 ```
+
+Cuối cùng làm mới các danh sách: trang dựng từ lúc image mới chạy tới lúc `REINDEX` xong có thể sai thứ tự, và được giữ tới 1 giờ. Gửi hai tag `products` và `categories` tới từng storefront ([lệnh ở trên](#lần-deploy-đầu-tiên-có-trang-danh-mục)) hoặc khởi động lại chúng, **rồi mới** purge cả website ở Cloudflare.
 
 Các câu lệnh đã chạy thử trên PostgreSQL 18.7. Chưa gặp một lần đổi phiên bản ICU thật.
 
@@ -279,7 +293,7 @@ Valkey giữ session admin (`oks:session:*`), bucket rate limit (`oks:rl:*`), b�
 | Kích thước body | `client_max_body_size 2m;` cho `/api/`. Ứng dụng nhận tới 2 MB, còn mặc định của Nginx là 1 MB: sản phẩm có mô tả dài sẽ bị Nginx từ chối bằng `413` dạng HTML |
 | Cache của Cloudflare | Bypass cho `/api/*` và `/admin/*` (technical-design mục 7.6, 8) |
 | `Cache-Control` của trang storefront | **Bắt buộc trước khi mở công khai:** Nginx viết lại header này, xem [cuối mục](#cache-control-của-trang-storefront) |
-| Giới hạn tốc độ cho storefront | **Bắt buộc trước khi mở công khai:** `limit_req` theo địa chỉ khách thật. Mỗi slug lạ là một lần dựng trang, một lần gọi `api` và một mục trong cache; khoảng 60 địa chỉ lạ mỗi giây là đủ chiếm hết một instance |
+| Giới hạn tốc độ cho storefront | **Bắt buộc trước khi mở công khai:** `limit_req` theo địa chỉ khách thật. Mỗi slug lạ là một lần dựng trang, một lần gọi `api` và một mục trong cache; khoảng 60 địa chỉ lạ mỗi giây là đủ chiếm hết một instance. Số trang vượt quá của một danh mục có thật cũng vậy (`?page=` tới 9999, nhân ba thứ tự), nên **không miễn `limit_req` cho slug đã biết** |
 | Header bảo mật của storefront | `X-Content-Type-Options: nosniff` và `Content-Security-Policy: frame-ancestors 'self'`. **Bắt buộc trước khi có biểu mẫu báo giá** (trang khác nhúng biểu mẫu vào khung để lừa khách bấm). Có sẵn trong cùng cấu hình đó |
 
 **Rate limit cho lời gọi của Next.js (đã quyết ngày 24/12/2026).** Nhóm `public-read` (300 / phút, khóa theo địa chỉ khách) tính mọi `GET /api/v1/**`, còn Next.js render cho mọi khách từ một hoặc hai địa chỉ container. Vì vậy Next.js gửi `OKS_INTERNAL_KEY` trong header `X-OKS-Internal-Key`, và request có key đúng không bị tính vào nhóm này (chỉ nhóm này: đăng nhập, tìm kiếm, biểu mẫu và admin vẫn bị tính).
@@ -387,9 +401,9 @@ Mỗi lần sửa hoặc nhập sản phẩm, danh mục tạo job `RefreshPages
 
 **Trang nào được làm mới:** luôn có trang của sản phẩm vừa sửa. Các trang khác trong danh mục chỉ được làm mới khi khối sản phẩm liên quan của chúng phải đổi: sản phẩm được đăng, ẩn hoặc chuyển danh mục (cả danh mục cũ và mới), đổi tên, slug, thương hiệu, ảnh đầu, hoặc SKU và giá của biến thể đầu. Đổi tên hay chuyển chỗ một danh mục chỉ làm mới các trang **sản phẩm** có danh mục đó trên breadcrumb.
 
-**Trang danh sách:** trang đầu của mỗi danh mục bị ảnh hưởng (kể cả cấp cha) được gọi lại và purge, thêm `/collections/all` nếu sản phẩm được đăng, ẩn hoặc đổi thẻ. Một lần sửa hoặc một lô nhập 50 sản phẩm chỉ gọi mỗi trang này một lần, ở job cuối cùng có tag của nó. Thêm hoặc sửa một danh mục thì gọi lại và purge trang đầu của **mọi** danh mục và `/collections/all`. Đổi tên, slug hay chỗ của một danh mục có sản phẩm thì sản phẩm trong đó cũng đổi, nên trang của các danh mục liên quan được gọi hai lần: trong job của danh mục và trong job của sản phẩm. Thừa nhưng vô hại. Trang 2 trở đi và các thứ tự khác mới ngay ở Next.js, nhưng ở Cloudflare có thể cũ tối đa 1 giờ.
+**Trang danh sách:** trang đầu của mỗi danh mục bị ảnh hưởng (kể cả cấp cha) được gọi lại và purge, thêm `/collections/all` nếu sản phẩm được đăng, ẩn, đổi thẻ hoặc đổi danh mục (trang này hiện số sản phẩm của các danh mục cấp một). Sửa thứ khác, như mô tả, thì không trang danh sách nào bị đụng tới. Một lần sửa hoặc một lô nhập 50 sản phẩm chỉ gọi mỗi trang này một lần, ở job cuối cùng có tag của nó. Thêm hoặc sửa một danh mục thì gọi lại và purge trang đầu của **mọi** danh mục và `/collections/all`. Đổi tên, slug hay chỗ của một danh mục có sản phẩm thì sản phẩm trong đó cũng đổi, nên trang của các danh mục liên quan được gọi hai lần: trong job của danh mục và trong job của sản phẩm. Thừa nhưng vô hại. Trang 2 trở đi và các thứ tự khác mới ngay ở Next.js, nhưng ở Cloudflare có thể cũ tối đa 1 giờ.
 
-**Bao lâu thì trang đổi:** `worker` hỏi hàng đợi 5 giây một lần, nên mất 0 đến 5 giây cộng thời gian chạy job. Đo ngày 24/12/2026 ở máy dev, từ lúc `PUT` trả lời tới lúc trang có nội dung mới, 10 lần: trung vị 2,96 giây, chậm nhất 4,96 giây. Đo ngày 25/12/2026 với trang danh mục (đổi tên, ẩn, đăng, chuyển danh mục; tính tới khi mọi trang liên quan đều đúng), 40 lần: trung vị 2,64 giây, chậm nhất 5,08 giây. Vì chờ hàng đợi đã tới 5 giây nên có lần vượt 5 giây một chút. Hàng đợi dài hoặc nhiều instance thì lâu hơn.
+**Bao lâu thì trang đổi:** `worker` hỏi hàng đợi 5 giây một lần, nên mất 0 đến 5 giây cộng thời gian chạy job. Đo ngày 24/12/2026 ở máy dev, từ lúc `PUT` trả lời tới lúc trang có nội dung mới, 10 lần: trung vị 2,96 giây, chậm nhất 4,96 giây. Đo ngày 25/12/2026 với trang danh mục (đổi tên, ẩn, đăng, chuyển danh mục; tính tới khi mọi trang liên quan đều đúng, kể cả số sản phẩm cạnh các danh mục), 40 lần. Tiêu chí 4 của [spec trang danh mục](superpowers/specs/2026-12-25-category-page-slice-design.md#9-tiêu-chí-hoàn-thành) chưa đạt trọn: 39 trên 40 lần trong 5 giây, trung vị 2,61 giây, chậm nhất 5,04 giây. Vì chờ hàng đợi đã tới 5 giây nên có lần vượt 5 giây một chút. Hàng đợi dài hoặc nhiều instance thì lâu hơn.
 
 **Đổi tên, slug hay chỗ của một danh mục lớn** dựng lại mọi sản phẩm trong nhánh trong một transaction. Khách không phải chờ. Admin lưu sản phẩm trong lúc đó thì chờ, quá 5 giây nhận `503` và phải lưu lại. Vì vậy với nhánh hàng nghìn sản phẩm, làm vào lúc không ai sửa. Đo ngày 25/12/2026 ở máy dev, chuyển một nhánh sang danh mục khác:
 
@@ -499,7 +513,7 @@ Cổng giữ nguyên như spec 14.1 và 15.8: `severity: HIGH,CRITICAL`, `ignore
 
 ## 11. Quyết định của chủ dự án
 
-Hiện không có câu hỏi nào đang mở. Câu 1 đến 4 quyết ngày 22/12/2026, câu 5 chốt trong spec lát cắt trang sản phẩm ngày 24/12/2026. Tất cả đã vào code.
+Bảng dưới không còn câu hỏi nào mở. Các điểm của trang danh mục đang làm theo mặc định và chờ chủ dự án xem lại nằm ở [spec trang danh mục, mục 10](superpowers/specs/2026-12-25-category-page-slice-design.md#10-cần-chủ-dự-án). Câu 1 đến 4 quyết ngày 22/12/2026, câu 5 chốt trong spec lát cắt trang sản phẩm ngày 24/12/2026. Tất cả đã vào code.
 
 | # | Câu hỏi | Hiện tại | Đổi bằng |
 |---|---|---|---|
@@ -556,7 +570,7 @@ Bảng trên đo khi không đặt giới hạn heap. **Đặt cho mỗi instanc
 
 - `NODE_OPTIONS=--max-old-space-size=512`
 - Giới hạn bộ nhớ của container: 1,2 GB
-- Giữ cache trang ở 256 MB (`cacheMaxMemorySize`)
+- Cache trang 256 MB (`cacheMaxMemorySize`), tạm thời: xem ngay dưới
 
 Số đo để chọn, cùng ngày, với API giả, 637 sản phẩm, 50 kết nối:
 
@@ -566,7 +580,18 @@ Số đo để chọn, cùng ngày, với API giả, 637 sản phẩm, 50 kết 
 | **512** | 807 MB | 440 ms |
 | 384 | 738 MB | 737 ms |
 
-Hai lần đo có tải khác nhau nên không so trực tiếp được với nhau. **Phải đo lại trên VPS** trước khi mở công khai, với dữ liệu và backend thật.
+Hai lần đo có tải khác nhau nên không so trực tiếp được với nhau.
+
+**256 MB không chứa đủ cả website.** Cả hai lần đo trên có trước trang danh sách. Đo ngày 25/12/2026 với dữ liệu giả, gồm cả câu trả lời của `api` được giữ cùng trang:
+
+| Loại trang | Mỗi trang | 256 MB chứa được |
+|---|---|---|
+| Sản phẩm | khoảng 398 KB | 659 trang |
+| Danh sách, 24 thẻ có ảnh | khoảng 776 KB | 338 trang |
+
+Riêng 637 sản phẩm đã chiếm khoảng 248 MB; `/collections/all` có 27 trang cho mỗi thứ tự, khoảng 20 MB. Khi bot đọc hết website, trang lâu không ai xem bị bỏ và phải dựng lại cho khách kế tiếp (p50 348 ms ở bảng đầu). Không có gì sai hay lỗi, chỉ chậm hơn.
+
+**Phải đo lại trên VPS trước khi mở công khai**, với dữ liệu và backend thật, và tải gồm cả trang danh mục, trang phân trang và các thứ tự. Trước đó, 256 MB và heap 512 MB chưa phải con số cuối. Đừng tăng cache khi chưa đo: nó nằm trong bộ nhớ của tiến trình, nên phải tăng cùng heap và giới hạn của container.
 
 **Khi backend ngừng**
 
