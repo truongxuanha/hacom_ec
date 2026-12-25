@@ -42,6 +42,7 @@ beforeEach(() => {
 afterEach(() => {
   api.mode = "answering";
   api.failingPaths.clear();
+  api.missingPaths.clear();
   api.products.clear();
   api.categories.clear();
 });
@@ -184,6 +185,31 @@ describe.each([
     expect((await get(`${at()}?page=2`)).status).toBe(200);
   });
 
+  it.each(["", "?sort=name-asc"])("fails when the API has no first page at %j, and is right as soon as it has", async (query) => {
+    api.missingPaths.add(`${list()}${query}`);
+    for (let i = 0; i < 2; i++) {
+      const failed = await get(`${at()}${query}`);
+      expect(failed.status).toBe(500);
+      expect(failed.control).toMatch(/no-store/);
+      expect(paths()).toContain(`${list()}${query}`);
+    }
+    api.missingPaths.clear();
+    expect((await get(`${at()}${query}`)).status).toBe(200);
+    expect((await get(`${at()}${query}`)).cache).toBe("HIT");
+  });
+
+  it("has a later page again when both tags expire, after an API that did not know the lists", async () => {
+    api.missingPaths.add(`${list()}?page=2`);
+    expect((await get(`${at()}?page=2`)).status).toBe(404);
+    api.missingPaths.clear();
+    expect((await get(`${at()}?page=2`)).status).toBe(404);
+    await get(`/${slug}-p1`);
+    await revalidate("products", "categories");
+    expect((await get(`${at()}?page=2`)).status).toBe(200);
+    // Which a restart of the storefront would lose.
+    expect((await get(`/${slug}-p1`)).cache).toBe("HIT");
+  });
+
   it.each([
     "/view/newest/1", "/view/newest/2", "/view/name-asc/2", "/view/name-asc/2/", "/view/name-asc/2?page=3", "/VIEW/newest/2",
     "/%76iew/newest/2", "/view/newest/%32", "/view/newest/2.rsc", "//view/newest/2", "/view/evil/2", "/view/newest/02", "/view",
@@ -298,6 +324,28 @@ describe("a category", () => {
     fill(1);
     await revalidate(`category:${categoryId}`);
     expect(await shown()).toEqual(["Danh mục con", "Bên dưới"]);
+  });
+
+  // The route and the category come from one backend: one of the two answers is wrong, and may be right in a moment.
+  it.each(["", "?page=2", "?page=4"])("that only its route knows fails at %j, and is right as soon as the API is", async (query) => {
+    api.missingPaths.add(`/api/v1/categories/${slug}`);
+    for (let i = 0; i < 2; i++) {
+      const failed = await get(`/${slug}${query}`);
+      expect(failed.status).toBe(500);
+      expect(failed.control).toMatch(/no-store/);
+      expect(paths()).toContain(`/api/v1/categories/${slug}`);
+    }
+    api.missingPaths.clear();
+    expect((await get(`/${slug}${query}`)).status).toBe(query === "?page=4" ? 404 : 200);
+    expect((await get(`/${slug}${query}`)).cache).toBe("HIT");
+  });
+
+  it("that is removed is not found", async () => {
+    await get(`/${slug}`);
+    api.categories.delete(slug);
+    api.routes.delete(slug);
+    await revalidate("categories", `slug:${slug}`);
+    expect((await get(`/${slug}`)).status).toBe(404);
   });
 
   it("asks for each thing once", async () => {

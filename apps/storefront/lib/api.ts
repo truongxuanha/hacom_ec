@@ -5,7 +5,7 @@ import { cache } from "react";
 import type { components } from "@oks/api-client";
 import type { BackendRequestInit } from "./backend-fetch";
 import { env } from "./env";
-import { listingHref, type Listing } from "./listing";
+import { FIRST_PAGE, listingHref, type Listing } from "./listing";
 import { isSlug } from "./slug";
 import { categoryTag, productTag, slugTag, type CacheTag } from "./tags";
 
@@ -66,6 +66,22 @@ async function ask<T>(path: string, tags: CacheTag[]): Promise<T | null> {
 }
 
 /**
+ * As `read`, for what the backend has if it is right about the rest. A 404 is an error here and not an answer: "not
+ * found" would be kept for an hour, also when the backend was an old one, or removed the category a moment ago. An error is
+ * not kept, and an older page stays.
+ */
+async function readExisting<T>(path: string, tags: CacheTag[]): Promise<T> {
+  const answer = await read<T>(path, tags);
+  if (answer === null) throw new Error(`The API answered 404 for ${path}`);
+  return answer;
+}
+
+/** A page of a list, or null beyond the last one. Every list has a first page, be it empty. */
+function readList(address: string, tags: CacheTag[], page: number): Promise<ProductList | null> {
+  return page === FIRST_PAGE.page ? readExisting(address, tags) : read(address, tags);
+}
+
+/**
  * What the slug leads to, or null when there is no page. With `moved`, the slug is a former one and `route.slug` the
  * current one.
  */
@@ -99,28 +115,28 @@ export async function getRelatedProducts(
 }
 
 const readCategory = cache((slug: string, id: string) =>
-  read<Category>(`/api/v1/categories/${slug}`, [categoryTag(id), "categories"]),
+  readExisting<Category>(`/api/v1/categories/${slug}`, [categoryTag(id), "categories"]),
 );
 
-/** The category of a route that has not moved, or null when it is gone since. */
-export function getCategory(route: Pick<Route, "id" | "slug">): Promise<Category | null> {
+/** The category of a route that has not moved. Throws when the backend does not have it. */
+export function getCategory(route: Pick<Route, "id" | "slug">): Promise<Category> {
   return readCategory(route.slug, route.id);
 }
 
-const readCategoryProducts = cache((address: string, id: string) =>
-  read<ProductList>(address, [categoryTag(id), "categories"]),
+const readCategoryProducts = cache((address: string, id: string, page: number) =>
+  readList(address, [categoryTag(id), "categories"], page),
 );
 
 /** The products of the category and of every one below it, or null beyond the last page. */
 export function getCategoryProducts(route: Pick<Route, "id" | "slug">, listing: Listing): Promise<ProductList | null> {
-  return readCategoryProducts(listingHref(`/api/v1/categories/${route.slug}/products`, listing), route.id);
+  return readCategoryProducts(listingHref(`/api/v1/categories/${route.slug}/products`, listing), route.id, listing.page);
 }
 
-const readProducts = cache((address: string) => read<ProductList>(address, ["products", "categories"]));
+const readProducts = cache((address: string, page: number) => readList(address, ["products", "categories"], page));
 
 /** All products, or null beyond the last page. */
 export function getProducts(listing: Listing): Promise<ProductList | null> {
-  return readProducts(listingHref("/api/v1/products", listing));
+  return readProducts(listingHref("/api/v1/products", listing), listing.page);
 }
 
 /** The categories of the first level. For a page of all products: the numbers change with any of them. */

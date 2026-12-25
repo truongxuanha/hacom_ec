@@ -85,7 +85,6 @@ const READS = [
     path: "/api/v1/categories/phong-sach",
     tags: [`category:${CATEGORY_ID}`, "categories"],
     body: CATEGORY,
-    unknown: null,
   },
   {
     name: "getCategoryProducts",
@@ -101,7 +100,6 @@ const READS = [
     path: "/api/v1/products",
     tags: ["products", "categories"],
     body: LIST,
-    unknown: null,
   },
   {
     name: "getTopCategories",
@@ -127,9 +125,11 @@ describe.each(READS)("$name", ({ read, path, tags, body, unknown }) => {
     expect(init).toHaveProperty("cacheTags", tags);
   });
 
-  it("takes 404 for an answer", async () => {
+  // "Not found" would be kept for an hour: what has to be there is an error when it is not.
+  it(unknown === undefined ? "throws on 404" : "takes 404 for an answer", async () => {
     backend.mockResolvedValue(new Response("{}", { status: 404 }));
-    expect(await read()).toEqual(unknown);
+    if (unknown === undefined) await expect(read()).rejects.toThrow(`404 for ${path}`);
+    else expect(await read()).toEqual(unknown);
   });
 
   it.each([401, 429, 500, 503])("throws on %i, without the key in the message", async (status) => {
@@ -143,6 +143,15 @@ describe.each(READS)("$name", ({ read, path, tags, body, unknown }) => {
     backend.mockRejectedValue(new TypeError("fetch failed"));
     await expect(read()).rejects.toThrow("fetch failed");
   });
+});
+
+it("has no list beyond the last page, but a list always has a first one", async () => {
+  backend.mockImplementation(async () => new Response("{}", { status: 404 }));
+  const at = (page: number) => ({ sort: "name-desc", page }) as const;
+  expect(await getProducts(at(2))).toBeNull();
+  expect(await getCategoryProducts(CATEGORY_ROUTE, at(9999))).toBeNull();
+  await expect(getProducts(at(1))).rejects.toThrow("404 for /api/v1/products?sort=name-desc");
+  await expect(getCategoryProducts(CATEGORY_ROUTE, at(1))).rejects.toThrow("404 for /api/v1/categories/phong-sach/products");
 });
 
 it.each(["", "Passbox", "a/../b", "a%2Fb", "favicon.ico", "products", "admin", "x".repeat(201)])(

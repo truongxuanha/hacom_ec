@@ -39,6 +39,8 @@ export class FakeApi {
   mode: "answering" | "failing" | "silent" | "stalling" = "answering";
   /** Paths that are answered with 503 while the rest works. */
   readonly failingPaths = new Set<string>();
+  /** Paths that are answered with 404 whatever there is, as by a version of the backend that does not know them yet. */
+  readonly missingPaths = new Set<string>();
   /** For each request whose connection was closed before it had its answer: how long it had been open, in ms. */
   readonly givenUp: number[] = [];
   /** Requests that have no complete answer yet. */
@@ -62,7 +64,7 @@ export class FakeApi {
       if (this.mode === "silent") return;
       // Made now, sent later: a held answer carries what was true when it was asked for.
       const isFailing = this.mode === "failing" || this.failingPaths.has(path);
-      const body = isFailing ? undefined : this.answer(path);
+      const body = isFailing || this.missingPaths.has(path) ? undefined : this.answer(path);
       const text = JSON.stringify(body ?? {});
       response.writeHead(isFailing ? 503 : body === undefined ? 404 : body === REFUSED ? 400 : 200, {
         "Content-Type": "application/json",

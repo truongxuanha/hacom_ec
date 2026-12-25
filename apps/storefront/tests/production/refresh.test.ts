@@ -41,6 +41,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   api.mode = "answering";
+  api.missingPaths.clear();
   api.closeConnections();
   await until(() => api.pending === 0);
 });
@@ -170,6 +171,25 @@ it("a prefetch of an expired page, which refreshes nothing, does not hold up its
   change();
   expect((await revalidate()).ms).toBeLessThan(1000);
   expect(await see()).toMatchObject({ status: 200, name: "New name" });
+});
+
+it.each(["", "/products"])("an expired list stays while the API does not have %j of its category", async (part) => {
+  const category = `${slug}-van`;
+  api.categories.clear();
+  api.addCategory(category, { id: "0197f3a0-0000-7abc-8def-000000000803", name: "Van" });
+  const visit = async () => {
+    const response = await fetch(`${site.origin}/${category}`);
+    return { status: response.status, hasList: (await response.text()).includes("Van</h1>") };
+  };
+  expect(await visit()).toEqual({ status: 200, hasList: true });
+  await sleep(LIFETIME * 1000 + 100);
+  const missing = `/api/v1/categories/${category}${part}`;
+  api.missingPaths.add(missing);
+  api.takeRequests();
+  expect(await visit()).toEqual({ status: 200, hasList: true });
+  await until(() => api.takeRequests().some(({ path }) => path === missing) && api.pending === 0);
+  await sleep(500);
+  expect(await visit()).toEqual({ status: 200, hasList: true });
 });
 
 describe("a prefetch of an expired list", () => {

@@ -79,7 +79,7 @@ async function contentOf({ slug, listing }: Address): Promise<Content> {
     return { product: (await getProduct(route)) ?? notFound(), listing };
   }
   const [category, list] = await Promise.all([getCategory(route), getCategoryProducts(route, listing)]);
-  if (category === null || list === null) notFound();
+  if (list === null) notFound();
   return { category, list, listing };
 }
 
