@@ -14,8 +14,8 @@ Nền tảng website mới cho OKS Việt Nam, thay thế Sapo: storefront Next.
 
 | Thư mục | Nội dung |
 |---|---|
-| `apps/backend` | Spring Boot 4 + Java 25, modular monolith (vai trò `api` / `worker` / `migrate`); đã có đăng nhập admin, sản phẩm, slug, nhập từ file, kho ảnh và làm mới trang ([README](apps/backend/README.md)) |
-| `apps/storefront` | Website công khai, Next.js 16 ([README](apps/storefront/README.md)); đã có trang sản phẩm và giỏ báo giá trên trình duyệt |
+| `apps/backend` | Spring Boot 4 + Java 25, modular monolith (vai trò `api` / `worker` / `migrate`); đã có đăng nhập admin, sản phẩm, danh mục, slug, nhập từ file, kho ảnh và làm mới trang ([README](apps/backend/README.md)) |
+| `apps/storefront` | Website công khai, Next.js 16 ([README](apps/storefront/README.md)); đã có trang sản phẩm, trang danh mục và giỏ báo giá trên trình duyệt |
 | `apps/admin` | React SPA quản trị (chưa khởi tạo) |
 | `apps/packages` | Package dùng chung: `api-client` (`@oks/api-client`, client TypeScript sinh từ OpenAPI) |
 | `docker-compose.yml` | Dịch vụ cho môi trường dev, chỉ bind `127.0.0.1` (PostgreSQL 18 cổng 5434, Valkey 9.2 cổng 6380, kho ảnh cổng 8333, imgproxy cổng 8082, Grafana cổng 3000, OTLP 4317/4318) |

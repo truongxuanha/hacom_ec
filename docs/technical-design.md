@@ -2,14 +2,15 @@
 
 | Mục | Nội dung |
 |---|---|
-| Phiên bản | 0.7 (bản nháp) |
+| Phiên bản | 0.8 (bản nháp) |
+| Thay đổi 0.8 | Khớp với [lát cắt trang danh mục](superpowers/specs/2026-12-25-category-page-slice-design.md): phân trang và sắp xếp được cache như trang riêng (mục 7.1); client component của trang danh sách (mục 7.2, 7.3); tag `products` và `categories`, warm-up và purge trang đầu của danh mục (mục 8); số đo mới (mục 8, 11) |
 | Thay đổi 0.7 | Khớp với [lát cắt ảnh](superpowers/specs/2026-12-24-media-slice-design.md): chỉ AVIF và một bản JPEG, bỏ WebP; `imgproxy` nội bộ; hai bucket (mục 3, 4, 6.2, 6.3, 7.5, 9.3, 15, ADR-011); số đo LCP mới (mục 11) |
 | Thay đổi 0.6 | Khớp với [lát cắt trang sản phẩm](superpowers/specs/2026-12-24-product-detail-slice-design.md): storefront dùng ISR, cache trong bộ nhớ từng instance (mục 3, 7.1, 7.4, ADR-018); module `routing`, slug cũ và mới chung một bảng (mục 5, 9.2, ADR-017); trang sản phẩm không cache ở Valkey (mục 6.4); tag và cách làm mới (mục 8); ngân sách JavaScript 165 KB (mục 11); trả lời câu hỏi số 6 |
 | Thay đổi 0.5 | Khớp với nền móng backend đã dựng (spec `docs/superpowers/specs/2026-12-19-backend-foundation-design.md`): phiên bản cụ thể (mục 3); job tạo trong cùng transaction, bỏ Event Publication Registry (mục 6.2, 6.3, 8); UUIDv7 thay `bigint` (mục 9.1); trace/metric qua OTLP, log ECS (mục 12); CI, image có AOT cache, vai trò `migrate` (mục 6.1, 15); thêm ADR-014, 015, 016 |
 | Thay đổi 0.4 | Sửa cách chuyển việc từ event sang worker (mục 6.2, 6.3, 8); khung backend đã dựng tại `apps/backend` |
 | Thay đổi 0.3 | Giữ giỏ hàng và đặt hàng nhưng làm sau giai đoạn 1; chừa sẵn thiết kế (mục 9.7, ADR-013) |
 | Thay đổi 0.2 | Chốt admin dùng React SPA (mục 7.6, ADR-008); cập nhật giới hạn purge của Cloudflare Free đã kiểm tra (mục 8) |
-| Ngày | 25/12/2026 (bản 0.7; bản đầu 19/12/2026) |
+| Ngày | 25/12/2026 (bản 0.8; bản đầu 19/12/2026) |
 | Trạng thái | Đề xuất, chờ duyệt |
 | Tài liệu liên quan | [Overview.md](../Overview.md) (tổng quan nghiệp vụ, phạm vi, lộ trình); [runbook.md](runbook.md) (vận hành backend); [README backend](../apps/backend/README.md) và [README storefront](../apps/storefront/README.md) (quy ước code) |
 | Người đọc | Đội phát triển, người duyệt kỹ thuật |
@@ -245,21 +246,27 @@ Không cache dữ liệu riêng tư hoặc dữ liệu admin ở tầng dùng ch
 |---|---|---|---|
 | Trang chủ, danh mục, sản phẩm, thương hiệu, bài viết | ISR theo tag: dựng ở lượt xem đầu, không dựng lúc build | Có, hạn dự phòng 1 giờ | Có, purge theo URL |
 | Trang tĩnh, chính sách | Tĩnh | Có | Có |
-| Danh mục có query lọc/sắp xếp | Trang gốc cache. Tổ hợp lọc phổ biến cache, còn lại render động | Giới hạn theo query | Chỉ cache tổ hợp lọc được cho phép (whitelist) |
+| Danh mục, tất cả sản phẩm có `?page=` hoặc `?sort=` | ISR như trên, mỗi tổ hợp hợp lệ là một trang | Có, hạn dự phòng 1 giờ | Có, không purge: cũ tối đa 1 giờ |
+| Danh mục có bộ lọc (chưa làm) | Tổ hợp phổ biến cache, còn lại render động | Giới hạn theo query | Chỉ cache tổ hợp lọc được cho phép (whitelist) |
 | Tìm kiếm | Khung trang tĩnh, kết quả gọi API từ client | Không | Không |
 | Giỏ RFQ, gửi RFQ | Client component | Không | Bypass |
 
-Hiện mới có trang sản phẩm. Không dùng `"use cache"`: đã thử, slug lạ và slug đã đổi trả `200` thay vì `404` và `308`, và HTML có `no-store` nên Cloudflare không giữ được (ADR-018).
+Đã có trang sản phẩm, trang danh mục và `/collections/all`; các trang khác chưa làm.
+
+**Phân trang và sắp xếp:** trang đọc `searchParams` thì Next.js render động và không cache. Vì vậy `rewrites` trong `next.config.ts` đổi `?page=` và `?sort=` hợp lệ thành đường dẫn nội bộ `/{slug}/view/{sort}/{page}`, mỗi tổ hợp là một trang ISR. Địa chỉ khách thấy không đổi, và gọi thẳng đường dẫn nội bộ nhận `404`. Tham số lạ hoặc sai bị bỏ qua, nên không tạo thêm bản cache. Sản phẩm có `?page=` hay `?sort=` vẫn hiện bình thường nhưng không được giữ lại. Chi tiết: [README storefront](../apps/storefront/README.md#địa-chỉ-của-danh-sách).
+
+Không dùng `"use cache"`: đã thử, slug lạ và slug đã đổi trả `200` thay vì `404` và `308`, và HTML có `no-store` nên Cloudflare không giữ được (ADR-018).
 
 ### 7.2. Trạng thái phía client
 
 - Giỏ (giai đoạn 1 là giỏ RFQ, sau này dùng chung cho giỏ hàng, xem mục 9.7) và sản phẩm đã lưu nằm ở `localStorage`. Số lượng trên header được render ở client, nên HTML vẫn giống nhau với mọi khách.
+- Số trang và thứ tự của danh sách nằm trong URL, không trong state phía client. Vì vậy Back, Forward, gửi link và tắt JavaScript đều cho đúng trang.
 - Khi gửi RFQ, client gửi danh sách lên `POST /api/v1/quote-requests`. Server kiểm tra lại mọi mã sản phẩm và số lượng.
 - Storefront công khai không đặt cookie session. Request có cookie session admin thì bypass cache edge.
 
 ### 7.3. Chỉ dùng client component ở chỗ cần tương tác
 
-- Server Component cho nội dung. Client Component chỉ cho carousel kéo, bộ lọc, giỏ RFQ, ô tìm kiếm.
+- Server Component cho nội dung. Client Component chỉ cho carousel kéo, bộ lọc, giỏ RFQ, ô tìm kiếm. Trang danh sách có thêm hai cái nhỏ: ô sắp xếp, và phần đọc số trang, thứ tự cho trình đọc màn hình.
 - Không tải thư viện UI nặng vào storefront. Theo dõi kích thước bundle trong CI (mục 11).
 
 ### 7.4. Chạy nhiều instance
@@ -342,24 +349,27 @@ sequenceDiagram
 | Tag | Gắn vào | Bị vô hiệu khi |
 |---|---|---|
 | `slug:{slug}` | Kết quả tra slug, kể cả 404 và chuyển hướng | Slug được thêm, đổi, ẩn hoặc hiện |
-| `product:{id}` | Trang sản phẩm; sau này cả danh sách có thẻ của sản phẩm | Sửa sản phẩm |
-| `category:{id}` | Khối sản phẩm liên quan; sau này cả trang danh mục | Sản phẩm vào, ra khỏi danh mục, hoặc đổi thẻ hay thương hiệu. Sửa phần khác, như mô tả, thì không |
+| `product:{id}` | Trang sản phẩm | Sửa sản phẩm |
+| `category:{id}` | Trang danh mục, ở mọi số trang và thứ tự; khối sản phẩm liên quan | Sản phẩm vào, ra, đổi thẻ hay thương hiệu, với mọi danh mục chứa nó trước và sau khi sửa, kể cả cấp cha. Sửa phần khác, như mô tả, thì không |
+| `products` | `/collections/all`, ở mọi số trang và thứ tự | Sản phẩm được đăng, ẩn hoặc đổi thẻ |
+| `categories` | Mọi trang danh mục và `/collections/all` | Một danh mục được thêm hoặc sửa |
 | `brand:{id}` | Trang thương hiệu | Sửa thương hiệu |
 | `article:{id}` | Trang bài viết | Sửa bài viết |
 | `home` | Trang chủ | Sửa nhóm trang chủ, banner |
 | `nav` | Header, menu, footer (mọi trang) | Sửa cây danh mục, menu |
 
-Đã có ba tag đầu; `/internal/revalidate` từ chối tag khác. Các tag còn lại thêm cùng trang của chúng.
+Đã có năm tag đầu; `/internal/revalidate` từ chối cả request nếu có tag khác. Vì vậy storefront biết tag mới phải chạy trước `worker` gửi tag đó ([runbook, mục 1](runbook.md#1-thứ-tự-deploy)). Các tag còn lại thêm cùng trang của chúng.
 
 ### Các điểm bắt buộc
 
 - **Thứ tự:** revalidate Next.js, rồi warm-up, rồi mới purge Cloudflare. Nếu purge Cloudflare trước, edge sẽ lấy lại bản cũ từ Next.js và cache tiếp. Warm-up có giới hạn thời gian cho mỗi instance (mặc định 30 giây), để purge không phải chờ lâu.
 - **Tag phải hết hạn ngay.** `/internal/revalidate` dùng `expireTags` của `lib/page-cache.ts`, không dùng `revalidateTag` của Next.js: hàm đó không chờ trang đang được làm mới dở, và bản cũ có thể được lưu lại thêm 1 giờ. Trả `204` là xong; `503` là còn trang cũ, worker gửi lại.
-- **Thời gian:** worker hỏi hàng đợi 5 giây một lần, nên trang đổi sau 0 đến 5 giây cộng thời gian chạy. Đo 10 lần sửa ở máy dev (24/12/2026): trung vị 2,96 giây, chậm nhất 4,96 giây.
+- **Thời gian:** worker hỏi hàng đợi 5 giây một lần, nên trang đổi sau 0 đến 5 giây cộng thời gian chạy. Đo ở máy dev: trang sản phẩm, 10 lần sửa (24/12/2026), trung vị 2,96 giây, chậm nhất 4,96 giây; trang danh mục, 40 lần (25/12/2026), trung vị 2,64 giây, chậm nhất 5,08 giây. 5 giây là mức hỏi thấp nhất JobRunr cho phép, nên không bảo đảm được mọi lần đều dưới 5 giây.
+- **Trang danh sách:** warm-up và purge chỉ gồm trang đầu của các danh mục bị ảnh hưởng, và `/collections/all`. Danh mục đổi thì gồm trang đầu của mọi danh mục, vì tên và số lượng hiện ở nhiều trang; chỉ có vài chục trang và việc này hiếm. Trang 2 trở đi và các thứ tự khác mới ngay ở Next.js, còn ở Cloudflare cũ tối đa 1 giờ. Purge hết thì mỗi lần sửa tốn hàng chục URL.
 - **Giới hạn purge của Cloudflare Free** (đã kiểm tra tài liệu Cloudflare, 19/12/2026): mọi gói đều có purge theo URL, tag, hostname, prefix. Gói Free giới hạn purge theo tag/hostname/prefix ở **5 request/phút** (bucket 25), purge theo URL **800 URL/giây**, tối đa 100 mục mỗi request. Giới hạn dùng chung cho mọi zone cùng gói trong một tài khoản.
 - Vì vậy trên gói Free: **purge theo URL là cách chính**. Worker dùng luôn danh sách URL đã tính ở bước warm-up. Purge theo tag chỉ dùng cho thay đổi lan rộng (ví dụ `nav`), gom tối đa 100 tag mỗi request.
 - Import hàng loạt: không tạo job cho từng sản phẩm. Gom tối đa 100 tag mỗi job, purge theo URL.
-- Phần purge Cloudflare đã viết (theo URL) nhưng **mới thử với server giả**. Trang khác đang hiện thẻ của sản phẩm vừa sửa sẽ mới ngay ở Next.js, còn ở Cloudflare thì cũ tới khi hết hạn.
+- Phần purge Cloudflare đã viết (theo URL) nhưng **mới thử với server giả**. Trang sản phẩm khác đang hiện thẻ của sản phẩm vừa sửa (khối liên quan) sẽ mới ngay ở Next.js, còn ở Cloudflare thì cũ tới khi hết hạn.
 - Gói Free không tùy chỉnh được cache key theo query string (tính năng Enterprise). URL có `utm_*`/`fbclid` sẽ không trúng cache edge nhưng vẫn trúng cache ISR của Next.js. Cân nhắc Transform Rules để bỏ các tham số này (cần kiểm tra giới hạn của gói).
 - Lên gói Pro khi: purge bị chặn thường xuyên, cần WAF managed rules đầy đủ, hoặc đo thấy TTFB từ Việt Nam vượt ngân sách.
 - Tag `nav` ảnh hưởng mọi trang. Gộp nhiều thay đổi menu trong vài giây thành một lần purge (debounce).
@@ -458,13 +468,13 @@ Giỏ hàng và đặt hàng (không thanh toán online) vẫn nằm trong đị
 | TTFB HTML có cache ở edge | ≤ 100 ms (p75) | RUM | Theo dõi |
 | API đọc công khai | ≤ 100 ms (p95, server) | Prometheus | Cảnh báo |
 | Gợi ý tìm kiếm | ≤ 50 ms (p95, server) | Prometheus | Cảnh báo |
-| JS storefront mỗi trang | ≤ 165 KB gzip | `check:bundle` mở trang sản phẩm bằng Chromium | CI báo lỗi khi vượt |
+| JS storefront mỗi trang | ≤ 165 KB gzip | `check:bundle` mở trang sản phẩm và trang danh mục bằng Chromium | CI báo lỗi khi vượt |
 | Tỷ lệ cache hit ở edge cho HTML | ≥ 90% | Cloudflare Analytics | Theo dõi |
 | Kiểm thử tải | Chịu gấp 10 lần lưu lượng đỉnh dự kiến, không lỗi, p95 trong ngân sách | k6 | Chạy trước mỗi release lớn |
 
-**JavaScript:** trang Next.js gần như trống đã tải 140 KB, nên mục tiêu 120 KB trước đây không đạt được với App Router. Chủ dự án chốt 165 KB ngày 24/12/2026. Trang sản phẩm hiện là 151,9 KB.
+**JavaScript:** trang Next.js gần như trống đã tải 140 KB, nên mục tiêu 120 KB trước đây không đạt được với App Router. Chủ dự án chốt 165 KB ngày 24/12/2026. Trang sản phẩm và trang danh mục hiện là 153,8 KB.
 
-**LCP đạt ở máy dev, chưa đo ở production.** Đo ngày 25/12/2026, Lighthouse giả lập điện thoại: LCP trung vị 5 lượt của bốn trang thật là 1,50, 1,58, 1,73 và 1,73 s, CLS không quá 0,004. Trước khi có kho ảnh riêng, cũng bốn trang đó là 1,97 đến 3,53 s. Trong lần đo này kho ảnh nằm cùng máy, nên phải đo lại khi ảnh đi qua CDN thật. `storefront-lighthouse` chưa phải check bắt buộc cho tới khi biết độ dao động trên GitHub (runbook, mục 10).
+**LCP đạt ở máy dev, chưa đo ở production.** Đo ngày 25/12/2026, Lighthouse giả lập điện thoại: LCP trung vị 5 lượt của bốn trang thật là 1,50, 1,58, 1,73 và 1,73 s, CLS không quá 0,004. Đo cùng cách và cùng ngày: trang danh mục (126 sản phẩm) 0,91 s, trang 2 của nó 0,91 s, `/collections/all` 1,43 s, CLS 0,002. Trước khi có kho ảnh riêng, bốn trang sản phẩm đó là 1,97 đến 3,53 s. Trong lần đo này kho ảnh nằm cùng máy, nên phải đo lại khi ảnh đi qua CDN thật. `storefront-lighthouse` chưa phải check bắt buộc cho tới khi biết độ dao động trên GitHub (runbook, mục 10).
 
 Các con số trong bảng là **mục tiêu**, chưa phải kết quả đo. Lưu lượng đỉnh dự kiến cần lấy từ GA hoặc Search Console hiện tại (mục 18).
 

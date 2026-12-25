@@ -17,8 +17,8 @@ Môi trường mới thì tạo role và database trước ([mục ngay dưới]
 
 1. Chạy `migrate` cho xong (mã thoát `0`).
 2. Rồi mới khởi động hoặc thay `api` và `worker`.
-3. Thay storefront sau `api`, vì nó đọc API mới. Instance mới có cache trống, nên thay từng instance một.
-4. Bản mới đổi cấu trúc trang sản phẩm thì [dựng lại mọi trang](#dựng-lại-mọi-trang-sản-phẩm), **sau khi instance cũ cuối cùng đã dừng**. Lần đưa ảnh về kho riêng là một lần như vậy; việc phải làm trước đó: [mục 13](#13-ảnh-sản-phẩm).
+3. Thay storefront sau `api`, vì nó đọc API mới. Instance mới có cache trống, nên thay từng instance một. **Lần đầu có trang danh mục thì khác:** storefront đi trước, xem [mục ngay dưới](#lần-deploy-đầu-tiên-có-trang-danh-mục).
+4. Bản mới đổi dữ liệu dựng sẵn của trang hay danh sách thì [dựng lại mọi trang](#dựng-lại-mọi-trang-sản-phẩm), **sau khi instance cũ cuối cùng đã dừng**. Lần đưa ảnh về kho riêng và lần đầu có trang danh mục là hai lần như vậy. Việc phải làm trước lần đưa ảnh: [mục 13](#13-ảnh-sản-phẩm).
 
 ```bash
 docker run --rm -e SPRING_PROFILES_ACTIVE=prod,migrate \
@@ -32,16 +32,59 @@ docker run --rm -e SPRING_PROFILES_ACTIVE=prod,migrate \
 - Migration `V2026_12_25_0900` (danh sách theo danh mục): trong lúc nó chạy, mọi thao tác ghi sản phẩm, thương hiệu, danh mục phải chờ, và ở `api` thì lỗi nếu chờ quá 5 giây; trang sản phẩm vẫn đọc được, trừ bước cuối (thêm cột và index cho `product_page_view`). Nếu `migrate` dừng vì deadlock hoặc quá giờ thì chạy lại là được: transaction của migration này đã được hủy trọn vẹn.
 - Thêm vai trò (`identity.roles`): **deploy code biết vai trò đó trước**, rồi mới gán cho người dùng. Instance cũ đọc phải vai trò lạ sẽ lỗi (`RoleCode.valueOf`).
 
+### Lần deploy đầu tiên có trang danh mục
+
+Thứ tự: `migrate` → storefront → `api` → `worker`. Đã thử từng cặp bản cũ và mới ngày 25/12/2026.
+
+1. **Storefront trước `api` và `worker`.** Bản mới của chúng gửi hai tag `products` và `categories`. Storefront cũ không biết hai tag này, nên từ chối cả request (`status 400`): không trang nào được làm mới hay purge.
+2. **`api` mới chạy xong thì khởi động lại từng storefront, rồi purge cả website ở Cloudflare** (theo hostname của website; chưa thử với Cloudflare thật). Trong lúc storefront mới còn đọc `api` cũ, trang danh mục trả `404`, và `404` đó được giữ tới 1 giờ, kể cả khi `api` mới đã chạy. Trang sản phẩm không bị ảnh hưởng.
+3. Instance cũ cuối cùng đã dừng thì [dựng lại mọi trang](#dựng-lại-mọi-trang-sản-phẩm).
+
+Lỡ thay `worker` trước storefront: job lỗi `status 400` tự thử lại, và xong khi storefront mới chạy. Job đã nằm ở *Failed* thì phải bấm *Requeue* ([cách làm](#làm-mới-trang-sau-khi-sửa-sản-phẩm)).
+
+Nâng thẳng từ bản **chưa có kho ảnh riêng** thì `api` phải đi trước storefront, vì storefront mới không đọc được `api` cũ đó: `migrate` → `api` → storefront → `worker`. Chuỗi này suy ra từ hai lần thử, chưa chạy nguyên chuỗi.
+
 ### Quay về bản cũ
 
-**Theo thứ tự ngược lại: storefront trước, rồi `api` và `worker`.** Database để nguyên, không chạy ngược migration.
+Database để nguyên, không chạy ngược migration. **Thứ tự tùy bản muốn về.**
 
-Khi quay về bản trước khi có kho ảnh riêng (đã thử ngày 25/12/2026):
+**Về bản ngay trước khi có trang danh mục: `worker` và `api` trước, storefront sau cùng** (đã thử ngày 25/12/2026).
+
+- Chờ hàng đợi hết `RefreshPagesJob` rồi mới thay storefront. Job do bản mới tạo có hai tag mà storefront cũ từ chối.
+- Trang danh mục và `/collections/all` trả `404` ở bản cũ. Trang sản phẩm chạy bình thường.
+- Bản cũ không ghi danh sách theo danh mục. Vì vậy khi deploy lại bản mới, sản phẩm đã chuyển danh mục trong lúc đó còn nằm ở danh mục cũ, tới khi [dựng lại mọi trang](#dựng-lại-mọi-trang-sản-phẩm). Lần deploy lại theo đúng [mục trên](#lần-deploy-đầu-tiên-có-trang-danh-mục).
+
+**Về bản trước khi có kho ảnh riêng: storefront trước, rồi `api` và `worker`** (đã thử ngày 25/12/2026, từ bản chưa có trang danh mục). Từ bản có trang danh mục, `RefreshPagesJob` lỗi `status 400` cho tới khi `api` và `worker` cũng về bản cũ, nên trang vừa sửa trong lúc đó có thể cũ tới 1 giờ (suy ra, chưa thử).
 
 - **Storefront mới không chạy được với `api` cũ:** `api` cũ không gửi danh sách cỡ ảnh, nên trang nào chưa có trong cache trả `500`. Storefront cũ thì chạy được với cả `api` mới lẫn `api` cũ, và `api` cũ đọc được trang mà bản mới đã dựng.
 - **Giỏ và danh sách đã lưu của khách bị mất ở bản cũ:** storefront cũ thấy dữ liệu của bản mới là trống, và ghi đè khi khách thêm hay bớt sản phẩm. Khách chưa đổi gì thì dữ liệu còn nguyên khi bản mới trở lại. Cùng chuyện này xảy ra lúc thay từng instance storefront, với khách lúc gặp instance mới, lúc gặp instance cũ: làm bước đó nhanh, vào giờ vắng.
 - **`worker` cũ không biết job xử lý ảnh** (`ProcessPicturesJob`), nên job này lỗi trong lúc bản cũ chạy. Không phải sửa gì: `worker` mới khởi động là tự chạy một lượt, dù lịch 5 phút còn kẹt vì job lỗi đang chờ thử lại.
 - Deploy lại bản mới thì phải [dựng lại mọi trang](#dựng-lại-mọi-trang-sản-phẩm).
+
+### Nâng image PostgreSQL
+
+Danh sách theo tên dùng collation `vi-x-icu`, và thứ tự của nó thuộc về thư viện ICU trong image. Image mới có ICU khác phiên bản thì hai index theo tên có thể sai thứ tự: danh sách theo tên thiếu hoặc lặp sản phẩm. PostgreSQL chỉ ghi một dòng `WARNING` (`collation "vi-x-icu" has version mismatch`).
+
+Sau mỗi lần đổi image, so hai phiên bản:
+
+```sql
+SELECT collversion, pg_collation_actual_version(oid) FROM pg_collation WHERE collname = 'vi-x-icu';
+```
+
+Khác nhau thì dựng lại hai index bằng `oks_migrator`, từng câu một và ngoài transaction. Website vẫn chạy trong lúc đó:
+
+```sql
+REINDEX INDEX CONCURRENTLY catalog.idx_category_products_name;
+REINDEX INDEX CONCURRENTLY catalog.idx_product_page_view_name;
+```
+
+Rồi bằng superuser, để hết cảnh báo:
+
+```sql
+ALTER COLLATION pg_catalog."vi-x-icu" REFRESH VERSION;
+```
+
+Các câu lệnh đã chạy thử trên PostgreSQL 18.7. Chưa gặp một lần đổi phiên bản ICU thật.
 
 ### Tạo role và database ở production
 
@@ -344,9 +387,16 @@ Mỗi lần sửa hoặc nhập sản phẩm, danh mục tạo job `RefreshPages
 
 **Trang nào được làm mới:** luôn có trang của sản phẩm vừa sửa. Các trang khác trong danh mục chỉ được làm mới khi khối sản phẩm liên quan của chúng phải đổi: sản phẩm được đăng, ẩn hoặc chuyển danh mục (cả danh mục cũ và mới), đổi tên, slug, thương hiệu, ảnh đầu, hoặc SKU và giá của biến thể đầu. Đổi tên hay chuyển chỗ một danh mục chỉ làm mới các trang **sản phẩm** có danh mục đó trên breadcrumb.
 
-**Trang danh sách:** trang đầu của mỗi danh mục bị ảnh hưởng (kể cả cấp cha) được gọi lại và purge, thêm `/collections/all` nếu sản phẩm được đăng, ẩn hoặc đổi thẻ. Một lần sửa hoặc một lô nhập 50 sản phẩm chỉ gọi mỗi trang này một lần, ở job cuối cùng có tag của nó. Thêm hoặc sửa một danh mục thì gọi lại và purge trang đầu của **mọi** danh mục và `/collections/all`. Trang 2 trở đi và các thứ tự khác mới ngay ở Next.js, nhưng ở Cloudflare có thể cũ tối đa 1 giờ.
+**Trang danh sách:** trang đầu của mỗi danh mục bị ảnh hưởng (kể cả cấp cha) được gọi lại và purge, thêm `/collections/all` nếu sản phẩm được đăng, ẩn hoặc đổi thẻ. Một lần sửa hoặc một lô nhập 50 sản phẩm chỉ gọi mỗi trang này một lần, ở job cuối cùng có tag của nó. Thêm hoặc sửa một danh mục thì gọi lại và purge trang đầu của **mọi** danh mục và `/collections/all`. Đổi tên, slug hay chỗ của một danh mục có sản phẩm thì sản phẩm trong đó cũng đổi, nên trang của các danh mục liên quan được gọi hai lần: trong job của danh mục và trong job của sản phẩm. Thừa nhưng vô hại. Trang 2 trở đi và các thứ tự khác mới ngay ở Next.js, nhưng ở Cloudflare có thể cũ tối đa 1 giờ.
 
-**Bao lâu thì trang đổi:** `worker` hỏi hàng đợi 5 giây một lần, nên mất 0 đến 5 giây cộng thời gian chạy job. Đo ngày 24/12/2026 ở máy dev, từ lúc `PUT` trả lời tới lúc trang có nội dung mới, 10 lần: trung vị 2,96 giây, chậm nhất 4,96 giây. Hàng đợi dài hoặc nhiều instance thì lâu hơn.
+**Bao lâu thì trang đổi:** `worker` hỏi hàng đợi 5 giây một lần, nên mất 0 đến 5 giây cộng thời gian chạy job. Đo ngày 24/12/2026 ở máy dev, từ lúc `PUT` trả lời tới lúc trang có nội dung mới, 10 lần: trung vị 2,96 giây, chậm nhất 4,96 giây. Đo ngày 25/12/2026 với trang danh mục (đổi tên, ẩn, đăng, chuyển danh mục; tính tới khi mọi trang liên quan đều đúng), 40 lần: trung vị 2,64 giây, chậm nhất 5,08 giây. Vì chờ hàng đợi đã tới 5 giây nên có lần vượt 5 giây một chút. Hàng đợi dài hoặc nhiều instance thì lâu hơn.
+
+**Đổi tên, slug hay chỗ của một danh mục lớn** dựng lại mọi sản phẩm trong nhánh trong một transaction. Khách không phải chờ. Admin lưu sản phẩm trong lúc đó thì chờ, quá 5 giây nhận `503` và phải lưu lại. Vì vậy với nhánh hàng nghìn sản phẩm, làm vào lúc không ai sửa. Đo ngày 25/12/2026 ở máy dev, chuyển một nhánh sang danh mục khác:
+
+| Sản phẩm trong nhánh | Các thao tác ghi phải chờ | Job làm mới | Mọi trang mới sau |
+|---|---|---|---|
+| 640 | 2,2 giây | 15 | 14 giây |
+| 10.000 | 8,4 giây | 206 | 168 giây |
 
 Mỗi lần sửa còn ghi vào `identity.audit_log` cả nội dung trước và sau, gồm hai bản mô tả đầy đủ. Mô tả có thể dài tới 200.000 ký tự nên bảng lớn nhanh. **Phải chốt quy tắc lưu giữ (giữ bao lâu, ai xóa) trước khi chạy thật.** `oks_app` không có quyền xóa ở bảng này, nên việc xóa phải chạy bằng `oks_migrator`.
 
@@ -366,6 +416,7 @@ Mỗi lần sửa còn ghi vào `identity.audit_log` cả nội dung trước v�
 |---|---|
 | `<địa chỉ>: no answer (...)` | Instance ngừng, hoặc `OKS_STOREFRONT_ORIGINS` còn địa chỉ của instance đã bỏ |
 | `<địa chỉ>: status 401` | `OKS_REVALIDATE_KEY` của `worker` và Next.js khác nhau |
+| `<địa chỉ>: status 400` | Storefront cũ hơn `worker`, không biết một tag. Thay storefront |
 | `<địa chỉ>: status 200`, `307`, `404` | Địa chỉ không trỏ thẳng vào Next.js |
 | `Cloudflare ... status 429` | Vượt hạn mức; job tự thử lại. Hạn mức chung của API Cloudflare là 1.200 request mỗi 5 phút, vượt thì bị chặn 5 phút |
 | `Cloudflare ... status 401`, `403` | Token sai, hết hạn hoặc thiếu quyền *Cache Purge* |
@@ -388,6 +439,8 @@ Cách làm:
 3. Xong khi log có dòng `The pages and pictures of <số> products, drafts included, are up to date`. Trang nào đổi thì tự được làm mới ở storefront và Cloudflare; trang không đổi thì để yên.
 4. Gỡ `OKS_REBUILD_PAGES`. Để lại thì mỗi lần khởi động đều chạy lại, vô hại nhưng tốn công.
 
+Với khoảng 100.000 sản phẩm, ngay sau khi mọi trang được ghi lại, danh sách `/collections/all` có thể mất hơn 50 ms tới khi autovacuum chạy xong. Trang đã cache không bị ảnh hưởng. Cửa hàng có khoảng 640 sản phẩm nên hiện chưa phải để ý.
+
 Sản phẩm không dựng được có một dòng `ERROR` kèm id; các sản phẩm khác vẫn xong, và job báo lỗi rồi tự chạy lại.
 
 **Cloudflare: chưa thử với dịch vụ thật.** Phần purge được viết theo tài liệu ([API](https://developers.cloudflare.com/api/resources/cache/methods/purge/), [hạn mức](https://developers.cloudflare.com/cache/how-to/purge-cache/), [purge theo URL](https://developers.cloudflare.com/cache/how-to/purge-cache/purge-by-single-file/), đọc ngày 24/12/2026) và chỉ được test với server giả. Khi bật lần đầu, phải kiểm:
@@ -395,7 +448,7 @@ Sản phẩm không dựng được có một dòng `ERROR` kèm id; các sản 
 - Mở một trang hai lần để có `CF-Cache-Status: HIT`, sửa sản phẩm, đợi job xong: lần mở kế tiếp phải là `MISS` với nội dung mới. Cloudflare báo thành công cả khi không xóa được gì, nên job thành công chưa đủ để kết luận.
 - Cache Rule cho HTML dùng thời hạn trong `Cache-Control` của origin, không đặt *Edge TTL* riêng. Theo tài liệu, Edge TTL của rule được dùng thay cho `s-maxage`, nên trang thiếu dữ liệu (60 giây) hay trang `404` sẽ nằm lại Cloudflare suốt thời hạn của rule.
 - Cache Rule cho HTML không được chỉ khớp method `GET`: theo tài liệu, rule như vậy không khớp với purge. Dùng `(http.request.method eq "GET" or http.request.method eq "PURGE")` hoặc không xét method.
-- Chỉ đúng URL `https://<site>/<slug>` bị purge. Bản có query string (`?utm_source=...`, `?_rsc=...` của Next.js) là mục cache khác: Cache Rule phải bỏ qua cache cho chúng, nếu không chúng cũ tới khi hết hạn.
+- Chỉ đúng URL `https://<site>/<slug>` và `https://<site>/collections/all` bị purge. Bản có query string là mục cache khác. Cache Rule phải bỏ qua cache khi query có gì khác ngoài `page` và `sort` (`?utm_source=...`, `?_rsc=...` của Next.js), nếu không chúng cũ tới khi hết hạn. Trang danh sách có `?page=` hay `?sort=` thì được cache, và chấp nhận cũ tối đa 1 giờ.
 - Cloudflare không phục vụ bản quá hạn. Theo [tài liệu](https://developers.cloudflare.com/cache/concepts/cache-control/) (đọc ngày 24/12/2026, **chưa thử**), `s-maxage` có cả nghĩa của `proxy-revalidate`: hết 1 giờ thì phải hỏi lại Next.js, `stale-while-revalidate` không có tác dụng, và `stale-if-error` tắt. Vì vậy khi mọi instance storefront ngừng, khách thấy lỗi ở những trang đã hết hạn tại Cloudflare. Kiểm bằng một trang ít người xem sau hơn 1 giờ: `CF-Cache-Status` phải là `EXPIRED`, `REVALIDATED` hoặc `MISS`, không phải `STALE` hay `UPDATING`.
 
 ## 9. Image và JVM
@@ -522,7 +575,7 @@ Hai lần đo có tải khác nhau nên không so trực tiếp được với n
 | Đã có trong cache, kể cả quá hạn 1 giờ | Trang cũ, bình thường |
 | Chưa có trong cache, hoặc vừa bị làm mới | `500` với trang lỗi có số điện thoại, không bị cache |
 
-Khởi động lại storefront lúc backend ngừng thì cache trống, và mọi trang sản phẩm trả `500`. Đợi backend chạy lại rồi mới khởi động lại storefront.
+Khởi động lại storefront lúc backend ngừng thì cache trống, và mọi trang sản phẩm, danh mục trả `500`. Đợi backend chạy lại rồi mới khởi động lại storefront.
 
 ## 13. Ảnh sản phẩm
 

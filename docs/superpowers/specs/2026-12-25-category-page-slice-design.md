@@ -3,7 +3,7 @@
 | Mục | Nội dung |
 |---|---|
 | Ngày | 25/12/2026 |
-| Trạng thái | Nháp. Làm theo mặc định ở mục 10, chờ chủ dự án xem lại |
+| Trạng thái | Đã làm và nghiệm thu ở máy dev ngày 25/12/2026, theo mặc định ở mục 10; chờ chủ dự án xem lại. Tiêu chí 4 chưa đạt trọn: 39 trên 40 lần trong 5 giây, chậm nhất 5,08 giây |
 | Thuộc | [Overview.md](../../../Overview.md) mục 10, giai đoạn 1, bước 2 và 3 |
 | Liên quan | [technical-design.md](../../technical-design.md) mục 6–8, 11; [lát cắt trang sản phẩm](2026-12-24-product-detail-slice-design.md); [baseline](../../baseline/README.md) |
 | Kế hoạch | [2026-12-25-category-page-slice.md](../plans/2026-12-25-category-page-slice.md) |
@@ -109,7 +109,7 @@ Theo `CatalogPage` của prototype, khác ở các điểm sau:
 
 | Prototype | Bản mới |
 |---|---|
-| Cả trang là client component | Server Component; chỉ ô sắp xếp, nút thêm và nút lưu chạy ở trình duyệt |
+| Cả trang là client component | Server Component; chỉ ô sắp xếp, nút thêm, nút lưu và `ListStatus` (báo số trang và thứ tự mới cho trình đọc màn hình) chạy ở trình duyệt |
 | Phân trang bằng nút | Link thật, có `aria-current` |
 | Bộ lọc danh mục dạng radio | Link tới danh mục con, kèm số sản phẩm; danh mục không có con thì hiện các danh mục cùng cấp, không kèm số |
 | Bộ lọc thương hiệu, nút "Xóa bộ lọc" | Bỏ (mục 2) |
@@ -153,3 +153,6 @@ Như lát cắt trang sản phẩm, mục 9. Danh sách sản phẩm lỗi thì 
 2. **Thứ tự mặc định là mới nhất trước.** Nếu muốn đúng thứ tự trên Sapo thì cần file export có thứ tự đó.
 3. **24 sản phẩm mỗi trang**, không cho khách chọn.
 4. **Trang vượt quá số trang trả 404**, thay cho trang trống trả 200 của Sapo.
+5. **Ba màu chữ xám giữ như prototype**, dù độ tương phản trên nền trắng dưới mức 4,5:1 của WCAG AA: số cạnh danh mục 3,0; dòng "Trang n / m" 3,65; dòng "Hiển thị" 4,36. Muốn đạt thì chỉ đổi ba giá trị màu.
+6. **Sản phẩm có `?page=` hay `?sort=` được render mỗi lượt và không giữ lại**, để không ai làm đầy cache bằng các bản giống nhau. Các lượt này không gọi backend.
+7. **Sửa sản phẩm có thể lâu hơn 5 giây một chút mới hiện ra** (tiêu chí 4). `worker` hỏi hàng đợi 5 giây một lần, là mức thấp nhất JobRunr cho phép. Muốn chắc chắn dưới 5 giây thì phải thêm cách báo cho `worker` ngay khi có job.

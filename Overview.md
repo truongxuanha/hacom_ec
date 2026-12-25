@@ -345,7 +345,7 @@ Thứ tự: **dữ liệu và backend trước, storefront trước admin**. Sto
 | 4. Admin | 7–10 | Theo thứ tự: đăng nhập/phân quyền + hộp thư RFQ (bắt buộc trước go-live) → sản phẩm, danh mục, ảnh → bài viết, trang tĩnh, banner, trang chủ → import/export, audit log |
 | 5. QA, kiểm thử tải và go-live | 4–8 | Import phần chênh lệch cuối, đối soát, UAT, backup/restore, rollback, chuyển DNS |
 
-**Trạng thái (24/12/2026):**
+**Trạng thái (25/12/2026):**
 
 - **Bước 0:** đã kiểm kê URL công khai của site Sapo ([docs/baseline](docs/baseline/README.md)). Còn thiếu export dữ liệu Sapo và export GA/Search Console.
 - **Bước 1, đã xong ở máy dev:** nền móng backend, và lát cắt trang sản phẩm đi qua mọi tầng: schema → nhập từ file → API → trang Next.js → sửa qua API admin → trang tự đổi. Đo 10 lần sửa: trung vị 2,96 giây, chậm nhất 4,96 giây.
@@ -354,7 +354,8 @@ Thứ tự: **dữ liệu và backend trước, storefront trước admin**. Sto
   - Purge Cloudflare mới thử với server giả.
   - Chưa có Compose production, Nginx và monitoring.
 - **Ảnh ở kho riêng, đã xong ở máy dev:** ảnh sản phẩm được chép về, tạo các cỡ và dùng trên trang. LCP của bốn trang đã đo giảm từ 1,97–3,53 s xuống 1,50–1,73 s (mục tiêu 2,0 s). Chưa chạy với R2 thật.
-- **Chưa có:** gửi yêu cầu báo giá (giỏ chỉ lưu trên trình duyệt), trang danh mục, tìm kiếm, bài viết, trang chủ, giao diện admin.
+- **Trang danh mục (bước 2 và 3), đã xong ở máy dev:** mọi danh mục và trang tất cả sản phẩm, có phân trang, sắp xếp và title, description lấy từ Sapo. Sửa sản phẩm thì các trang này tự đổi: đo 40 lần, trung vị 2,64 giây, chậm nhất 5,08 giây (mục tiêu 5 giây). LCP 0,91–1,43 s. Bộ lọc thương hiệu chưa làm, vì gần như sản phẩm nào cũng chưa có thương hiệu.
+- **Chưa có:** gửi yêu cầu báo giá (giỏ chỉ lưu trên trình duyệt), bộ lọc, tìm kiếm, bài viết, trang chủ, giao diện admin.
 - **Trước khi hủy Sapo:** phần chuyển ảnh sang kho của mình đã có, còn phải bật R2 và chạy nó với dữ liệu thật ([runbook, mục 13](docs/runbook.md#13-ảnh-sản-phẩm)).
 
 **Tổng giai đoạn 1: khoảng 7–11 tuần** cho một lập trình viên. So với ước lượng trước, phần hiệu năng/scale (Meilisearch, cache ở edge, monitoring, kiểm thử tải) thêm khoảng 1–2 tuần, còn AI Content Studio chuyển sang giai đoạn 2. Một số việc có thể song song nếu có thêm nhân sự.

@@ -84,7 +84,7 @@ pnpm check:lighthouse
 - Thử với giới hạn khác: `check:bundle 100`, `check:lighthouse --lcp 1.5 --cls 0.01`.
 - Trang đo có đủ mọi phần, đã nằm trong cache, dùng API giả. Ảnh là file AVIF thật trong `scripts/pictures/`, có các cỡ như ảnh đã xử lý. Điện thoại lấy bản 20 KB cho ảnh chính, nặng hơn ảnh chính của mọi sản phẩm trong dữ liệu mẫu (trung vị 6 KB, nặng nhất 19 KB). Ảnh nào không tải được thì lệnh báo lỗi, vì số đo khi đó không đúng. Dung lượng ảnh quyết định phần lớn LCP.
 - **Check nên bắt buộc trên GitHub:** `storefront-check` và `storefront-browser` (có `check:bundle`). Workflow chỉ chạy khi PR sửa các đường dẫn khai trong file đó; PR khác sẽ chờ mãi một check bắt buộc không chạy, nên phải xử lý bộ lọc `paths` trước khi bật.
-- **Chưa đặt `storefront-lighthouse` làm check bắt buộc** cho tới khi có 10 đến 20 lượt chạy trên GitHub để biết số dao động bao nhiêu. Job này vẫn báo đỏ khi vượt giới hạn. Số đo trong CI không phải số của mọi trang. Ở máy dev 12 nhân ngày 25/12/2026, LCP trung vị 5 lượt của bốn trang thật là 1,50, 1,58, 1,73 và 1,73 s (ảnh từ kho riêng, cùng máy); trung vị của trang trong CI là 1,58 s.
+- **Chưa đặt `storefront-lighthouse` làm check bắt buộc** cho tới khi có 10 đến 20 lượt chạy trên GitHub để biết số dao động bao nhiêu. Job này vẫn báo đỏ khi vượt giới hạn. Số đo trong CI không phải số của mọi trang. Ở máy dev 12 nhân ngày 25/12/2026, LCP trung vị 5 lượt của bốn trang thật là 1,50, 1,58, 1,73 và 1,73 s (ảnh từ kho riêng, cùng máy); trung vị của trang trong CI là 1,58 s. Trang danh mục và trang 2 của nó là 0,91 s, `/collections/all` 1,43 s; CI chưa đo các trang này.
 - Không chấm điểm SEO của Lighthouse, vì bản build này có `noindex`.
 
 ## Biến môi trường
