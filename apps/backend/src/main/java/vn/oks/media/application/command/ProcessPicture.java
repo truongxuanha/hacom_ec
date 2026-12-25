@@ -31,7 +31,6 @@ import vn.oks.shared.runtime.WorkerRole;
 class ProcessPicture {
 
     private static final long MAX_PIXELS = 50_000_000;
-    private static final int WIDEST_AVIF = 1280;
     private static final int WIDEST_JPEG = 1200;
 
     private final PictureSource source;
@@ -94,7 +93,7 @@ class ProcessPicture {
         store.storeOriginal(hash, original.content(), original.mediaType());
         Rendered jpeg = publish(hash, WIDEST_JPEG, Format.JPEG);
         // Its size is the one of the picture: the header does not say which way up the picture is.
-        Rendered widest = publish(hash, WIDEST_AVIF, Format.AVIF);
+        Rendered widest = publish(hash, PictureWidths.WIDEST, Format.AVIF);
         List<Integer> widths = new ArrayList<>();
         for (int width : PictureWidths.of(widest.width())) {
             widths.add(

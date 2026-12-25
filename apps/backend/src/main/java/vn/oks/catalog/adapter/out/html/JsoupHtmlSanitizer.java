@@ -55,7 +55,8 @@ class JsoupHtmlSanitizer implements HtmlSanitizer {
     /** 1 to 1000, which is also where browsers stop counting the columns of a cell. */
     private static final Pattern SPAN = Pattern.compile("[1-9][0-9]{0,2}|1000");
 
-    private static final Pattern PIXELS = Pattern.compile("[1-9][0-9]{0,4}");
+    /** What a width or height may be in the HTML that is stored. */
+    static final Pattern PIXELS = Pattern.compile("[1-9][0-9]{0,4}");
 
     private static final Pattern TEMPLATE_TAG = Pattern.compile("(?i)<(/?)template");
 

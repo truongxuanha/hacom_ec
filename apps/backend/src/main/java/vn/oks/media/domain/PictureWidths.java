@@ -6,8 +6,10 @@ import java.util.stream.IntStream;
 /** The widths a picture is kept in. */
 public final class PictureWidths {
 
-    private static final int[] STEPS = {160, 320, 480, 640, 960, 1280};
-    private static final int WIDEST = STEPS[STEPS.length - 1];
+    /** No file is wider, however wide the original is. */
+    public static final int WIDEST = 1280;
+
+    private static final int[] STEPS = {160, 320, 480, 640, 960, WIDEST};
 
     private PictureWidths() {}
 

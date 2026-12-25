@@ -5,7 +5,6 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
@@ -22,8 +21,6 @@ import vn.oks.media.Picture;
  */
 @Component
 class JsoupDescriptionPictures implements DescriptionPictures {
-
-    private static final Pattern PIXELS = Pattern.compile("[1-9][0-9]{0,4}");
 
     @Override
     public Set<String> addressesIn(@Nullable String html) {
@@ -77,7 +74,7 @@ class JsoupDescriptionPictures implements DescriptionPictures {
                                 .collect(Collectors.joining(", ")));
         // An editor may have made it smaller or larger than it is. The height follows from the proportions of the file.
         String wanted = image.attr("width");
-        int width = PIXELS.matcher(wanted).matches() ? Integer.parseInt(wanted) : picture.width();
+        int width = JsoupHtmlSanitizer.PIXELS.matcher(wanted).matches() ? Integer.parseInt(wanted) : picture.width();
         long height = Math.max(1, Math.round((double) picture.height() * width / picture.width()));
         shown.appendChild(image.clone()
                 .attr("src", picture.fallbackUrl())
