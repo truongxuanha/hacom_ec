@@ -46,8 +46,8 @@ async function read<T>(path: string, tags: CacheTag[]): Promise<T | null> {
 }
 
 /**
- * Asks the backend. The time limit is in lib/backend-fetch.ts, below the cache of Next.js. Each reader below is wrapped
- * in `cache`: the metadata and the page of one render share the answer.
+ * Asks the backend. The time limit is in lib/backend-fetch.ts, below the cache of Next.js. The readers below that both the
+ * metadata and the page use are wrapped in `cache`: the two share the answer in one render.
  *
  * @returns null when the backend answers 404
  */
@@ -89,7 +89,7 @@ const readRelated = cache((slug: string, id: string, categoryId: string) =>
 
 /**
  * Up to 5 products of the same primary category. Throws like the others: a page that does without them calls
- * `refreshSoon`.
+ * `refreshSoon`. The same goes for `getTopCategories` and `getSiblings`.
  */
 export async function getRelatedProducts(
   product: Pick<Product, "id" | "slug" | "primaryCategoryId">,
@@ -144,11 +144,24 @@ export async function getSiblings({ breadcrumb, children }: Category): Promise<C
 /**
  * Lets the page that is being rendered live for a minute instead of an hour, because something is missing from it.
  * Next.js gives a page the shortest lifetime among all that was read for it, so this reads something short-lived.
+ *
+ * @param tag one that the page has anyway
  */
-export async function refreshSoon(product: Pick<Product, "id">): Promise<void> {
-  const readNothing = unstable_cache(async () => null, ["incomplete-page", product.id], {
+export async function refreshSoon(tag: CacheTag): Promise<void> {
+  const readNothing = unstable_cache(async () => null, ["incomplete-page", tag], {
     revalidate: MINUTE,
-    tags: [productTag(product.id)],
+    tags: [tag],
   });
   await readNothing();
+}
+
+/** The links to other categories, or none when they fail: the page is worth showing without them, but not for an hour. */
+export async function linksOrNone(links: Promise<CategoryLink[]>, tag: CacheTag): Promise<CategoryLink[]> {
+  try {
+    return await links;
+  } catch (error) {
+    console.error(`No category links for a page with the tag ${tag}:`, error);
+    await refreshSoon(tag);
+    return [];
+  }
 }

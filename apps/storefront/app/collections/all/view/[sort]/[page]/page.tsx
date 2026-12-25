@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { CategoryView } from "@/components/category/CategoryView";
-import { getProducts, getTopCategories } from "@/lib/api";
+import { getProducts, getTopCategories, linksOrNone } from "@/lib/api";
 import { env } from "@/lib/env";
 import { parseListing } from "@/lib/listing";
 import { categoryMetadata, categoryStructuredData } from "@/lib/seo";
@@ -24,7 +24,10 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 }
 
 export default async function AllProductsPage({ params }: Props) {
-  const [{ list, sort }, categories] = await Promise.all([listAt(params), getTopCategories()]);
+  const [{ list, sort }, categories] = await Promise.all([
+    listAt(params),
+    linksOrNone(getTopCategories(), "products"),
+  ]);
   return (
     <>
       <script

@@ -20,7 +20,7 @@ beforeAll(async () => {
     SITE_URL: "http://localhost:3000",
     SITE_ENV: "staging",
   };
-  await build(settings);
+  await build(settings, { incompletePage: 1 });
   // Also /collections/all, which has no parameter: the build has no backend to ask.
   expect(api.takeRequests()).toEqual([]);
   site = await start(settings);
@@ -194,6 +194,48 @@ describe.each([
     expect(paths()).toEqual([]);
   });
 
+  it("does without the categories next to it when they fail, for a short time", async () => {
+    api.addCategory("nhom-khac", { id: id(999_100), name: "Nhóm khác" });
+    await revalidate("categories");
+    api.failingPaths.add("/api/v1/categories");
+    const incomplete = await get(`${at()}?page=2`);
+    expect(incomplete.status).toBe(200);
+    expect(ends(incomplete.names)).toEqual(SECOND);
+    expect(incomplete.html).not.toContain("Nhóm khác");
+    expect(incomplete.control).toMatch(/s-maxage=1,/);
+
+    api.failingPaths.clear();
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    // Gets the old page and starts the refresh.
+    await get(`${at()}?page=2`);
+    await expect.poll(async () => (await get(`${at()}?page=2`)).html).toContain("Nhóm khác");
+    expect((await get(`${at()}?page=2`)).control).toMatch(/s-maxage=3600/);
+  });
+
+  it("answers HEAD like GET", async () => {
+    for (const [query, status] of [["?page=2", 200], ["?page=4", 404]] as const) {
+      await get(`${at()}${query}`);
+      api.takeRequests();
+      const head = await fetch(`${site.origin}${at()}${query}`, { method: "HEAD" });
+      expect([head.status, head.headers.get("x-nextjs-cache"), await head.text()]).toEqual([status, "HIT", ""]);
+      expect(paths()).toEqual([]);
+    }
+  });
+
+  it.each([
+    ["a prefetch", { RSC: "1", "Next-Router-Prefetch": "1" }],
+    ["a prefetch of one segment", { RSC: "1", "Next-Router-Prefetch": "1", "Next-Router-Segment-Prefetch": "/_tree" }],
+  ])("answers %s for the page that the address names", async (_name, headers) => {
+    await get(at());
+    await get(`${at()}?page=2`);
+    api.takeRequests();
+    const response = await fetch(`${site.origin}${at()}?page=2&_rsc=abc`, { headers });
+    expect([response.status, response.headers.get("Content-Type")]).toEqual([200, "text/x-component"]);
+    expect(response.headers.get("x-nextjs-rewritten-path")).toBe(`${at()}/view/newest/2`);
+    expect(await response.text()).not.toContain(name(50));
+    expect(paths()).toEqual([]);
+  });
+
   it("answers the router of the browser from the cache as well", async () => {
     const headers = { RSC: "1" };
     const ask = () => fetch(`${site.origin}${at()}?page=2&_rsc=abc`, { headers });
@@ -288,7 +330,35 @@ function numberNextTo(html: string, category: string): string | null {
   return /^<small[^>]*>(\d+)</.exec(content)?.[1] ?? null;
 }
 
+describe("a slug with encoded letters", () => {
+  it("leads to the same page as without, with and without a query", async () => {
+    const encoded = slug.replace("a", "%61");
+    for (const [query, products] of [["", FIRST], ["?page=2", SECOND]] as const) {
+      const page = await get(`/${encoded}${query}`);
+      expect([page.status, ends(page.names)]).toEqual([200, products]);
+      expect(page.canonical).toBe(`http://localhost:3000/${slug}${query}`);
+      expect((await get(`/${slug}${query}`)).cache).toBe("HIT");
+    }
+  });
+});
+
+it.each(["/icon.png", "/assets/logo.jpg", "/favicon.ico", "/products", "/search", "/Van", "/v%2Fan", "/%25", "/%C4%91", "/%E0%A4%A", "/"])(
+  "a page number does not change the answer of %s",
+  async (path) => {
+    const [plain, numbered] = [await get(path), await get(`${path}?page=2`)];
+    expect([numbered.status, numbered.html.length > 0]).toEqual([plain.status, plain.html.length > 0]);
+    expect(paths()).toEqual([]);
+  },
+);
+
 describe("a product", () => {
+  it("leads from a former slug to the current one, with the parameters", async () => {
+    const product = `${slug}-p1`;
+    api.routes.set(`${product}-cu`, { type: "PRODUCT", id: api.products.get(product)!.id, slug: product, moved: true });
+    const moved = await get(`/${product}-cu?page=2&sort=name-asc`);
+    expect([moved.status, moved.location]).toEqual([308, `/${product}?sort=name-asc&page=2`]);
+  });
+
   it("is the same with a page number or an order, of which no copy is kept", async () => {
     const product = `${slug}-p1`;
     const clean = await get(`/${product}`);

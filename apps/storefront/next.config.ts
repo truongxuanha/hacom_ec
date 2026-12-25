@@ -23,7 +23,8 @@ const config: NextConfig = {
       // goes by what the visitor asked for, not by what a rule made of it.
       beforeFiles: ["/:slug", all].map((path) => ({ source: `${path}/view/:rest*`, destination: "/not/a/page" })),
       afterFiles: [
-        ...listingRewrites("/:slug([a-z0-9][a-z0-9-]*)", "/:slug"),
+        // Any path of one part: the pattern sees "%61" where the page sees "a". Files and other routes come first.
+        ...listingRewrites("/:slug", "/:slug"),
         ...listingRewrites(all, all),
         // It has no page of its own: without a parameter, the build would render it, and has no backend to ask.
         { source: all, destination: `${all}/view/${FIRST_PAGE.sort}/${FIRST_PAGE.page}` },

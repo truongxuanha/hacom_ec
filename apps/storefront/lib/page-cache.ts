@@ -142,10 +142,17 @@ function begin(key: string, replaces: readonly string[], url?: string): void {
   state.work.set(key, { began: time, replaces, isRunning: false, url, readers: 1, ended, end });
 }
 
-/** Finds the refresh that a request for data belongs to: every tag of the data is on the page it replaces. */
-function markRunning(tags: readonly string[]): void {
+/**
+ * Finds the refresh that a request for data belongs to. The tags of the data do not tell: pages share them. But Next.js
+ * gives each page tags of its own, one of them with its path, and names them with every request made while it renders
+ * the page. The old page has them all only when it is the same one.
+ */
+function markRunning(tagsOfPage: readonly string[]): void {
+  if (tagsOfPage.length === 0) return;
   for (const work of state.work.values()) {
-    if (work.replaces.length > 0 && !work.isRunning) work.isRunning = tags.every((tag) => work.replaces.includes(tag));
+    if (work.replaces.length > 0 && !work.isRunning) {
+      work.isRunning = tagsOfPage.every((tag) => work.replaces.includes(tag));
+    }
   }
 }
 
@@ -171,7 +178,7 @@ export default class PageCache implements CacheHandler {
     const lifetime = entry?.value?.kind === "FETCH" ? entry.value.revalidate : entry?.cacheControl?.revalidate;
     const isOld = entry !== undefined && typeof lifetime === "number" && entry.lastModified + lifetime * 1000 < now();
     if (isAnswer) {
-      markRunning(context.tags ?? []);
+      markRunning(context.softTags ?? []);
       // Two pages may read one address at a time. The earlier start is the safe one for both.
       const present = state.work.get(key);
       if (!entry || isOld) {
@@ -221,6 +228,9 @@ export default class PageCache implements CacheHandler {
 /**
  * A product with a page number in its address looks as it does without. Kept, there could be thousands of copies of
  * each, which would push out other pages. They are made anew each time, from the answers that are kept.
+ *
+ * What has no product is kept once for each page number and order that somebody asks for: lists, but also the redirect
+ * of a former slug, and "not found" for an unknown slug or beyond the last page. These would ask the backend each time.
  */
 function isCopyOfProduct(key: string, tags: readonly string[]): boolean {
   return key.includes("/view/") && tags.some((tag) => tag.startsWith("product:"));

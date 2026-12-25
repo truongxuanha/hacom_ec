@@ -172,6 +172,32 @@ it("a prefetch of an expired page, which refreshes nothing, does not hold up its
   expect(await see()).toMatchObject({ status: 200, name: "New name" });
 });
 
+describe("a prefetch of an expired list", () => {
+  const prefetch = { RSC: "1", "Next-Router-Prefetch": "1" };
+  const van = "0197f3a0-0000-7abc-8def-000000000801";
+
+  beforeEach(() => {
+    api.categories.clear();
+    api.addCategory(`${slug}-van`, { id: van, name: "Van" });
+    api.addCategory(`${slug}-khac`, { id: "0197f3a0-0000-7abc-8def-000000000802", name: "Khác" });
+    for (let n = 1; n <= 50; n++) {
+      api.add(`${slug}-${n}`, { id: `0197f3a0-0000-7abc-8def-${String(5000 + n)}00000000`, name: `P${n}`, categoryId: van });
+    }
+  });
+
+  // Both share tags with the old page: `categories` with every list, `slug:` and more with the pages of the same one.
+  it.each(["-khac", "-van?page=3"])("does not hold up its tag while %s is rendered", async (other) => {
+    const visit = (path: string, headers = {}) => fetch(`${site.origin}/${slug}${path}`, { headers }).then((r) => r.text());
+    await visit("-van");
+    await sleep(LIFETIME * 1000 + 100);
+    await visit("-van", prefetch);
+    await visit(other);
+    const sent = await revalidate(`category:${van}`);
+    expect(sent.status).toBe(204);
+    expect(sent.ms).toBeLessThan(1000);
+  });
+});
+
 describe("a change while a page is being rendered", () => {
   it("is in the page of the visitor who waits, when its answer was still on the way", async () => {
     const release = api.hold(`/api/v1/products/${slug}`);

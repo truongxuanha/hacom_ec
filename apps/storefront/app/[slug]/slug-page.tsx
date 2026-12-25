@@ -9,6 +9,7 @@ import {
   getProduct,
   getRelatedProducts,
   getSiblings,
+  linksOrNone,
   refreshSoon,
   type Category,
   type Product,
@@ -18,6 +19,7 @@ import {
 import { env } from "@/lib/env";
 import { listingHref, type Listing } from "@/lib/listing";
 import { categoryMetadata, categoryStructuredData, productMetadata, structuredData } from "@/lib/seo";
+import { categoryTag, productTag } from "@/lib/tags";
 
 /*
  * What a slug leads to: a product or a category. Two routes show it: page.tsx without parameters, and
@@ -47,13 +49,14 @@ export async function SlugPage(address: Address) {
       </>
     );
   }
+  const siblings = await linksOrNone(getSiblings(category), categoryTag(category.id));
   return (
     <>
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: categoryStructuredData(category, siteUrl) }}
       />
-      <CategoryView category={category} siblings={await getSiblings(category)} list={list} sort={listing.sort} />
+      <CategoryView category={category} siblings={siblings} list={list} sort={listing.sort} />
     </>
   );
 }
@@ -84,7 +87,7 @@ async function relatedOrNone(product: Product): Promise<ProductCard[]> {
     return await getRelatedProducts(product);
   } catch (error) {
     console.error(`No related products for ${product.slug}:`, error);
-    await refreshSoon(product);
+    await refreshSoon(productTag(product.id));
     return [];
   }
 }

@@ -19,8 +19,16 @@ const open = (maxMemoryCacheSize = 1e6): PageCache =>
   new cacheModule.default({ maxMemoryCacheSize, _requestHeaders: {}, revalidatedTags: [] });
 
 const PAGE = { kind: "APP_PAGE", isFallback: false } as Parameters<PageCache["get"]>[1];
-const ANSWER = (tags: string[], fetchUrl = "") =>
-  ({ kind: "FETCH", tags, fetchUrl }) as Parameters<PageCache["get"]>[1];
+const ANSWER = (tags: string[], fetchUrl = "", softTags: string[] = []) =>
+  ({ kind: "FETCH", tags, fetchUrl, softTags }) as Parameters<PageCache["get"]>[1];
+
+/** The tags that Next.js gives to a page itself, and to every request for data while it renders the page. */
+const ownTags = (path: string) => [
+  "_N_T_/layout",
+  "_N_T_/[slug]/layout",
+  ...(path.includes("/view/") ? ["_N_T_/[slug]/view/[sort]/[page]/page"] : ["_N_T_/[slug]/page"]),
+  `_N_T_${path}`,
+];
 
 function store(cache: PageCache, key: string, html: string, tags = "slug:a", revalidate = 3600) {
   const page = { kind: "APP_PAGE", html, headers: { "x-next-cache-tags": tags }, status: 200 };
@@ -140,19 +148,19 @@ describe("an answer that is never stored", () => {
 });
 
 /** A page past its lifetime that is asked for: Next.js refreshes it, unless it was a prefetch. */
-async function askForOldPage() {
-  await open().get("/a", PAGE);
-  await store(open(), "/a", "old", "slug:a,product:a", 10);
+async function askForOldPage(path = "/a", tags = "slug:a,product:a") {
+  await open().get(path, PAGE);
+  await store(open(), path, "old", [...ownTags(path), tags].join(), 10);
   vi.advanceTimersByTime(11_000);
-  expect(htmlOf(await open().get("/a", PAGE))).toBe("old");
+  expect(htmlOf(await open().get(path, PAGE))).toBe("old");
 }
 
-/** What a refresh does first. */
-const askForData = (...tags: string[]) => open().get("answer", ANSWER(tags));
+/** What the rendering of the page does first. */
+const askForData = (path: string, ...tags: string[]) => open().get("answer", ANSWER(tags, "", ownTags(path)));
 
 it("waits until a refresh of an affected page has ended, and does not take the old page back", async () => {
   await askForOldPage();
-  await askForData("slug:a");
+  await askForData("/a", "slug:a");
   let done: boolean | undefined;
   const expired = cacheModule.expireTags(["slug:a"]).then((result) => (done = result));
   await vi.advanceTimersByTimeAsync(5000);
@@ -167,7 +175,7 @@ it("waits until a refresh of an affected page has ended, and does not take the o
 
 it("waits for 8 seconds at most, and says so", async () => {
   await askForOldPage();
-  await askForData("slug:a");
+  await askForData("/a", "slug:a");
   const expired = cacheModule.expireTags(["slug:a"]);
   await vi.advanceTimersByTimeAsync(8001);
   expect(await expired).toBe(false);
@@ -177,21 +185,47 @@ it("waits for a refresh that begins to ask for data only now", async () => {
   await askForOldPage();
   const expired = cacheModule.expireTags(["slug:a"]);
   await vi.advanceTimersByTimeAsync(10);
-  await askForData("slug:a");
+  await askForData("/a", "slug:a");
   await vi.advanceTimersByTimeAsync(9000);
   expect(await expired).toBe(false);
 });
 
-it.each([
-  ["the refresh of another page", ["slug:a"], "slug:b", 1],
-  ["a prefetch, which asks for no data", [], "slug:a", 251],
-  ["a prefetch while another page of the category is refreshed", ["product:b", "product:a"], "slug:a", 251],
-])("does not wait for %s", async (_, data, tag, ms) => {
+it("waits for a refresh whose first request has a tag that the old page has not", async () => {
   await askForOldPage();
-  if (data.length > 0) await askForData(...data);
+  await askForData("/a", "product:new");
+  const expired = cacheModule.expireTags(["slug:a"]);
+  await vi.advanceTimersByTimeAsync(8001);
+  expect(await expired).toBe(false);
+});
+
+it.each([
+  ["the refresh of another page", "/a", ["slug:a"], "slug:b", 1],
+  ["a prefetch, which asks for no data", "/a", [], "slug:a", 251],
+  ["a prefetch while a page with a tag in common is rendered", "/b", ["product:a"], "slug:a", 251],
+  ["a prefetch while another page of the same slug is rendered", "/a/view/newest/2", ["slug:a"], "slug:a", 251],
+])("does not wait for %s", async (_, rendered, data, tag, ms) => {
+  await askForOldPage();
+  if (data.length > 0) await askForData(rendered, ...data);
   const expired = cacheModule.expireTags([tag]);
   await vi.advanceTimersByTimeAsync(ms);
   expect(await expired).toBe(true);
+});
+
+it("waits only for the lists that are refreshed, whatever tags they share with others", async () => {
+  await askForOldPage("/van", "slug:van,category:van,categories");
+  await askForOldPage("/van/view/newest/3", "slug:van,category:van,categories");
+  await askForData("/khac", "categories");
+  await askForData("/van/view/newest/2", "slug:van");
+  await askForData("/van/view/newest/2", "category:van", "categories");
+  const prefetched = cacheModule.expireTags(["category:van"]);
+  await vi.advanceTimersByTimeAsync(251);
+  expect(await prefetched).toBe(true);
+
+  await askForOldPage("/van/view/newest/3", "slug:van,category:van,categories");
+  await askForData("/van/view/newest/3", "slug:van");
+  const refreshed = cacheModule.expireTags(["category:van"]);
+  await vi.advanceTimersByTimeAsync(8001);
+  expect(await refreshed).toBe(false);
 });
 
 it("drops the least recently used page when it is full", async () => {

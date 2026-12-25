@@ -164,6 +164,7 @@ Trang đọc `searchParams` thì Next.js không cache. Vì vậy `rewrites` tron
 - Gọi thẳng đường dẫn nội bộ thì nhận 404, để mỗi trang chỉ có một địa chỉ.
 - `/collections/all` không có `page.tsx` riêng: route không tham số được render lúc build, khi chưa có backend.
 - Sản phẩm có `?page=` hay `?sort=` hiện như bình thường. `lib/page-cache.ts` không giữ các bản này, nên mỗi lượt xem render lại (không gọi backend); nếu giữ thì ai cũng có thể làm đầy cache bằng hàng nghìn bản giống nhau.
+- Những thứ khác được giữ một bản cho mỗi số trang và thứ tự có người gọi: trang danh sách, chuyển hướng của slug cũ, 404 của slug lạ và của số trang vượt quá. Không giữ thì mỗi lượt gọi lại tới backend. Cache đầy thì trang lâu không dùng bị bỏ trước.
 - Component cần biết địa chỉ đang xem ở server thì nhận qua props: ở đó `usePathname` có thể là đường dẫn nội bộ.
 
 ## Cache
@@ -172,6 +173,7 @@ Cache nằm trong bộ nhớ (tối đa 256 MB mỗi instance), không ghi ra đ
 
 - **Quá 1 giờ:** khách nhận trang cũ ngay, Next.js làm mới ở phía sau. Backend lỗi hoặc treo quá 5 giây thì giữ trang cũ.
 - **Không lấy được sản phẩm liên quan:** trang vẫn hiện, thiếu khối đó, và chỉ được giữ 1 phút thay vì 1 giờ.
+- **Không lấy được các link danh mục** (cùng cấp, hay cấp một ở `/collections/all`): cũng như vậy, trang hiện thiếu các link đó và chỉ được giữ 1 phút. Lỗi được ghi vào log.
 - **Không lấy được danh sách sản phẩm:** cả trang danh mục lỗi 500 và không được giữ.
 - **Tag của danh sách:** trang danh mục có `category:{id}` và `categories`; `/collections/all` có `products` và `categories`. Số sản phẩm chỉ hiện ở nơi tag của trang giữ cho nó đúng: danh mục con, và danh mục cấp một ở `/collections/all`.
 - **Khi tag hết hạn** (`POST /internal/revalidate`): trang và câu trả lời có tag đó bị bỏ, kể cả khi chúng được đọc trước thay đổi mà lưu sau. Request đang chờ backend có tag đó được gửi lại, vẫn trong 5 giây ban đầu. Nếu trang liên quan đang được làm mới, câu trả lời `204` chờ việc đó xong, tối đa 8 giây; quá thì trả `503` để worker gửi lại.
