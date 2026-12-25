@@ -9,7 +9,7 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA media GRANT USAGE, SELECT ON SEQUENCES TO ${a
 CREATE TABLE media.assets (
     -- SHA-256 of the original file; part of the public addresses
     hash           text        NOT NULL,
-    -- Of the original, in pixels, the right way up
+    -- Of the widest AVIF file, in pixels, the right way up: that of the original only up to a width of 1280
     width          integer     NOT NULL,
     height         integer     NOT NULL,
     -- The AVIF files there are, narrowest first
