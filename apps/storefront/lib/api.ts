@@ -5,6 +5,7 @@ import { cache } from "react";
 import type { components } from "@oks/api-client";
 import type { BackendRequestInit } from "./backend-fetch";
 import { env } from "./env";
+import { listingHref, type Listing } from "./listing";
 import { isSlug } from "./slug";
 import { categoryTag, productTag, slugTag, type CacheTag } from "./tags";
 
@@ -12,8 +13,12 @@ type Schemas = components["schemas"];
 
 export type Product = Schemas["ProductResponse"];
 export type ProductCard = Schemas["ProductCardResponse"];
-/** What a slug leads to. Only types that have a page: the others are not found. */
-export type Route = Schemas["RouteResponse"] & { type: "PRODUCT" };
+export type Category = Schemas["CategoryResponse"];
+export type ProductList = Schemas["ProductListResponse"];
+/** A category in the list next to the products. The number is missing where nothing would keep it right. */
+export type CategoryLink = Omit<Schemas["CategoryLinkResponse"], "productCount"> & { productCount?: number };
+/** What a slug leads to. */
+export type Route = Schemas["RouteResponse"];
 
 const HOUR = 3600;
 const MINUTE = 60;
@@ -66,11 +71,8 @@ async function ask<T>(path: string, tags: CacheTag[]): Promise<T | null> {
  */
 export const findRoute = cache(async (slug: string): Promise<Route | null> => {
   if (!isSlug(slug)) return null;
-  const route = await read<Schemas["RouteResponse"]>(`/api/v1/routes/${slug}`, [slugTag(slug)]);
-  return route !== null && isProduct(route) ? route : null;
+  return read<Route>(`/api/v1/routes/${slug}`, [slugTag(slug)]);
 });
-
-const isProduct = (route: Schemas["RouteResponse"]): route is Route => route.type === "PRODUCT";
 
 const readProduct = cache((slug: string, id: string) =>
   read<Product>(`/api/v1/products/${slug}`, [productTag(id)]),
@@ -94,6 +96,49 @@ export async function getRelatedProducts(
 ): Promise<ProductCard[]> {
   if (product.primaryCategoryId === null) return [];
   return (await readRelated(product.slug, product.id, product.primaryCategoryId)) ?? [];
+}
+
+const readCategory = cache((slug: string, id: string) =>
+  read<Category>(`/api/v1/categories/${slug}`, [categoryTag(id), "categories"]),
+);
+
+/** The category of a route that has not moved, or null when it is gone since. */
+export function getCategory(route: Pick<Route, "id" | "slug">): Promise<Category | null> {
+  return readCategory(route.slug, route.id);
+}
+
+const readCategoryProducts = cache((address: string, id: string) =>
+  read<ProductList>(address, [categoryTag(id), "categories"]),
+);
+
+/** The products of the category and of every one below it, or null beyond the last page. */
+export function getCategoryProducts(route: Pick<Route, "id" | "slug">, listing: Listing): Promise<ProductList | null> {
+  return readCategoryProducts(listingHref(`/api/v1/categories/${route.slug}/products`, listing), route.id);
+}
+
+const readProducts = cache((address: string) => read<ProductList>(address, ["products", "categories"]));
+
+/** All products, or null beyond the last page. */
+export function getProducts(listing: Listing): Promise<ProductList | null> {
+  return readProducts(listingHref("/api/v1/products", listing));
+}
+
+/** The categories of the first level. For a page of all products: the numbers change with any of them. */
+export async function getTopCategories(): Promise<CategoryLink[]> {
+  return (await read<CategoryLink[]>("/api/v1/categories", ["products", "categories"])) ?? [];
+}
+
+/**
+ * The categories next to one without children, itself among them; none for one that has children. Without numbers: a
+ * change of a product in another category does not renew the page.
+ */
+export async function getSiblings({ breadcrumb, children }: Category): Promise<CategoryLink[]> {
+  if (children.length > 0) return [];
+  const parent = breadcrumb.at(-1);
+  const siblings = parent
+    ? (await read<Category>(`/api/v1/categories/${parent.slug}`, ["categories"]))?.children
+    : await read<CategoryLink[]>("/api/v1/categories", ["categories"]);
+  return (siblings ?? []).map(({ id, name, slug }) => ({ id, name, slug }));
 }
 
 /**

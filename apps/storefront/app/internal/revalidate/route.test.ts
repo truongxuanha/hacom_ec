@@ -32,7 +32,7 @@ function post(body: BodyInit, key: string | null = KEY) {
 const tags = (count: number) => Array.from({ length: count }, (_, i) => `slug:page-${i}`);
 
 it("expires every tag at once and answers 204", async () => {
-  const wanted = [`product:${ID}`, `category:${ID}`, "slug:passbox"];
+  const wanted = [`product:${ID}`, `category:${ID}`, "slug:passbox", "products", "categories"];
   const response = await post(JSON.stringify({ tags: wanted }));
 
   expect(response.status).toBe(204);

@@ -11,12 +11,12 @@ it("builds the tags the backend sends", () => {
   ]);
 });
 
-it.each(["slug:passbox", "slug:ends-", `product:${ID}`, `category:${ID}`])("accepts %s", (tag) => {
+it.each(["products", "categories", "slug:passbox", "slug:ends-", `product:${ID}`, `category:${ID}`])("accepts %s", (tag) => {
   expect(isCacheTag(tag)).toBe(true);
 });
 
 it.each([
-  "", "passbox", "slug:", "slug:Passbox", "slug:products", "slug:a:b", " slug:a", "slug:a\n", "Slug:a", "brand:a",
+  "", "passbox", "product", "products:", "categories:", " products", "categories\n", "Products", "slug:", "slug:Passbox", "slug:products", "slug:a:b", " slug:a", "slug:a\n", "Slug:a", "brand:a",
   "product:", "product:1", "product:passbox", `product:${ID.toUpperCase()}`, `product:${ID}x`, `x product:${ID}`,
   `category:${ID}\n`, `slugs:${ID}`, "_N_T_/layout", "constructor:a",
 ])("refuses %j", (tag) => {

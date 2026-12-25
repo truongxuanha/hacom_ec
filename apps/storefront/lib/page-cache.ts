@@ -199,7 +199,7 @@ export default class PageCache implements CacheHandler {
       tags: tagsOf(value),
       size: 2 * key.length + sizeOf(value),
     };
-    if (entry.size <= this.maxSize) {
+    if (entry.size <= this.maxSize && !isCopyOfProduct(key, entry.tags)) {
       state.entries.set(key, entry);
       state.size += entry.size;
       for (const oldest of state.entries.keys()) {
@@ -216,6 +216,14 @@ export default class PageCache implements CacheHandler {
   }
 
   resetRequestCache(): void {}
+}
+
+/**
+ * A product with a page number in its address looks as it does without. Kept, there could be thousands of copies of
+ * each, which would push out other pages. They are made anew each time, from the answers that are kept.
+ */
+function isCopyOfProduct(key: string, tags: readonly string[]): boolean {
+  return key.includes("/view/") && tags.some((tag) => tag.startsWith("product:"));
 }
 
 function tagsOf(value: Entry["value"]): readonly string[] {

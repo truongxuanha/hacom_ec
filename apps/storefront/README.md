@@ -1,6 +1,6 @@
 # Storefront
 
-Website công khai của OKS: Next.js 16 (App Router, ISR), React 19, Tailwind 4. Thiết kế: [spec lát cắt trang sản phẩm](../../docs/superpowers/specs/2026-12-24-product-detail-slice-design.md), [spec lát cắt ảnh](../../docs/superpowers/specs/2026-12-24-media-slice-design.md).
+Website công khai của OKS: Next.js 16 (App Router, ISR), React 19, Tailwind 4. Thiết kế: [spec lát cắt trang sản phẩm](../../docs/superpowers/specs/2026-12-24-product-detail-slice-design.md), [spec lát cắt ảnh](../../docs/superpowers/specs/2026-12-24-media-slice-design.md), [spec lát cắt trang danh mục](../../docs/superpowers/specs/2026-12-25-category-page-slice-design.md).
 
 ## Chạy
 
@@ -105,7 +105,10 @@ Server kiểm các biến khi khởi động; thiếu hoặc sai thì dừng nga
 
 | File | Việc |
 |---|---|
-| `app/[slug]/page.tsx` | Trang sản phẩm. Slug cũ thì chuyển hướng 308, slug không có thì 404 |
+| `app/[slug]/slug-page.tsx` | Trang của một slug: sản phẩm hoặc danh mục. Slug cũ thì chuyển hướng 308, slug không có thì 404 |
+| `app/[slug]/page.tsx`, `app/[slug]/view/` | Hai route dùng file trên: không có tham số, và có `?sort=`, `?page=`. Xem [Địa chỉ của danh sách](#địa-chỉ-của-danh-sách) |
+| `app/collections/all/view/` | Trang tất cả sản phẩm |
+| `components/category/` | Các phần của trang danh sách, ghép trong `CategoryView.tsx` |
 | `components/ui/` | Component dùng chung, xem bên dưới |
 | `components/product/` | Các phần của trang sản phẩm, ghép trong `ProductView.tsx` |
 | `components/layout/` | Đầu trang, menu danh mục, chân trang: nằm trong layout nên có ở mọi trang |
@@ -113,13 +116,14 @@ Server kiểm các biến khi khởi động; thiếu hoặc sai thì dừng nga
 | `components/layout/HistoryGuard.tsx` | Tải lại trang khi khách bấm Back về một link `#...` mà Next.js bỏ qua, để nội dung khớp với địa chỉ |
 | `components/Icon.tsx`, `lib/icons.ts` | Icon SVG của prototype |
 | `lib/navigation.ts` | Cây danh mục và các link cố định. Đổi tên hay thứ tự danh mục thì sửa ở đây |
+| `lib/listing.ts` | Thứ tự và số trang của danh sách: `listingHref` viết địa chỉ, `listingRewrites` cho `next.config.ts` |
 | `lib/contact.ts` | Điện thoại, email, tên công ty |
 | `lib/picture.ts` | `sizes` của từng chỗ có ảnh, và ảnh rút gọn cho `localStorage`. Đổi khung ảnh chính, thẻ hay hộp ảnh lớn thì sửa số ở đây |
 | `lib/description.ts`, `lib/price.ts` | Ảnh trong mô tả tải khi cần, đúng cỡ, mỗi bảng nằm trong khung cuộn riêng; cách viết giá |
 | `lib/api.ts` | Nơi duy nhất gọi backend. Mỗi câu trả lời được giữ tối đa 1 giờ, gắn tag. Trong một lượt xem, request đã lỗi thì không gọi lại |
 | `lib/backend-fetch.ts` | Giới hạn 5 giây cho mỗi request tới backend, kể cả phần thân. `instrumentation.ts` đặt nó bên dưới `fetch` của Next.js |
 | `lib/page-cache.ts` | Nơi Next.js giữ trang và câu trả lời của backend (`cacheHandler`) |
-| `lib/seo.ts` | Thẻ trong `<head>` và JSON-LD của trang sản phẩm, xem mục SEO |
+| `lib/seo.ts` | Thẻ trong `<head>` và JSON-LD của trang sản phẩm và danh sách, xem mục SEO |
 | `scripts/` | Đo dung lượng JavaScript và chạy Lighthouse, xem phần Chạy |
 | `lib/tags.ts`, `lib/slug.ts` | Dạng của tag và slug, giống luật ở backend |
 | `lib/env.ts` | Biến môi trường, chỉ dùng ở server |
@@ -142,12 +146,32 @@ Danh sách chưa lưu được mà bị tab khác ghi đè thì khách cũng đ�
 
 `describeOutcome` trong `lib/list-texts.ts` viết sẵn câu báo. Số trên đầu trang là tổng số lượng, không phải số dòng; quá 999 thì hiện `999+`.
 
+## Địa chỉ của danh sách
+
+Trang đọc `searchParams` thì Next.js không cache. Vì vậy `rewrites` trong `next.config.ts` đổi `?sort=` và `?page=` thành đường dẫn nội bộ, và mỗi tổ hợp là một trang được cache:
+
+| Khách thấy | Route nội bộ |
+|---|---|
+| `/{slug}` | `/{slug}` |
+| `/{slug}?page=2` | `/{slug}/view/newest/2` |
+| `/{slug}?sort=name-asc&page=2` | `/{slug}/view/name-asc/2` |
+| `/collections/all` | `/collections/all/view/newest/1` |
+
+- Luôn viết link bằng `listingHref` của `lib/listing.ts`: bỏ giá trị mặc định, `sort` trước `page`.
+- Số trang từ 1 đến 9999, không có số 0 ở đầu. Giá trị khác, `sort` lạ và tham số lạ bị bỏ qua: khách nhận đúng trang đã cache của địa chỉ không có chúng.
+- Gọi thẳng đường dẫn nội bộ thì nhận 404, để mỗi trang chỉ có một địa chỉ.
+- `/collections/all` không có `page.tsx` riêng: route không tham số được render lúc build, khi chưa có backend.
+- Sản phẩm có `?page=` hay `?sort=` hiện như bình thường. `lib/page-cache.ts` không giữ các bản này, nên mỗi lượt xem render lại (không gọi backend); nếu giữ thì ai cũng có thể làm đầy cache bằng hàng nghìn bản giống nhau.
+- Component cần biết địa chỉ đang xem ở server thì nhận qua props: ở đó `usePathname` có thể là đường dẫn nội bộ.
+
 ## Cache
 
 Cache nằm trong bộ nhớ (tối đa 256 MB mỗi instance), không ghi ra đĩa. Khởi động lại là cache trống. Cả tiến trình dùng nhiều hơn số đó: lên tới 1,1 GB khi đo tải, xem [runbook, mục 12](../../docs/runbook.md#12-storefront).
 
 - **Quá 1 giờ:** khách nhận trang cũ ngay, Next.js làm mới ở phía sau. Backend lỗi hoặc treo quá 5 giây thì giữ trang cũ.
 - **Không lấy được sản phẩm liên quan:** trang vẫn hiện, thiếu khối đó, và chỉ được giữ 1 phút thay vì 1 giờ.
+- **Không lấy được danh sách sản phẩm:** cả trang danh mục lỗi 500 và không được giữ.
+- **Tag của danh sách:** trang danh mục có `category:{id}` và `categories`; `/collections/all` có `products` và `categories`. Số sản phẩm chỉ hiện ở nơi tag của trang giữ cho nó đúng: danh mục con, và danh mục cấp một ở `/collections/all`.
 - **Khi tag hết hạn** (`POST /internal/revalidate`): trang và câu trả lời có tag đó bị bỏ, kể cả khi chúng được đọc trước thay đổi mà lưu sau. Request đang chờ backend có tag đó được gửi lại, vẫn trong 5 giây ban đầu. Nếu trang liên quan đang được làm mới, câu trả lời `204` chờ việc đó xong, tối đa 8 giây; quá thì trả `503` để worker gửi lại.
 - Dùng `expireTags` của `lib/page-cache.ts`, không dùng `revalidateTag` của Next.js: hàm đó không chờ như trên.
 - Next.js tự nạp `lib/page-cache.ts`, không qua bản build. File này phải có mặt khi chạy `next start`, và chỉ được import kiểu.
@@ -162,6 +186,7 @@ Cache nằm trong bộ nhớ (tối đa 256 MB mỗi instance), không ghi ra đ
 - **Canonical và `og:url`:** `SITE_URL` cộng slug hiện tại, bỏ query. `SITE_URL` đọc lúc server chạy, không nằm trong bản build.
 - **`og:type`** là `website`: Next.js không nhận `product`. Sản phẩm không có ảnh thì không có `og:image`.
 - **JSON-LD:** `Product` và `BreadcrumbList`. Chỉ có `offers` khi trang hiện giá; `sku`, `brand`, `image`, `description` khi có dữ liệu. Giá và mã lấy từ biến thể đầu tiên, giống trang.
+- **Danh sách:** title là `seoTitle`, không có thì tên danh mục; từ trang 2 thêm " - Trang n" và bỏ description. Canonical là địa chỉ của chính trang đó, không kèm `sort`. JSON-LD chỉ có `BreadcrumbList`.
 - Đường dẫn trên trang và trong JSON-LD cùng lấy từ `breadcrumbOf` của `lib/navigation.ts`.
 - Trang 404 có `noindex` và không có canonical.
 

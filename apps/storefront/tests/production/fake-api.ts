@@ -12,12 +12,26 @@ export interface FakeProduct extends Partial<Omit<ProductResponse, "slug" | "pri
   categoryId: string | null;
 }
 
-/** A backend that answers the three reads of the storefront from what the test put into it, and writes them down. */
+export interface FakeCategory {
+  id: string;
+  name: string;
+  /** Slug of the category above it. */
+  parent?: string;
+  seoTitle?: string;
+  seoDescription?: string;
+}
+
+/** Fixed by the backend. */
+export const PAGE_SIZE = 24;
+
+/** A backend that answers the reads of the storefront from what the test put into it, and writes them down. */
 export class FakeApi {
   /** Slug → what it leads to. */
   readonly routes = new Map<string, { type: "PRODUCT" | "CATEGORY"; id: string; slug: string; moved: boolean }>();
   /** Slug → product. */
   readonly products = new Map<string, FakeProduct>();
+  /** Slug → category. */
+  readonly categories = new Map<string, FakeCategory>();
   /**
    * How requests are answered from now on: `failing` is 503, `silent` accepts the connection and never answers,
    * `stalling` sends the headers and half of the body.
@@ -50,7 +64,7 @@ export class FakeApi {
       const isFailing = this.mode === "failing" || this.failingPaths.has(path);
       const body = isFailing ? undefined : this.answer(path);
       const text = JSON.stringify(body ?? {});
-      response.writeHead(isFailing ? 503 : body === undefined ? 404 : 200, {
+      response.writeHead(isFailing ? 503 : body === undefined ? 404 : body === REFUSED ? 400 : 200, {
         "Content-Type": "application/json",
       });
       if (this.mode === "stalling") {
@@ -82,6 +96,11 @@ export class FakeApi {
     this.routes.set(slug, { type: "PRODUCT", id: product.id, slug, moved: false });
   }
 
+  addCategory(slug: string, category: FakeCategory): void {
+    this.categories.set(slug, category);
+    this.routes.set(slug, { type: "CATEGORY", id: category.id, slug, moved: false });
+  }
+
   /** Holds back the next answer for the path until the returned function is called. */
   hold(path: string): () => void {
     let release = () => {};
@@ -93,7 +112,19 @@ export class FakeApi {
     return this.requests.splice(0);
   }
 
-  private answer(path: string): unknown {
+  private answer(address: string): unknown {
+    const { pathname: path, searchParams } = new URL(address, "http://api");
+    if (path === "/api/v1/products") return listOf([...this.products], searchParams);
+    if (path === "/api/v1/categories") return this.childrenOf(undefined);
+    const [, categorySlug, products] = /^\/api\/v1\/categories\/([^/]+)(\/products)?$/.exec(path) ?? [];
+    if (categorySlug !== undefined) {
+      const category = this.categories.get(categorySlug);
+      if (category === undefined) return undefined;
+      if (products) return listOf(this.productsIn(categorySlug), searchParams);
+      const { id, name, seoTitle = null, seoDescription = null } = category;
+      const children = this.childrenOf(categorySlug);
+      return { id, name, slug: categorySlug, seoTitle, seoDescription, breadcrumb: this.wayTo(category), children };
+    }
     const [, kind, slug = "", related] = /^\/api\/v1\/(routes|products)\/([^/]+)(\/related)?$/.exec(path) ?? [];
     if (kind === "routes") return this.routes.get(slug);
     const product = this.products.get(slug);
@@ -107,6 +138,48 @@ export class FakeApi {
     }
     return pageOf(slug, product);
   }
+
+  private childrenOf(parent: string | undefined): Schemas["CategoryLinkResponse"][] {
+    return [...this.categories]
+      .filter(([, category]) => category.parent === parent)
+      .map(([slug, { id, name }]) => ({ id, name, slug, productCount: this.productsIn(slug).length }));
+  }
+
+  private wayTo({ parent }: FakeCategory): Schemas["BreadcrumbResponse"][] {
+    const above = parent === undefined ? undefined : this.categories.get(parent);
+    return parent === undefined || above === undefined ? [] : [...this.wayTo(above), { name: above.name, slug: parent }];
+  }
+
+  /** Those of the category and of every one below it. */
+  private productsIn(slug: string): [string, FakeProduct][] {
+    const below = [...this.categories].filter(([, { parent }]) => parent === slug);
+    const own = [...this.products].filter(([, { categoryId }]) => categoryId === this.categories.get(slug)?.id);
+    return [...own, ...below.flatMap(([child]) => this.productsIn(child))];
+  }
+}
+
+/** The answer to parameters that the backend does not take. */
+const REFUSED = {};
+
+function listOf(products: [string, FakeProduct][], parameters: URLSearchParams): unknown {
+  const page = parameters.get("page") ?? "1";
+  const sort = parameters.get("sort") ?? "newest";
+  if (!/^[1-9]\d{0,3}$/.test(page) || !["newest", "name-asc", "name-desc"].includes(sort)) return REFUSED;
+  const totalPages = Math.ceil(products.length / PAGE_SIZE);
+  if (Number(page) > Math.max(1, totalPages)) return undefined;
+  const byName = (a: FakeProduct, b: FakeProduct) => a.name.localeCompare(b.name, "vi");
+  const sorted = products.toSorted(([, a], [, b]) => {
+    if (sort === "newest") return a.id < b.id ? 1 : -1;
+    return sort === "name-asc" ? byName(a, b) : byName(b, a);
+  });
+  const items = sorted.slice((Number(page) - 1) * PAGE_SIZE, Number(page) * PAGE_SIZE);
+  return {
+    items: items.map(([slug, product]) => cardOf(slug, product)),
+    page: Number(page),
+    pageSize: PAGE_SIZE,
+    totalItems: products.length,
+    totalPages,
+  } satisfies Schemas["ProductListResponse"];
 }
 
 function pageOf(slug: string, { categoryId, ...product }: FakeProduct): ProductResponse {

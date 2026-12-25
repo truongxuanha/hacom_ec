@@ -46,7 +46,9 @@ export async function build(
   if (extraPages) cpSync(join(ROOT, extraPages), join(COPY, "app"), { recursive: true });
   setLifetime("lib/api.ts", 3600, page);
   setLifetime("lib/api.ts", 60, incompletePage);
-  setLifetime("app/[slug]/page.tsx", 3600, page);
+  for (const file of ["[slug]/page.tsx", "[slug]/view/[sort]/[page]/page.tsx", "collections/all/view/[sort]/[page]/page.tsx"]) {
+    setLifetime(`app/${file}`, 3600, page);
+  }
   const run = next(["build"], settings);
   if ((await run.exit) !== 0) throw new Error(`next build failed:\n${run.output()}`);
   return run.output();

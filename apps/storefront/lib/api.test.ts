@@ -1,6 +1,17 @@
 import { workAsyncStorage, type WorkStore } from "next/dist/server/app-render/work-async-storage.external";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { findRoute, getProduct, getRelatedProducts } from "./api";
+import {
+  findRoute,
+  getCategory,
+  getCategoryProducts,
+  getProduct,
+  getProducts,
+  getRelatedProducts,
+  getSiblings,
+  getTopCategories,
+  type Category,
+} from "./api";
+import { FIRST_PAGE } from "./listing";
 
 // Next.js takes it from here, where its server puts it.
 await vi.hoisted(async () => {
@@ -12,6 +23,19 @@ const PRODUCT_ID = "0197f3a0-1111-7abc-8def-0123456789ab";
 const CATEGORY_ID = "0197f3a0-2222-7abc-8def-0123456789ab";
 const ROUTE = { type: "PRODUCT", id: PRODUCT_ID, slug: "passbox", moved: false } as const;
 const PRODUCT = { id: PRODUCT_ID, slug: "passbox", primaryCategoryId: CATEGORY_ID };
+
+const CATEGORY_ROUTE = { type: "CATEGORY", id: CATEGORY_ID, slug: "phong-sach", moved: false } as const;
+const LINK = { id: PRODUCT_ID, name: "Quần áo", slug: "quan-ao", productCount: 3 };
+const CATEGORY: Category = {
+  id: CATEGORY_ID,
+  name: "Phòng sạch",
+  slug: "phong-sach",
+  seoTitle: null,
+  seoDescription: null,
+  breadcrumb: [],
+  children: [],
+};
+const LIST = { items: [], page: 1, pageSize: 24, totalItems: 0, totalPages: 0 };
 
 const backend = vi.fn<typeof fetch>();
 
@@ -55,6 +79,38 @@ const READS = [
     body: [{ slug: "other" }],
     unknown: [],
   },
+  {
+    name: "getCategory",
+    read: () => getCategory(CATEGORY_ROUTE),
+    path: "/api/v1/categories/phong-sach",
+    tags: [`category:${CATEGORY_ID}`, "categories"],
+    body: CATEGORY,
+    unknown: null,
+  },
+  {
+    name: "getCategoryProducts",
+    read: () => getCategoryProducts(CATEGORY_ROUTE, { sort: "name-asc", page: 2 }),
+    path: "/api/v1/categories/phong-sach/products?sort=name-asc&page=2",
+    tags: [`category:${CATEGORY_ID}`, "categories"],
+    body: LIST,
+    unknown: null,
+  },
+  {
+    name: "getProducts",
+    read: () => getProducts(FIRST_PAGE),
+    path: "/api/v1/products",
+    tags: ["products", "categories"],
+    body: LIST,
+    unknown: null,
+  },
+  {
+    name: "getTopCategories",
+    read: () => getTopCategories(),
+    path: "/api/v1/categories",
+    tags: ["products", "categories"],
+    body: [LINK],
+    unknown: [],
+  },
 ];
 
 describe.each(READS)("$name", ({ read, path, tags, body, unknown }) => {
@@ -79,7 +135,7 @@ describe.each(READS)("$name", ({ read, path, tags, body, unknown }) => {
   it.each([401, 429, 500, 503])("throws on %i, without the key in the message", async (status) => {
     backend.mockResolvedValue(new Response("{}", { status }));
     const error = await Promise.resolve(read()).catch((thrown: unknown) => thrown);
-    expect(String(error)).toMatch(new RegExp(`${status}.*${path}`));
+    expect(String(error)).toContain(`${status} for ${path}`);
     expect(String(error)).not.toContain("iiii");
   });
 
@@ -103,9 +159,30 @@ it("tells where a former slug moved, under the tag of the former slug", async ()
   expect(backend.mock.calls[0]![1]?.next?.tags).toEqual(["slug:old-name"]);
 });
 
-it("has no page for a category yet", async () => {
-  backend.mockResolvedValue(Response.json({ ...ROUTE, type: "CATEGORY" }));
-  expect(await findRoute("phong-sach-cleanroom")).toBeNull();
+describe("getSiblings", () => {
+  const named = { id: LINK.id, name: LINK.name, slug: LINK.slug };
+  const parent = { name: "Phòng sạch", slug: "phong-sach" };
+
+  it("asks nobody when the category has children, which are shown instead", async () => {
+    expect(await getSiblings({ ...CATEGORY, children: [LINK] })).toEqual([]);
+    expect(backend).not.toHaveBeenCalled();
+  });
+
+  // The page has no tag that would keep the numbers of other categories right.
+  it.each([
+    ["the first level", [], "/api/v1/categories", [LINK]],
+    ["the parent", [{ name: "Trên cùng", slug: "tren-cung" }, parent], "/api/v1/categories/phong-sach", { ...CATEGORY, children: [LINK] }],
+  ])("are the categories of %s, without their numbers", async (_name, breadcrumb, path, body) => {
+    backend.mockResolvedValue(Response.json(body));
+    expect(await getSiblings({ ...CATEGORY, breadcrumb })).toEqual([named]);
+    expect(backend.mock.calls[0]![0]).toBe(`http://api:8080${path}`);
+    expect(backend.mock.calls[0]![1]?.next?.tags).toEqual(["categories"]);
+  });
+
+  it("are none when the parent is gone", async () => {
+    backend.mockResolvedValue(new Response("{}", { status: 404 }));
+    expect(await getSiblings({ ...CATEGORY, breadcrumb: [parent] })).toEqual([]);
+  });
 });
 
 it("knows without asking that a product without a category has no related ones", async () => {

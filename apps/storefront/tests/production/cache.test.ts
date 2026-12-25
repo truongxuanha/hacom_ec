@@ -199,11 +199,6 @@ describe("not found", () => {
     },
   );
 
-  it("is the answer for a category, which has no page yet", async () => {
-    api.routes.set(slug, { type: "CATEGORY", id: CATEGORY, slug, moved: false });
-    expect((await get(`/${slug}`)).status).toBe(404);
-  });
-
   const withoutScripts = (html: string) => html.replace(/<script\b[^>]*>.*?<\/script>/gs, "");
 
   it("says so in Vietnamese for an address that has no route", async () => {

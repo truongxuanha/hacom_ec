@@ -76,6 +76,18 @@ it("does not use what was begun before its tag expired and stored after", async 
   expect(htmlOf(await cache.get("/a", PAGE))).toBe("new");
 });
 
+it("keeps the pages of a list, but not a product once for each page number that somebody adds", async () => {
+  const cache = open();
+  await cache.get("/van/view/newest/2", PAGE);
+  await store(cache, "/van/view/newest/2", "list", "slug:van,category:c,categories");
+  await cache.get("/bom/view/newest/2", PAGE);
+  await store(cache, "/bom/view/newest/2", "product", "slug:bom,product:p,category:c");
+  await store(cache, "/bom", "product", "slug:bom,product:p,category:c");
+  expect(htmlOf(await cache.get("/van/view/newest/2", PAGE))).toBe("list");
+  expect(await cache.get("/bom/view/newest/2", PAGE)).toBeNull();
+  expect(htmlOf(await cache.get("/bom", PAGE))).toBe("product");
+});
+
 describe("an answer that is never stored", () => {
   const URL_A = "http://api/routes/a";
   const askForAnswer = () => open().get("answer", ANSWER(["slug:a"], URL_A));

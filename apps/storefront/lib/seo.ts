@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
-import type { Product } from "./api";
+import type { Category, Product } from "./api";
 import { textOf } from "./description";
-import { breadcrumbOf } from "./navigation";
+import { listingHref } from "./listing";
+import { ALL_PRODUCTS, breadcrumbOf, HOME_LINK, PRODUCTS_LINK, type NavigationLink } from "./navigation";
 
 /** About as much as a search engine shows. */
 const DESCRIPTION_LENGTH = 160;
@@ -10,6 +11,9 @@ const DESCRIPTION_LENGTH = 160;
 const JPEG_WIDTH = 1200;
 
 const CHARACTERS = new Intl.Segmenter("vi");
+
+/** "product" is no type that Next.js knows: it would throw. */
+const OPEN_GRAPH = { type: "website", siteName: "OKS Việt Nam", locale: "vi_VN" } as const;
 
 /** What the head of a product page says (spec, section 8.4). */
 export function productMetadata(product: Product, siteUrl: string): Metadata {
@@ -22,10 +26,7 @@ export function productMetadata(product: Product, siteUrl: string): Metadata {
     description,
     alternates: { canonical: url },
     openGraph: {
-      // "product" is no type that Next.js knows: it would throw.
-      type: "website",
-      siteName: "OKS Việt Nam",
-      locale: "vi_VN",
+      ...OPEN_GRAPH,
       title,
       description,
       url,
@@ -50,9 +51,8 @@ export function structuredData(product: Product, siteUrl: string): string {
   const url = addressOf(product, siteUrl);
   const variant = product.variants[0];
   const price = variant?.price;
-  const way = [...breadcrumbOf(product), { name: product.name, href: `/${product.slug}` }];
   // JSON leaves out what is undefined.
-  const data = [
+  return scriptText([
     {
       "@context": "https://schema.org",
       "@type": "Product",
@@ -64,17 +64,50 @@ export function structuredData(product: Product, siteUrl: string): string {
       brand: product.brand ? { "@type": "Brand", name: product.brand.name } : undefined,
       offers: price ? { "@type": "Offer", url, price: price.amount, priceCurrency: price.currency } : undefined,
     },
-    {
-      "@context": "https://schema.org",
-      "@type": "BreadcrumbList",
-      itemListElement: way.map(({ name, href }, i) => ({
-        "@type": "ListItem",
-        position: i + 1,
-        name,
-        item: `${siteUrl}${href}`,
-      })),
-    },
-  ];
+    breadcrumbList([...breadcrumbOf(product), { name: product.name, href: `/${product.slug}` }], siteUrl),
+  ]);
+}
+
+/**
+ * What the head of a list of products says (spec of the category page, section 7.3): of a category, or of all products
+ * with null. Each page has an address of its own, whatever its order. The description is only on the first one.
+ */
+export function categoryMetadata(category: Category | null, page: number, siteUrl: string): Metadata {
+  const name = (category && (oneLine(category.seoTitle) || category.name)) ?? ALL_PRODUCTS;
+  const title = page > 1 ? `${name} - Trang ${page}` : name;
+  const description = page > 1 ? undefined : oneLine(category?.seoDescription ?? null) || undefined;
+  const url = `${siteUrl}${listingHref(linkTo(category).href, { sort: "newest", page })}`;
+  return {
+    title,
+    description,
+    alternates: { canonical: url },
+    openGraph: { ...OPEN_GRAPH, title, description, url },
+  };
+}
+
+/** The way to a list of products, for a script element. */
+export function categoryStructuredData(category: Category | null, siteUrl: string): string {
+  const above = category ? breadcrumbOf(category) : [HOME_LINK];
+  return scriptText([breadcrumbList([...above, linkTo(category)], siteUrl)]);
+}
+
+const linkTo = (category: Category | null): NavigationLink =>
+  category ? { name: category.name, href: `/${category.slug}` } : { name: ALL_PRODUCTS, href: PRODUCTS_LINK.href };
+
+function breadcrumbList(way: readonly NavigationLink[], siteUrl: string) {
+  return {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: way.map(({ name, href }, i) => ({
+      "@type": "ListItem",
+      position: i + 1,
+      name,
+      item: `${siteUrl}${href}`,
+    })),
+  };
+}
+
+function scriptText(data: readonly object[]): string {
   // "</script>" in a name would end the element. JavaScript once took the other two for the end of a line.
   return JSON.stringify(data).replace(
     /[<\u2028\u2029]/g,

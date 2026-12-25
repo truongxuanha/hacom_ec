@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Product } from "./api";
-import { productMetadata, structuredData } from "./seo";
+import type { Category, Product } from "./api";
+import { categoryMetadata, categoryStructuredData, productMetadata, structuredData } from "./seo";
 
 const SITE = "https://www.oks.com.vn";
 
@@ -235,5 +235,66 @@ describe("the structured data", () => {
     const text = structuredData({ ...BARE, name }, SITE);
     expect(text).not.toMatch(/[<\u2028\u2029]/);
     expect(read({ name }).product.name).toBe(name);
+  });
+});
+
+describe("a list of products", () => {
+  const CATEGORY: Category = {
+    id: "0197f3a0-0000-7abc-8def-000000000900",
+    name: "Quần áo phòng sạch",
+    slug: "quan-ao",
+    seoTitle: "Quần áo | OKS",
+    seoDescription: "Cho\nGoogle",
+    breadcrumb: [{ name: "Phòng sạch", slug: "phong-sach" }],
+    children: [],
+  };
+
+  it("has the title and the description for search engines", () => {
+    expect(categoryMetadata(CATEGORY, 1, SITE)).toMatchObject({
+      title: "Quần áo | OKS",
+      description: "Cho Google",
+      alternates: { canonical: `${SITE}/quan-ao` },
+      openGraph: { title: "Quần áo | OKS", description: "Cho Google", url: `${SITE}/quan-ao` },
+    });
+  });
+
+  it("falls back to the name, and to no description", () => {
+    const { title, description } = categoryMetadata({ ...CATEGORY, seoTitle: " ", seoDescription: null }, 1, SITE);
+    expect([title, description]).toEqual(["Quần áo phòng sạch", undefined]);
+  });
+
+  it("says from page 2 on which page it is, with an address of its own and no second description", () => {
+    const { title, description, alternates, openGraph } = categoryMetadata(CATEGORY, 2, SITE);
+    expect(title).toBe("Quần áo | OKS - Trang 2");
+    expect(description).toBeUndefined();
+    expect(openGraph?.description).toBeUndefined();
+    expect(alternates?.canonical).toBe(`${SITE}/quan-ao?page=2`);
+  });
+
+  it("is called the same everywhere when it has every product", () => {
+    expect(categoryMetadata(null, 3, SITE)).toMatchObject({
+      title: "Tất cả sản phẩm - Trang 3",
+      alternates: { canonical: `${SITE}/collections/all?page=3` },
+    });
+  });
+
+  it("has the way to it", () => {
+    const wayOf = (category: Category | null) => {
+      const [breadcrumb] = JSON.parse(categoryStructuredData(category, SITE)) as [
+        { "@type": string; itemListElement: { position: number; name: string; item: string }[] },
+      ];
+      expect(breadcrumb["@type"]).toBe("BreadcrumbList");
+      return breadcrumb.itemListElement.map(({ position, name, item }) => [position, name, item]);
+    };
+    expect(wayOf(CATEGORY)).toEqual([
+      [1, "Trang chủ", `${SITE}/`],
+      [2, "Sản phẩm", `${SITE}/collections/all`],
+      [3, "Phòng sạch", `${SITE}/phong-sach`],
+      [4, "Quần áo phòng sạch", `${SITE}/quan-ao`],
+    ]);
+    expect(wayOf(null)).toEqual([
+      [1, "Trang chủ", `${SITE}/`],
+      [2, "Tất cả sản phẩm", `${SITE}/collections/all`],
+    ]);
   });
 });

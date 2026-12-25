@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import type { NextConfig } from "next";
+import { FIRST_PAGE, listingRewrites } from "./lib/listing";
 
 // Decided when the application is built: `next build` writes the headers into its output. Without a setting it is the
 // safe one. lib/env.ts refuses to start such a build in production, and the other way round.
@@ -15,6 +16,21 @@ const config: NextConfig = {
   // About 700 pages of the site (estimate); beyond that, the least recently used goes.
   cacheHandler: join(process.cwd(), "lib/page-cache.ts"),
   cacheMaxMemorySize: 256 * 1024 * 1024,
+  async rewrites() {
+    const all = "/collections/all";
+    return {
+      // The paths that the rules below lead to are not addresses: each would be a second one of the same page. This
+      // goes by what the visitor asked for, not by what a rule made of it.
+      beforeFiles: ["/:slug", all].map((path) => ({ source: `${path}/view/:rest*`, destination: "/not/a/page" })),
+      afterFiles: [
+        ...listingRewrites("/:slug([a-z0-9][a-z0-9-]*)", "/:slug"),
+        ...listingRewrites(all, all),
+        // It has no page of its own: without a parameter, the build would render it, and has no backend to ask.
+        { source: all, destination: `${all}/view/${FIRST_PAGE.sort}/${FIRST_PAGE.page}` },
+      ],
+      fallback: [],
+    };
+  },
   async headers() {
     return noindex ? [{ source: "/:path*", headers: [{ key: "X-Robots-Tag", value: "noindex" }] }] : [];
   },

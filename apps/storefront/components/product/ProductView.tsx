@@ -1,6 +1,6 @@
-import Link from "next/link";
 import type { ReactNode } from "react";
 import { Icon } from "@/components/Icon";
+import { Breadcrumb } from "@/components/layout/Breadcrumb";
 import { SupportButton } from "@/components/layout/SupportButton";
 import { MAIN_ID } from "@/components/main-id";
 import { Badge } from "@/components/ui/Badge";
@@ -26,7 +26,7 @@ export function ProductView({ product, related }: { product: Product; related: r
   const category = product.breadcrumb.at(-1);
   return (
     <main id={MAIN_ID} tabIndex={-1} data-section="products" className="mx-auto w-page outline-none">
-      <Breadcrumb product={product} />
+      <Breadcrumb way={breadcrumbOf(product)} current={product.name} />
       <Overview product={product} variant={variant} />
       <div className="mt-5 grid grid-cols-[minmax(0,1.5fr)_minmax(300px,0.7fr)] items-start gap-5 max-md:grid-cols-[minmax(0,1fr)] max-sm:mt-3.5 max-sm:gap-3.5">
         <Panel>
@@ -38,31 +38,6 @@ export function ProductView({ product, related }: { product: Product; related: r
       </div>
       {related.length > 0 && <Related products={related} category={category} />}
     </main>
-  );
-}
-
-function Breadcrumb({ product }: { product: Product }) {
-  return (
-    <nav className="my-5 text-12 text-meta max-sm:my-[13px]" aria-label="Đường dẫn">
-      <ol className="flex flex-wrap items-center gap-x-[7px] max-sm:gap-x-[5px]">
-        {breadcrumbOf(product).map(({ name, href }, i) => (
-          <li
-            key={href}
-            // On a phone there is no room for the categories.
-            className={`flex max-w-full flex-none items-center gap-[7px] max-sm:gap-[5px] ${i > 1 ? "max-sm:hidden" : ""}`}
-          >
-            <Link className="truncate text-brand" href={href} prefetch={false}>
-              {name}
-            </Link>
-            <Icon name="chevron" className="size-[13px] text-meta-arrow" />
-          </li>
-        ))}
-        {/* Takes a line of its own only when less than this is left of the last one. */}
-        <li className="min-w-[120px] flex-1 truncate" aria-current="page" title={product.name}>
-          {product.name}
-        </li>
-      </ol>
-    </nav>
   );
 }
 
