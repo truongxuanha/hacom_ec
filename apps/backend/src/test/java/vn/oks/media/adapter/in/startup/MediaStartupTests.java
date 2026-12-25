@@ -63,6 +63,8 @@ class MediaStartupTests {
 
         assertThat(schedules.scheduled)
                 .containsExactly("media.process-pictures */5 * * * * " + new ProcessPicturesJob());
+        // Not only in five minutes, and not only once the schedule runs again: see MediaStartup.
+        assertThat(schedules.enqueued).containsExactly(new ProcessPicturesJob());
         assertThat(queue.claim()).isEmpty();
         assertThat(data.jobs()).isZero();
     }
@@ -136,6 +138,7 @@ class MediaStartupTests {
     private static final class Schedules implements BackgroundJobs {
 
         private final List<String> scheduled = new ArrayList<>();
+        private final List<BackgroundJob> enqueued = new ArrayList<>();
         private final CyclicBarrier together;
 
         /** @param together where a worker waits for the others that start with it */
@@ -145,7 +148,7 @@ class MediaStartupTests {
 
         @Override
         public void enqueue(BackgroundJob job) {
-            throw new UnsupportedOperationException();
+            enqueued.add(job);
         }
 
         @Override

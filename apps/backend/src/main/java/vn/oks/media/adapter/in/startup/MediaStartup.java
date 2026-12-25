@@ -32,6 +32,9 @@ class MediaStartup implements ApplicationRunner {
     @Override
     public void run(ApplicationArguments args) {
         jobs.scheduleRecurring("media.process-pictures", EVERY_FIVE_MINUTES, new ProcessPicturesJob());
+        // A schedule waits while its last job is not done. A worker of a version without these jobs may have failed
+        // one, which is then tried again for hours. With an empty queue this one ends at once.
+        jobs.enqueue(new ProcessPicturesJob());
         if (properties.retryRejected()) {
             retryRejected.execute();
         }
