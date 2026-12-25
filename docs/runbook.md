@@ -31,6 +31,17 @@ docker run --rm -e SPRING_PROFILES_ACTIVE=prod,migrate \
 - Rolling deploy: migration phải tương thích ngược với bản code đang chạy (expand → migrate → contract, technical-design mục 9.5). Migration đã chạy ở môi trường thật thì không sửa.
 - Thêm vai trò (`identity.roles`): **deploy code biết vai trò đó trước**, rồi mới gán cho người dùng. Instance cũ đọc phải vai trò lạ sẽ lỗi (`RoleCode.valueOf`).
 
+### Quay về bản cũ
+
+**Theo thứ tự ngược lại: storefront trước, rồi `api` và `worker`.** Database để nguyên, không chạy ngược migration.
+
+Khi quay về bản trước khi có kho ảnh riêng (đã thử ngày 25/12/2026):
+
+- **Storefront mới không chạy được với `api` cũ:** `api` cũ không gửi danh sách cỡ ảnh, nên trang nào chưa có trong cache trả `500`. Storefront cũ thì chạy được với cả `api` mới lẫn `api` cũ, và `api` cũ đọc được trang mà bản mới đã dựng.
+- **Giỏ và danh sách đã lưu của khách bị mất ở bản cũ:** storefront cũ thấy dữ liệu của bản mới là trống, và ghi đè khi khách thêm hay bớt sản phẩm. Khách chưa đổi gì thì dữ liệu còn nguyên khi bản mới trở lại. Cùng chuyện này xảy ra lúc thay từng instance storefront, với khách lúc gặp instance mới, lúc gặp instance cũ: làm bước đó nhanh, vào giờ vắng.
+- **`worker` cũ không biết job xử lý ảnh** (`ProcessPicturesJob`), nên job này lỗi trong lúc bản cũ chạy. Không phải sửa gì: `worker` mới khởi động là tự chạy một lượt, dù lịch 5 phút còn kẹt vì job lỗi đang chờ thử lại.
+- Deploy lại bản mới thì phải [dựng lại mọi trang](#dựng-lại-mọi-trang-sản-phẩm).
+
 ### Tạo role và database ở production
 
 Làm **một lần cho mỗi môi trường, trước lần `migrate` đầu tiên**. `infra/postgres/init/01-roles.sql` chỉ dành cho máy dev và test (mật khẩu của nó nằm trong file, và Docker chỉ chạy nó ở lần khởi động đầu của volume trống): ở production không dùng. Backend không tự tạo role hay database; người vận hành PostgreSQL làm, bằng superuser hoặc tài khoản quản trị có `CREATEROLE` và `CREATEDB`.
@@ -369,8 +380,8 @@ Trang sản phẩm lưu sẵn trong `catalog.product_page_view`, và chỉ đư�
 Cách làm:
 
 1. **Chờ instance cũ cuối cùng dừng**, cả `api` lẫn `worker`. Instance cũ còn chạy có thể ghi đè trang vừa dựng bằng cấu trúc cũ.
-2. Đặt `OKS_REBUILD_PAGES=true` cho một `worker` rồi khởi động lại nó. Nó tạo một `RebuildPagesJob`, đi qua mọi sản phẩm đang bán, mỗi 100 sản phẩm một transaction.
-3. Xong khi log có dòng `The pages of <số> products are up to date`. Trang nào đổi thì tự được làm mới ở storefront và Cloudflare; trang không đổi thì để yên.
+2. Đặt `OKS_REBUILD_PAGES=true` cho một `worker` rồi khởi động lại nó. Nó tạo một `RebuildPagesJob`, đi qua mọi sản phẩm, mỗi 100 sản phẩm một transaction. Bản nháp không có trang, nhưng ảnh của nó cũng được ghi nhận để tải về.
+3. Xong khi log có dòng `The pages and pictures of <số> products, drafts included, are up to date`. Trang nào đổi thì tự được làm mới ở storefront và Cloudflare; trang không đổi thì để yên.
 4. Gỡ `OKS_REBUILD_PAGES`. Để lại thì mỗi lần khởi động đều chạy lại, vô hại nhưng tốn công.
 
 Sản phẩm không dựng được có một dòng `ERROR` kèm id; các sản phẩm khác vẫn xong, và job báo lỗi rồi tự chạy lại.
@@ -519,7 +530,7 @@ Làm một lần cho mỗi môi trường, trước khi deploy bản có module 
 
 1. Tạo hai bucket R2, ví dụ `oks-originals` và `oks-pictures`. Bucket mới mặc định là riêng tư. **Bucket ảnh gốc phải giữ riêng tư**: ảnh gốc còn vị trí chụp và thông tin máy ảnh.
 2. Gắn tên miền cho bucket ảnh: *Settings* → *Custom Domains* → *Add*. Tên miền phải thuộc một zone trong cùng tài khoản Cloudflare. Không dùng `r2.dev` cho production: bị giới hạn tốc độ và không có cache. Địa chỉ này là `OKS_MEDIA_PUBLIC_BASE_URL`.
-3. Tạo hai khóa S3, mỗi khóa chỉ cho đúng bucket cần:
+3. Tạo hai khóa S3: trang *R2 object storage* → *Overview* → *Account Details* → *Manage* cạnh *API Tokens* → *Create Account API token*. Chọn quyền, rồi giới hạn token ở đúng bucket cần. Secret chỉ hiện một lần, ngay sau khi tạo.
 
 | Khóa | Quyền | Bucket | Đưa cho |
 |---|---|---|---|
@@ -527,7 +538,7 @@ Làm một lần cho mỗi môi trường, trước khi deploy bản có module 
 | của `imgproxy` | *Object Read only* | chỉ ảnh gốc | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` của container `imgproxy` |
 
 4. `OKS_MEDIA_STORAGE_ENDPOINT` là `https://<account-id>.r2.cloudflarestorage.com`, không kèm tên bucket.
-5. Chạy `imgproxy` trong mạng nội bộ, đúng phiên bản và các biến như trong `docker-compose.yml`, đổi địa chỉ, khóa và secret:
+5. Chạy `imgproxy` trong mạng nội bộ, đúng phiên bản và các biến như trong `docker-compose.yml`, đổi địa chỉ, khóa và secret. `OKS_MEDIA_IMGPROXY_URL` của `worker` là địa chỉ của container đó, ví dụ `http://imgproxy:8080`:
 
 | Biến của `imgproxy` | Giá trị |
 |---|---|
@@ -535,10 +546,9 @@ Làm một lần cho mỗi môi trường, trước khi deploy bản có module 
 | `IMGPROXY_S3_ENDPOINT`, `IMGPROXY_S3_REGION` | như của `worker`; `auto` |
 | `IMGPROXY_ALLOWED_SOURCES` | `s3://<bucket-ảnh-gốc>/`, để nó không đọc nơi nào khác |
 | `IMGPROXY_MAX_SRC_RESOLUTION` | `50` (triệu điểm ảnh) |
+| `IMGPROXY_DOWNLOAD_TIMEOUT`, `IMGPROXY_TIMEOUT` | `15`, `18` (giây). Phải dưới 20 giây, là thời gian `worker` chờ một cỡ ảnh. Mặc định của `imgproxy` là 5 và 10, quá ngắn cho ảnh lớn hay kho ảnh chậm |
 | `IMGPROXY_ENABLE_DEBUG_HEADERS` | `true`, **bắt buộc**: `worker` đọc kích thước ảnh từ các header này |
 | `IMGPROXY_SECRET` | bằng `OKS_MEDIA_IMGPROXY_SECRET` |
-
-Kiểm sau khi chạy: một file `<địa-chỉ-ảnh>/i/<mã>/<rộng>.avif` trả `200` với `Cache-Control: public, max-age=31536000, immutable`; cùng `<mã>` ở bucket ảnh gốc không mở được khi không có khóa.
 
 ### Lần đầu đưa ảnh về kho riêng
 
@@ -546,26 +556,40 @@ Kiểm sau khi chạy: một file `<địa-chỉ-ảnh>/i/<mã>/<rộng>.avif` t
 2. [Dựng lại mọi trang](#dựng-lại-mọi-trang-sản-phẩm). Lần dựng này ghi nhận địa chỉ của mọi ảnh; chưa làm thì ảnh của sản phẩm cũ không được tải.
 3. `worker` tải dần, **tối đa 2 ảnh cùng lúc cho mọi `worker` cộng lại**, để không làm nặng server của Sapo. Ở máy dev, 109 ảnh của dữ liệu mẫu xong trong khoảng 13 giây; ảnh lớn hơn thì lâu hơn.
 4. Theo dõi bằng dòng `Pictures: <số> ready, <số> rejected, <số> to be tried again` trong log, và danh sách ảnh lỗi.
+5. Kiểm hai bucket với một ảnh đã xong. Lấy `<mã>` và `<rộng>`:
+
+```sql
+SELECT hash, widths FROM media.assets LIMIT 1;
+```
+
+   - `<OKS_MEDIA_PUBLIC_BASE_URL>/i/<mã>/<rộng>.avif` trả `200` với `Cache-Control: public, max-age=31536000, immutable`.
+   - Ảnh gốc phải báo lỗi khi mở không có khóa: `<OKS_MEDIA_STORAGE_ENDPOINT>/<bucket-ảnh-gốc>/<mã>`. Trong *Settings* của bucket đó không được có tên miền riêng, và địa chỉ `r2.dev` phải đang tắt.
 
 ### Lịch chạy
 
-- Lưu sản phẩm có ảnh mới thì có ngay một job xử lý ảnh. Ngoài ra lịch `media.process-pictures` chạy mỗi 5 phút, để thử lại và làm nốt phần dở.
+- Lưu sản phẩm có ảnh mới thì có ngay một job xử lý ảnh. Ngoài ra lịch `media.process-pictures` chạy mỗi 5 phút, và mỗi `worker` chạy một lượt khi khởi động, để thử lại và làm nốt phần dở.
 - Ảnh lỗi tạm thời được thử lại sau 1, 2, 4 phút và cứ thế gấp đôi, tối đa 6 giờ một lần, không bao giờ tự bỏ.
 - **`worker` bị dừng đột ngột** (hết bộ nhớ, mất điện) giữ chỗ của ảnh nó đang làm tới 5 phút. Mất cả hai chỗ thì không `worker` nào nhận ảnh mới trong lúc đó, rồi lịch 5 phút chạy tiếp. Vì vậy có thể chờ tới khoảng 10 phút; không ảnh nào bị mất.
 - **Kho ảnh hoặc `imgproxy` ngừng:** lượt chạy dừng ở ảnh đầu tiên gặp lỗi (`...; stopped by ...` trong log), lịch thử lại sau. Trang vẫn mở được. Kho ảnh ngừng thì ảnh chưa có trong cache của CDN hay trình duyệt không hiện.
-- **Một ảnh luôn làm `imgproxy` quá giờ** (20 giây) trông giống `imgproxy` ngừng, nên lần nào tới lượt nó cũng kết thúc lượt chạy đó. Các ảnh khác được làm ở lượt sau. Dấu hiệu: cùng một địa chỉ trong danh sách ảnh lỗi với lý do `imgproxy: no answer (...)`, trong khi ảnh khác vẫn xong. Thay ảnh đó ở sản phẩm.
+- **Một ảnh luôn làm `imgproxy` quá giờ** trông giống `imgproxy` ngừng, nên lần nào tới lượt nó cũng kết thúc lượt chạy đó. Các ảnh khác được làm ở lượt sau. Dấu hiệu: cùng một địa chỉ trong danh sách ảnh lỗi với lý do `imgproxy: status 503` (quá 18 giây cho cả ảnh), `imgproxy: status 504` (quá 15 giây để lấy ảnh gốc từ kho) hoặc `imgproxy: no answer (...)` (quá 20 giây), trong khi ảnh khác vẫn xong. Thay ảnh đó ở sản phẩm.
 
 ### Xem ảnh lỗi và thử lại
 
-`GET /api/v1/admin/picture-problems` (cần đăng nhập và quyền `catalog:read`) liệt kê ảnh bị từ chối và ảnh đã lỗi từ 3 lần, kèm lý do và sản phẩm dùng ảnh. `rejected: true` là không tự thử lại nữa.
+`GET /api/v1/admin/picture-problems` (cần đăng nhập và quyền `catalog:read`) liệt kê ảnh bị từ chối và ảnh đã lỗi từ 3 lần, kèm lý do và sản phẩm dùng ảnh, kể cả bản nháp. `rejected: true` là không tự thử lại nữa.
 
 | Lý do | Nghĩa và việc cần làm |
 |---|---|
 | `The address is not one of an allowed host ...` | Ảnh ở site khác, **cố ý không chép vì có thể vướng bản quyền**. Thay bằng ảnh của OKS. Dữ liệu mẫu có 3 ảnh của `keochinhhang.com`, đã mất ở chính site đó (`404`) |
 | `The address it redirects to is not one of an allowed host ...` | Ảnh chuyển hướng ra ngoài danh sách. Thay ảnh |
+| `There are more than 3 redirects` | Địa chỉ chuyển hướng vòng quanh. Thay ảnh |
+| `The address cannot be read as one`, `The address it redirects to cannot be read as one` | Địa chỉ viết sai. Sửa địa chỉ hoặc thay ảnh |
 | `There is no picture at this address (status 404)` | Ảnh đã mất ở nguồn. Thay ảnh |
 | `The file is not a JPEG, PNG, WebP or GIF picture`, `The file is larger than 20 MB`, `The picture has more than 50 million pixels`, `The file is damaged, or has too many pixels` | Đổi sang file khác |
-| `Failed this time: ...`, `imgproxy: ...`, `Object storage: ...` | Lỗi tạm thời, tự thử lại. Kéo dài thì xem dịch vụ được nêu tên |
+| `Failed this time: imgproxy: status 500` | Gần như luôn là file hỏng, dù vẫn được thử lại. Còn trong danh sách này thì thay ảnh |
+| `imgproxy: status 503`, `imgproxy: status 504`, `imgproxy: no answer (...)` | Quá giờ hoặc `imgproxy` ngừng, tự thử lại. Chỉ một ảnh bị thì thay ảnh đó; nhiều ảnh thì xem `imgproxy`, và với `504` thì xem cả kho ảnh |
+| `Failed this time: ...`, `imgproxy: status ...`, `Object storage: ...` khác | Lỗi tạm thời, tự thử lại. Kéo dài thì xem dịch vụ được nêu tên; `imgproxy: status 403` là sai secret hoặc khóa đọc kho ảnh |
+| `The worker stopped before the picture was done` | `worker` bị dừng giữa chừng từ 3 lần trở lên khi làm ảnh này. Xem `worker` có hết bộ nhớ không; nếu luôn là ảnh này thì thay ảnh |
+| `Unexpected error (...)` | Lỗi trong code. Tìm dòng `WARN Unexpected error with the picture <địa chỉ>` trong log của `worker` và báo cho dev |
 
 Ảnh của `vesinhkhuon.com` trong dữ liệu mẫu **không có trong danh sách này**: địa chỉ của chúng là `http://`, nên đã bị bỏ khỏi mô tả lúc nhập. Tìm chúng ở dòng `WARN` của lần nhập (`... loses <số> picture(s) that cannot be shown`), có tên sản phẩm và địa chỉ.
 
@@ -582,15 +606,41 @@ Không phải tải hay xử lý lại ảnh nào.
 
 ### Trước khi hủy Sapo
 
-- Danh sách ảnh lỗi không còn ảnh nào ở `bizweb.dktcdn.net`, và không còn ảnh đang chờ:
+Làm theo thứ tự, và chỉ hủy khi mọi mục đều đạt:
+
+1. [Dựng lại mọi trang](#dựng-lại-mọi-trang-sản-phẩm) phải đã chạy xong ít nhất một lần, có dòng log `... drafts included, are up to date`. Chưa chạy thì ảnh của sản phẩm cũ và bản nháp chưa được ghi nhận, và **không có gì báo là thiếu**.
+2. Chạy ba câu sau (đã thử trên PostgreSQL 18 với dữ liệu mẫu, cả khi đủ và khi thiếu):
 
 ```sql
-SELECT status, count(*) FROM media.sources WHERE url LIKE 'https://bizweb.dktcdn.net/%' GROUP BY status;
+-- 1. Chỉ được có một dòng, READY. Dòng có status trống là ảnh chưa bao giờ được ghi nhận.
+SELECT s.status, count(DISTINCT p.url) AS pictures
+FROM catalog.product_pictures p LEFT JOIN media.sources s ON s.url = p.url
+WHERE p.url ILIKE 'https://bizweb.dktcdn.net/%'
+GROUP BY s.status;
+
+-- 2. Phải trả 0 dòng: ảnh trong bộ ảnh sản phẩm, kể cả bản nháp, chưa được ghi nhận.
+SELECT p.slug, p.status, m.url
+FROM catalog.product_media m JOIN catalog.products p ON p.id = m.product_id
+WHERE m.url ILIKE 'https://bizweb.dktcdn.net/%'
+  AND NOT EXISTS (SELECT FROM media.sources s WHERE s.url = m.url);
+
+-- 3. File không phải ảnh còn trỏ về Sapo: tài liệu, và link trong mô tả.
+SELECT p.slug, p.status, 'document' AS place, d.url
+FROM catalog.product_documents d JOIN catalog.products p ON p.id = d.product_id
+WHERE d.url ILIKE '%//bizweb.dktcdn.net/%'
+UNION ALL
+SELECT p.slug, p.status, 'description', link[1]
+FROM catalog.products p,
+     regexp_matches(p.description_html, '<a\s[^>]*href="([^"]*//bizweb\.dktcdn\.net/[^"]*)"', 'gi') AS link
+ORDER BY 1, 3, 4;
 ```
 
-- Sao lưu bucket ảnh gốc: sau khi hủy Sapo, đó là bản duy nhất.
-- Giỏ và danh sách đã lưu từ trước khi có kho ảnh vẫn giữ địa chỉ Sapo trong trình duyệt của khách, tới khi khách thêm lại sản phẩm đó. Hủy Sapo thì các dòng này mất ảnh, còn sản phẩm và số lượng vẫn đúng.
+3. Câu 1 hoặc 2 còn ảnh chưa xong: xem [ảnh lỗi](#xem-ảnh-lỗi-và-thử-lại), thay ảnh hoặc chờ, rồi chạy lại.
+4. **Tài liệu không được chép về.** Kho ảnh chỉ nhận ảnh; PDF và file khác ở Sapo sẽ mất cùng Sapo. Mỗi dòng của câu 3 phải tải file về, đưa lên chỗ khác và sửa địa chỉ trong sản phẩm. Câu 3 không thấy file mà một trang khác hay bài viết trỏ tới.
+5. Sao lưu bucket ảnh gốc: sau khi hủy Sapo, đó là bản duy nhất.
+
+Giỏ và danh sách đã lưu từ trước khi có kho ảnh vẫn giữ địa chỉ Sapo trong trình duyệt của khách, tới khi khách thêm lại sản phẩm đó. Hủy Sapo thì các dòng này mất ảnh, còn sản phẩm và số lượng vẫn đúng.
 
 ### Cột dễ hiểu nhầm
 
-`media.assets.width` và `height` là kích thước của **bản AVIF rộng nhất** (tối đa 1280 px), không phải của ảnh gốc. Ghi chú trong file migration nói là của ảnh gốc; file đó không sửa được nữa vì Flyway giữ checksum.
+`media.assets.width` và `height` là kích thước của **bản AVIF rộng nhất** (tối đa 1280 px), không phải của ảnh gốc.

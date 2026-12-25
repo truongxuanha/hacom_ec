@@ -275,7 +275,7 @@ Hiện mới có trang sản phẩm. Không dùng `"use cache"`: đã thử, slu
 - **Các cỡ:** AVIF rộng 160, 320, 480, 640, 960, 1280 px, không phóng to ảnh gốc; và một JPEG rộng tối đa 1200 px cho ảnh chia sẻ link và trình duyệt không đọc được AVIF. Không có WebP: mọi trình duyệt website hỗ trợ đều đọc được AVIF, nên bỏ nó giảm gần nửa số file.
 - **Hai bucket:** ảnh gốc ở bucket riêng tư, để tạo lại khi đổi cỡ hay định dạng; các cỡ ở bucket công khai qua CDN. Ảnh công khai không còn thông tin ẩn như vị trí chụp.
 - **Địa chỉ** là `<địa chỉ kho ảnh>/i/<SHA-256 của ảnh gốc>/<rộng>.avif`. Nội dung đổi thì địa chỉ đổi, nên CDN và trình duyệt giữ một năm và không bao giờ phải purge ảnh.
-- **Luồng:** lưu sản phẩm → `media` ghi địa chỉ nguồn và tạo job trong cùng transaction → `worker` tải, kiểm, lưu gốc, nhờ `imgproxy` tạo các cỡ → event `PicturesReady` → `catalog` dựng lại các trang dùng ảnh → làm mới website (mục 8). Chưa xong hoặc bị từ chối thì trang dùng địa chỉ nguồn.
+- **Luồng:** lưu sản phẩm → `media` ghi địa chỉ nguồn và tạo job trong cùng transaction → `worker` tải, kiểm, lưu gốc, nhờ `imgproxy` tạo các cỡ → event `PicturesReady` → `catalog` dựng lại các trang dùng ảnh → làm mới website (mục 8). Chưa xong hoặc bị từ chối thì trang dùng địa chỉ nguồn. Ảnh của bản nháp cũng được tải, để không mất khi hủy Sapo và có sẵn lúc đăng.
 - **`imgproxy`** chạy trong mạng nội bộ, chỉ `worker` gọi, chỉ đọc bucket ảnh gốc. Thư viện giải mã ảnh nằm ngoài tiến trình Java, nên ảnh hỏng không làm sập `worker`.
 - **An toàn:** chỉ tải qua `https` từ danh sách host cho phép, kể cả khi bị chuyển hướng; tối đa 20 MB và 50 triệu điểm ảnh; nhận JPEG, PNG, WebP, GIF theo nội dung file, không nhận SVG.
 - **Website** dùng `<picture>` với `srcset` và `sizes`, trình duyệt tự chọn cỡ. Không dùng tính năng tối ưu ảnh của Next.js, để không tốn CPU của VPS. Ảnh có `width` và `height` thật; ảnh dưới màn hình tải lazy.
@@ -384,7 +384,7 @@ sequenceDiagram
 
 ### 9.3. Read model cho storefront
 
-- Bảng denormalize theo từng trang. Đã có `catalog.product_page_view`: một dòng JSON cho mỗi sản phẩm đang hiện, gồm breadcrumb, thương hiệu, ảnh và các cỡ của nó, thông số. Cột `picture_urls` giữ địa chỉ nguồn của mọi ảnh trên trang, để tìm ra trang phải dựng lại khi ảnh xong. Bản nháp không có dòng nào.
+- Bảng denormalize theo từng trang. Đã có `catalog.product_page_view`: một dòng JSON cho mỗi sản phẩm đang hiện, gồm breadcrumb, thương hiệu, ảnh và các cỡ của nó, thông số. Bản nháp không có dòng nào. Bảng `catalog.product_pictures` giữ địa chỉ nguồn của mọi ảnh của mọi sản phẩm, kể cả bản nháp, để tìm ra trang phải dựng lại khi ảnh xong và sản phẩm nào dùng một ảnh lỗi.
 - Read model được dựng lại trong cùng transaction với dữ liệu gốc. `revision` chỉ tăng khi nội dung thật sự đổi, và là `ETag` của API công khai. Giá đang ẩn không được ghi vào đây.
 
 ### 9.4. Thông số kỹ thuật
