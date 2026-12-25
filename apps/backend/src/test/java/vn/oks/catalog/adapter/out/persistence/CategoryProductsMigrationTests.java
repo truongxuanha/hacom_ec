@@ -1,7 +1,9 @@
 package vn.oks.catalog.adapter.out.persistence;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static vn.oks.jooq.catalog.Tables.CATEGORIES;
 import static vn.oks.jooq.catalog.Tables.CATEGORY_PRODUCTS;
 import static vn.oks.jooq.catalog.Tables.PRODUCTS;
@@ -10,7 +12,10 @@ import static vn.oks.jooq.catalog.Tables.PRODUCT_PAGE_VIEW;
 import static vn.oks.jooq.catalog.Tables.PRODUCT_VARIANTS;
 
 import java.sql.Connection;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.List;
@@ -18,6 +23,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.FlywayException;
 import org.jooq.DSLContext;
 import org.jooq.JSONB;
 import org.jooq.SQLDialect;
@@ -25,6 +31,8 @@ import org.jooq.impl.DSL;
 import org.jooq.impl.DataSourceConnectionProvider;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 import org.springframework.jdbc.datasource.TransactionAwareDataSourceProxy;
@@ -42,6 +50,7 @@ class CategoryProductsMigrationTests {
 
     private static final String VERSION_BEFORE = "2026.12.24.2310";
     private static final String VERSION = "2026.12.25.0900";
+    private static final String VERSION_OF_SEO = "2026.12.25.0910";
     private static final OffsetDateTime NOW = OffsetDateTime.parse("2026-12-25T00:00:00Z");
 
     private static final UUID TOP = id(0xc1);
@@ -101,6 +110,45 @@ class CategoryProductsMigrationTests {
 
             assertThat(lists(dsl)).isEqualTo(filled);
         }
+    }
+
+    /**
+     * As a backup does for as long as it runs. Every reader that comes after the ALTER TABLE waits behind it, so the
+     * migration has to give up soon, and can be run again.
+     */
+    @ParameterizedTest
+    @CsvSource({
+        VERSION_BEFORE + ", " + VERSION + ", catalog.product_page_view",
+        VERSION + ", " + VERSION_OF_SEO + ", catalog.categories"
+    })
+    void givesUpSoonWhileSomebodyReadsTheTableAndLeavesNothing(String before, String version, String table)
+            throws Exception {
+        FreshDatabase database = FreshDatabase.create();
+        migrate(database, before);
+        List<String> schema = schemaOf(database);
+        try (Connection backup = database.connect();
+                Statement statement = backup.createStatement()) {
+            backup.setAutoCommit(false);
+            statement.execute("lock table " + table + " in access share mode");
+
+            assertTimeoutPreemptively(
+                    Duration.ofSeconds(20),
+                    () -> assertThatThrownBy(() -> migrate(database, version))
+                            .isInstanceOf(FlywayException.class)
+                            .hasStackTraceContaining("lock timeout"));
+        }
+
+        assertThat(schemaOf(database)).isEqualTo(schema);
+        migrate(database, version);
+        assertThat(schemaOf(database)).isNotEqualTo(schema);
+    }
+
+    /** The tables with their columns, and which migrations have run. */
+    private static List<String> schemaOf(FreshDatabase database) throws SQLException {
+        return database.query(
+                "select table_name || '.' || column_name from information_schema.columns where table_schema = 'catalog'"
+                        + " union all select version || ' ' || success from platform.flyway_schema_history"
+                        + " where version is not null order by 1");
     }
 
     private static void migrate(FreshDatabase database, String version) {

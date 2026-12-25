@@ -38,6 +38,10 @@ JOIN catalog.product_page_view page ON page.product_id = listed.product_id;
 --
 -- Generated, so that an instance of the previous version, which does not know the column, keeps it right as well.
 -- Sorted by the rules for Vietnamese, whatever collation the database was created with.
+--
+-- Whoever reads the table, such as a backup, keeps the ALTER TABLE waiting, and every reader that comes later waits behind
+-- it. So it gives up soon: nothing of this migration is left then, and it can be run again.
+SET LOCAL lock_timeout = '3s';
 ALTER TABLE catalog.product_page_view
     ADD COLUMN name text COLLATE "vi-x-icu" GENERATED ALWAYS AS (card ->> 'name') STORED;
 
