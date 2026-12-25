@@ -254,4 +254,20 @@ describe("a change while a page is being rendered", () => {
     expect(sent.ms).toBeGreaterThan(400);
     expect(await see()).toMatchObject({ status: 308 });
   });
+
+  // Next.js gives the second visitor the old page as well, and starts no refresh of its own for him.
+  it("is waited for after a second visit too, also while the refresh asks for something without the tag", async () => {
+    await cacheAndExpire();
+    api.takeRequests();
+    const release = api.hold(`/api/v1/routes/${slug}`);
+    expect(await see()).toMatchObject({ name: "Old name", cache: "STALE" });
+    await until(() => api.takeRequests().some(({ path }) => path.endsWith(`routes/${slug}`)));
+    expect(await see()).toMatchObject({ name: "Old name", cache: "STALE" });
+    change();
+    setTimeout(release, 500);
+    const sent = await revalidate(`product:${product.id}`);
+    expect(sent.status).toBe(204);
+    expect(sent.ms).toBeGreaterThan(400);
+    expect(await see()).toMatchObject({ status: 200, name: "New name" });
+  });
 });

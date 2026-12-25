@@ -236,6 +236,28 @@ test("an order that never came does not take the focus on a later page", async (
   await expect(sort(page)).not.toBeFocused();
 });
 
+for (const width of [320, 390, 768, 1440]) {
+  test(`nothing is wider than a screen of ${width} px, in the middle of a long list`, async ({ page, api, site }) => {
+    // Without a space to break at, as in a list of types.
+    const long = "Biến-tần-ABB/Siemens/Schneider/Mitsubishi/Yaskawa/Danfoss-ACS880-01-246A-3-và-phụ-kiện";
+    api.addCategory("nhom", { id: id(9000), name: `Nhóm ${long}` });
+    api.addCategory(slug, { id: id(9001), name: long, parent: "nhom" });
+    api.addCategory(`${slug}-canh`, { id: id(9005), name: `${long} khác`, parent: "nhom" });
+    for (let n = 1; n <= 250; n++) {
+      api.add(`${slug}-${n}`, { id: id(100 + n), name: `Hàng ${long} ${n}`, categoryId: id(9001) });
+    }
+    await site.revalidate("products", "categories");
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto(`/${slug}?page=5`);
+    await expect(pages(page).getByRole("link")).toHaveText(["Trước", "1", "4", "5", "6", "11", "Sau"]);
+    const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(await overflow()).toBe(0);
+    if (width <= 640) await categories(page).locator("summary").click();
+    await expect(categories(page).getByRole("link", { name: `${long} khác` })).toBeVisible();
+    expect(await overflow()).toBe(0);
+  });
+}
+
 test("the pictures of the first row load at once, the others when they are near", async ({ page, api, site }) => {
   for (let n = 1; n <= 50; n++) {
     api.add(`${slug}-${n}`, { id: id(100 + n), name: nameOf(n), categoryId: id(9001), media: [processed(`h${n}`, 800, 600)] });
