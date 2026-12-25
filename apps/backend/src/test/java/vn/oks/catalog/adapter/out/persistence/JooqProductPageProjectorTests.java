@@ -11,6 +11,7 @@ import static vn.oks.catalog.ContentBuilder.like;
 import static vn.oks.catalog.ContentBuilder.vnd;
 import static vn.oks.jooq.catalog.Tables.CATEGORIES;
 import static vn.oks.jooq.catalog.Tables.PRODUCT_PAGE_VIEW;
+import static vn.oks.jooq.catalog.Tables.PRODUCT_PICTURES;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -405,7 +406,7 @@ class JooqProductPageProjectorTests {
         int forFifty =
                 statements.during(() -> assertThat(projector.rebuild(fifty)).hasSize(50));
 
-        assertThat(forFifty).isEqualTo(forTwo).isBetween(1, 12);
+        assertThat(forFifty).isEqualTo(forTwo).isBetween(1, 14);
     }
 
     /** More than are worked on at a time. */
@@ -432,7 +433,7 @@ class JooqProductPageProjectorTests {
 
         assertThat(pictures.recorded(inGallery, inBoth, inDescription)).isEqualTo(3);
         assertThat(pictures.jobs()).isEqualTo(jobs + 1);
-        assertThat(rowOf(product).getPictureUrls()).containsExactlyInAnyOrder(inGallery, inBoth, inDescription);
+        assertThat(pictures.of(product)).containsExactlyInAnyOrder(inGallery, inBoth, inDescription);
         assertThat(pageOf(product).content().media())
                 .containsExactly(
                         new ImageView(inGallery, null, null, null, List.of(), null),
@@ -441,16 +442,61 @@ class JooqProductPageProjectorTests {
                 .isEqualTo(product.content().descriptionHtml());
     }
 
-    /** Nobody sees it, and it may never be published. */
+    /** They must be ours before the former shop is gone, and are ready when it is published. */
     @Test
-    void thePicturesOfADraftAreNotRecorded() {
-        String url = address("draft");
+    void thePicturesOfADraftAreRecordedAndItHasNoPage() {
+        String inGallery = address("draft");
+        String inDescription = address("draft");
         int jobs = pictures.jobs();
+        Product draft = data.product(
+                content().status(ProductStatus.DRAFT).media(picture(inGallery)).description(image(inDescription)));
 
-        data.shown(content().status(ProductStatus.DRAFT).media(picture(url)).description(image(url)));
+        assertThat(data.rebuild(draft)).isEmpty();
 
-        assertThat(pictures.recorded(url)).isZero();
-        assertThat(pictures.jobs()).isEqualTo(jobs);
+        assertThat(pictures.of(draft)).containsExactlyInAnyOrder(inGallery, inDescription);
+        assertThat(pictures.recorded(inGallery, inDescription)).isEqualTo(2);
+        assertThat(pictures.jobs()).isEqualTo(jobs + 1);
+        assertThat(hasRow(draft)).isFalse();
+
+        pictures.finish(inGallery, '1');
+        assertThat(projector.rebuildUsing(List.of(inGallery))).isEmpty();
+        assertThat(hasRow(draft)).isFalse();
+    }
+
+    @Test
+    void aDraftThatLosesAPictureIsNoLongerFoundByIt() {
+        String kept = address("kept");
+        String lost = address("lost");
+        Product draft = data.shown(content().status(ProductStatus.DRAFT).media(picture(kept), picture(lost)));
+
+        assertThat(data.edit(draft, like(draft.content()).media(picture(kept)))).isEmpty();
+
+        assertThat(pictures.of(draft)).containsExactly(kept);
+    }
+
+    @Test
+    void aProductThatBecomesADraftKeepsItsPictures() {
+        String url = address("hidden");
+        Product product = data.shown(content().media(picture(url)));
+
+        assertThat(data.edit(product, like(product.content()).status(ProductStatus.DRAFT)))
+                .hasSize(1);
+
+        assertThat(hasRow(product)).isFalse();
+        assertThat(pictures.of(product)).containsExactly(url);
+    }
+
+    @Test
+    void aDraftThatIsPublishedShowsReadyPicturesAtOnce() {
+        String url = address("prepared");
+        Product draft = data.shown(content().status(ProductStatus.DRAFT).media(picture(url)));
+        pictures.finish(url, '1');
+
+        data.edit(draft, like(draft.content()).status(ProductStatus.PUBLISHED));
+
+        assertThat(pageOf(draft).content().media())
+                .extracting(ImageView::fallbackUrl)
+                .containsExactly(PageTestPictures.fallbackUrl('1'));
     }
 
     @Test
@@ -471,7 +517,7 @@ class JooqProductPageProjectorTests {
                 .endsWith(image(waiting));
         assertThat(products.findById(product.id()).orElseThrow().content().descriptionHtml())
                 .isEqualTo(product.content().descriptionHtml());
-        assertThat(rowOf(product).getPictureUrls()).containsExactlyInAnyOrder(url, waiting);
+        assertThat(pictures.of(product)).containsExactlyInAnyOrder(url, waiting);
     }
 
     @Test
@@ -495,34 +541,30 @@ class JooqProductPageProjectorTests {
         assertThat(projector.rebuildUsing(List.of())).isEmpty();
     }
 
-    /** Of the statement that is really sent. With a few pages PostgreSQL would read them all, whatever index there is. */
+    /** Of the statement that is really sent. With a few rows PostgreSQL would read them all, whatever index there is. */
     @Test
-    void pagesAreFoundByTheirPicturesThroughTheIndex() {
-        Query lookup =
-                statements.queryDuring(() -> projector.rebuildUsing(List.of(address("nowhere"))), "picture_urls");
+    void productsAreFoundByTheirPicturesThroughTheIndex() {
+        Query lookup = statements.queryDuring(
+                () -> projector.rebuildUsing(List.of(address("nowhere"))), "\"product_pictures\"");
         dsl.execute("set local enable_seqscan = off");
-        // Leaves the primary key out, which could be read from one end to the other; an index on arrays needs no such
-        // scan.
-        dsl.execute("set local enable_indexscan = off");
 
-        assertThat(dsl.explain(lookup).plan()).contains("Bitmap Index Scan on idx_product_page_view_pictures");
+        assertThat(dsl.explain(lookup).plan()).contains("idx_product_pictures_url");
     }
 
-    /** As with every page stored before there was the column, whose content may be the same. */
+    /** As with every product stored before there was the table. Its page is the same, so nobody has to hear of it. */
     @Test
-    void aPageThatDoesNotKnowItsPicturesYetIsStoredAgain() {
+    void picturesThatWereNeverRecordedAreAddedWithoutAChangeOfThePage() {
         String url = address("forgotten");
         Product product = data.shown(content().description(image(url)));
         long before = pageOf(product).revision();
-        dsl.update(PRODUCT_PAGE_VIEW)
-                .set(PRODUCT_PAGE_VIEW.PICTURE_URLS, new String[0])
-                .where(PRODUCT_PAGE_VIEW.PRODUCT_ID.eq(product.id().value()))
+        dsl.deleteFrom(PRODUCT_PICTURES)
+                .where(PRODUCT_PICTURES.PRODUCT_ID.eq(product.id().value()))
                 .execute();
 
-        assertThat(data.rebuild(product)).hasSize(1);
+        assertThat(data.rebuild(product)).isEmpty();
 
-        assertThat(rowOf(product).getPictureUrls()).containsExactly(url);
-        assertThat(pageOf(product).revision()).isGreaterThan(before);
+        assertThat(pictures.of(product)).containsExactly(url);
+        assertThat(pageOf(product).revision()).isEqualTo(before);
     }
 
     /** The index could not take it, and the media module would not either. Random, so that it cannot be compressed. */
@@ -535,7 +577,7 @@ class JooqProductPageProjectorTests {
         Product product = data.shown(content().description(image(url)));
 
         assertThat(pageOf(product).content().descriptionHtml()).isEqualTo(image(url));
-        assertThat(rowOf(product).getPictureUrls()).isEmpty();
+        assertThat(pictures.of(product)).isEmpty();
         assertThat(pictures.recorded(url)).isZero();
     }
 

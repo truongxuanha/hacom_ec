@@ -1,8 +1,10 @@
 package vn.oks.catalog;
 
+import static vn.oks.jooq.catalog.Tables.PRODUCT_PICTURES;
 import static vn.oks.jooq.media.Tables.SOURCES;
 import static vn.oks.jooq.media.Tables.UNANNOUNCED;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -12,6 +14,7 @@ import org.springframework.boot.test.context.TestComponent;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import vn.oks.catalog.domain.Product;
 import vn.oks.media.MediaTestData;
 import vn.oks.media.application.ClaimedSource;
 import vn.oks.media.application.port.out.PictureQueue;
@@ -60,6 +63,13 @@ public class PageTestPictures {
             queue.announced(ready.keySet());
             events.publishEvent(new PicturesReady(Set.copyOf(ready.values())));
         });
+    }
+
+    /** The addresses this product is found by. */
+    public List<String> of(Product product) {
+        return dsl.selectFrom(PRODUCT_PICTURES)
+                .where(PRODUCT_PICTURES.PRODUCT_ID.eq(product.id().value()))
+                .fetch(PRODUCT_PICTURES.URL);
     }
 
     public int recorded(String... urls) {

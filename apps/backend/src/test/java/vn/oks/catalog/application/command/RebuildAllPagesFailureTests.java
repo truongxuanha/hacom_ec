@@ -43,7 +43,7 @@ class RebuildAllPagesFailureTests {
     @BeforeEach
     void aCatalog() {
         ProductRepository repository = mock();
-        when(repository.findPublished(any(), anyInt())).thenAnswer(call -> {
+        when(repository.findIds(any(), anyInt())).thenAnswer(call -> {
             int start = products.indexOf(call.<ProductId>getArgument(0)) + 1;
             return products.subList(start, Math.min(start + call.<Integer>getArgument(1), products.size()));
         });

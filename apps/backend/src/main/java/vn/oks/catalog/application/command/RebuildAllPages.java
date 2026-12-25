@@ -20,8 +20,8 @@ import vn.oks.catalog.events.ProductsChanged.Change;
 import vn.oks.shared.runtime.WorkerRole;
 
 /**
- * Builds the page of every published product again. A draft has no page and gets none, so it is passed over; one that is
- * published meanwhile gets its page with that. Asks for no permission: nobody is signed in on a worker.
+ * Builds the page of every product again and records its pictures. A draft gets no page, but its pictures have to be fetched
+ * like all others. Asks for no permission: nobody is signed in on a worker.
  * <p>
  * One transaction for each group and not for all, or nobody could change a product until the end. When it is stopped it starts
  * with the first product again: pages that are up to date already are only read.
@@ -64,13 +64,13 @@ public class RebuildAllPages {
         int visited = 0;
         int failedGroups = 0;
         int givenUpInARow = 0;
-        List<ProductId> group = products.findPublished(null, GROUP);
+        List<ProductId> group = products.findIds(null, GROUP);
         while (!group.isEmpty() && givenUpInARow < GROUPS_TO_GIVE_UP) {
             Outcome outcome = rebuildGroup(group);
             visited += group.size();
             failedGroups += outcome == Outcome.DONE ? 0 : 1;
             givenUpInARow = outcome == Outcome.GIVEN_UP ? givenUpInARow + 1 : 0;
-            group = products.findPublished(group.getLast(), GROUP);
+            group = products.findIds(group.getLast(), GROUP);
         }
         if (failedGroups > 0) {
             throw new IllegalStateException("Pages could not be built in %d %s of up to %d products%s"
@@ -82,7 +82,7 @@ public class RebuildAllPages {
                                     ? "; given up, because it failed for one product after the other"
                                     : ""));
         }
-        log.info("The pages of {} products are up to date", visited);
+        log.info("The pages and pictures of {} products, drafts included, are up to date", visited);
     }
 
     private enum Outcome {

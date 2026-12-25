@@ -33,6 +33,7 @@ import vn.oks.catalog.PageTestPictures;
 import vn.oks.catalog.domain.HttpsUrl;
 import vn.oks.catalog.domain.MediaItem;
 import vn.oks.catalog.domain.Product;
+import vn.oks.catalog.domain.ProductStatus;
 import vn.oks.media.adapter.out.http.HttpPictureSource;
 import vn.oks.media.application.RejectedPicture;
 
@@ -100,6 +101,23 @@ class PictureProblemApiTests {
                                 JsonCompareMode.STRICT));
     }
 
+    /** Its picture has to be replaced before it is published, and before the former shop is gone. */
+    @Test
+    void aProblemOfADraftIsThereToo() throws Exception {
+        String url = address("cdn.oks.vn");
+        Product draft =
+                data.shown(ContentBuilder.content().status(ProductStatus.DRAFT).media(picture(url)));
+        pictures.reject(url, "Not a picture");
+
+        report("catalog:read")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].sourceUrl").value(url))
+                .andExpect(jsonPath("$[0].products.length()").value(1))
+                .andExpect(
+                        jsonPath("$[0].products[0].id").value(draft.id().value().toString()));
+    }
+
     /** The shop shows pictures of other companies, which are not copied (spec section 9). */
     @Test
     void aPictureOfAHostThatIsNotAllowedIsThereWithTheReason() throws Exception {
@@ -119,7 +137,7 @@ class PictureProblemApiTests {
     }
 
     @Test
-    void aPictureNoPageHasAnyMoreIsLeftOut() throws Exception {
+    void aPictureNoProductHasAnyMoreIsLeftOut() throws Exception {
         String url = address("cdn.oks.vn");
         Product product = data.shown(ContentBuilder.content().media(picture(url)));
         pictures.reject(url, "Not a picture");

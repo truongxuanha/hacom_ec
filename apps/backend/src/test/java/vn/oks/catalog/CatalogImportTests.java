@@ -207,9 +207,16 @@ class CatalogImportTests {
                                         .andThen(with(
                                                 "variants",
                                                 "[{'priceVisible':true,'price':{'amount':'5','currency':'VND'}}]"))),
-                        product(other)));
+                        product(
+                                other,
+                                with("status", "'DRAFT'")
+                                        .andThen(with(
+                                                "descriptionHtml",
+                                                "'<p><img src=https://cdn.oks.vn/" + other + ".jpg></p>'")))));
         catalog.apply(batch);
         Product before = stored(id);
+        List<String> recorded = pictureRows();
+        assertThat(recorded).hasSize(1);
         long revision = pages.findBySlug(id).orElseThrow().revision();
         events.heard.clear();
 
@@ -219,9 +226,18 @@ class CatalogImportTests {
         assertThat(stored(id).version()).isEqualTo(before.version());
         assertThat(stored(id).content()).isEqualTo(before.content());
         assertThat(pages.findBySlug(id).orElseThrow().revision()).isEqualTo(revision);
+        assertThat(pictureRows()).isEqualTo(recorded);
         // Work that follows a change, such as a refresh job, starts with the event.
         assertThat(events.heard).isEmpty();
         assertThat(auditEntries(before)).isZero();
+    }
+
+    /** Of the draft, with the transaction that has written them. */
+    private List<String> pictureRows() {
+        return dsl.fetch(
+                        "select xmin || ' ' || url from catalog.product_pictures where product_id = ? order by url",
+                        stored(other).id().value())
+                .getValues(0, String.class);
     }
 
     @Test

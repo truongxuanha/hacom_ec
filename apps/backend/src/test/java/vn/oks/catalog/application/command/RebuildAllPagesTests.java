@@ -6,11 +6,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static vn.oks.catalog.CatalogTestData.unique;
 import static vn.oks.catalog.ContentBuilder.content;
 import static vn.oks.jooq.catalog.Tables.PRODUCT_PAGE_VIEW;
+import static vn.oks.jooq.catalog.Tables.PRODUCT_PICTURES;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.IntStream;
 import org.jooq.DSLContext;
 import org.jooq.JSONB;
@@ -95,8 +97,9 @@ class RebuildAllPagesTests {
     @Test
     void everyPageIsBuiltAgainInGroupsAndOnlyOnce() throws Exception {
         String ofDraft = address();
+        AtomicReference<Product> draft = new AtomicReference<>();
         List<Product> products = tx.execute(status -> {
-            data.shown(content().status(ProductStatus.DRAFT).media(picture(ofDraft)));
+            draft.set(data.shown(content().status(ProductStatus.DRAFT).media(picture(ofDraft))));
             return IntStream.range(0, 230)
                     .mapToObj(i -> data.shown(content().media(picture(address()))))
                     .toList();
@@ -106,9 +109,10 @@ class RebuildAllPagesTests {
         // As they were stored before this version.
         dsl.update(PRODUCT_PAGE_VIEW)
                 .set(PRODUCT_PAGE_VIEW.CARD, JSONB.valueOf("{}"))
-                .set(PRODUCT_PAGE_VIEW.PICTURE_URLS, new String[0])
                 .where(PRODUCT_PAGE_VIEW.PRODUCT_ID.in(ids))
                 .execute();
+        dsl.deleteFrom(PRODUCT_PICTURES).execute();
+        pictures.forget(ofDraft);
 
         handler.handle(new RebuildPagesJob());
 
@@ -120,19 +124,23 @@ class RebuildAllPagesTests {
                 .containsAll(ids);
         assertThat(dsl.fetchCount(
                         PRODUCT_PAGE_VIEW,
-                        PRODUCT_PAGE_VIEW
-                                .PRODUCT_ID
-                                .in(ids)
-                                .and(PRODUCT_PAGE_VIEW.PICTURE_URLS.ne(new String[0]))
-                                .and(PRODUCT_PAGE_VIEW.CARD.ne(JSONB.valueOf("{}")))))
+                        PRODUCT_PAGE_VIEW.PRODUCT_ID.in(ids).and(PRODUCT_PAGE_VIEW.CARD.ne(JSONB.valueOf("{}")))))
                 .isEqualTo(ids.size());
-        assertThat(pictures.recorded(ofDraft)).isZero();
+        assertThat(dsl.fetchCount(PRODUCT_PICTURES, PRODUCT_PICTURES.PRODUCT_ID.in(ids)))
+                .isEqualTo(ids.size());
+        assertThat(pictures.of(draft.get())).containsExactly(ofDraft);
+        assertThat(pictures.recorded(ofDraft)).isOne();
+        assertThat(events.heard.stream().flatMap(heard -> heard.changes().stream()))
+                .extracting(Change::productId)
+                .doesNotContain(draft.get().id().value());
 
         Map<UUID, Long> revisions = revisions();
+        List<String> written = pictureRows();
         events.heard.clear();
         handler.handle(new RebuildPagesJob());
 
         assertThat(revisions()).isEqualTo(revisions);
+        assertThat(pictureRows()).isEqualTo(written);
         assertThat(events.heard).isEmpty();
     }
 
@@ -163,6 +171,12 @@ class RebuildAllPagesTests {
         assertThat(events.heard.getLast().changes())
                 .extracting(Change::productId)
                 .containsExactly(bad);
+    }
+
+    /** With the transaction that has written each of them. */
+    private List<String> pictureRows() {
+        return dsl.fetch("select xmin || ' ' || product_id || ' ' || url from catalog.product_pictures order by 1")
+                .getValues(0, String.class);
     }
 
     private Map<UUID, Long> revisions() {

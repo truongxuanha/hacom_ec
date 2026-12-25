@@ -14,7 +14,7 @@ public final class PictureProblemDtos {
      * A picture that could not be brought into our storage.
      *
      * @param rejected true when it is not tried again; otherwise the next attempt may still succeed
-     * @param products those whose page has it
+     * @param products those that have it, drafts included
      */
     public record PictureProblemResponse(
             @Schema(requiredMode = RequiredMode.REQUIRED) String sourceUrl,

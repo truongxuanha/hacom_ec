@@ -214,12 +214,7 @@ class ConcurrentPageRebuildTests {
         whileUncommitted(() -> showWith(shown, wanted), () -> projector.rebuildUsing(List.of(former)));
 
         assertThat(page(shown).media()).extracting(ImageView::url).containsExactly(wanted);
-        assertThat(dsl.select(PRODUCT_PAGE_VIEW.PICTURE_URLS)
-                        .from(PRODUCT_PAGE_VIEW)
-                        .where(PRODUCT_PAGE_VIEW.PRODUCT_ID.eq(shown.id().value()))
-                        .fetchSingle()
-                        .value1())
-                .containsExactly(wanted);
+        assertThat(pictures.of(shown)).containsExactly(wanted);
     }
 
     /**
@@ -293,13 +288,15 @@ class ConcurrentPageRebuildTests {
                 "of categories", () -> projector.rebuildOfCategories(List.of(category.id())),
                 "of pictures", () -> projector.rebuildUsing(List.of(url)));
         return rebuilds.entrySet().stream()
-                .map(rebuild -> dynamicTest(
-                        rebuild.getKey(),
-                        () -> whileUncommitted(
-                                () -> TaxonomyLock.forTaxonomyChange(dsl),
-                                rebuild.getValue(),
-                                () -> dsl.execute("lock table catalog.products, catalog.categories,"
-                                        + " catalog.product_page_view in access exclusive mode"))));
+                .map(
+                        rebuild -> dynamicTest(
+                                rebuild.getKey(),
+                                () -> whileUncommitted(
+                                        () -> TaxonomyLock.forTaxonomyChange(dsl),
+                                        rebuild.getValue(),
+                                        () -> dsl.execute(
+                                                "lock table catalog.products, catalog.categories,"
+                                                        + " catalog.product_page_view, catalog.product_pictures in access exclusive mode"))));
     }
 
     /** More than are worked on at a time: the first half has one picture and the second half the other. */

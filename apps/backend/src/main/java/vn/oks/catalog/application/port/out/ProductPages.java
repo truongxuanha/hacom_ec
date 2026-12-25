@@ -1,10 +1,7 @@
 package vn.oks.catalog.application.port.out;
 
-import java.util.Collection;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
-import vn.oks.catalog.application.PictureProblem.ProductWithPicture;
 import vn.oks.catalog.application.ProductCardView;
 import vn.oks.catalog.application.ProductPage;
 
@@ -19,10 +16,4 @@ public interface ProductPages {
      * time. Empty for a product without a primary category and for a slug without a page.
      */
     List<ProductCardView> findRelated(String slug);
-
-    /**
-     * The products whose page has one of these pictures, in the gallery or in the description, by the address the picture was
-     * taken from and in the order of their names. An address that is on no page is not in the answer.
-     */
-    Map<String, List<ProductWithPicture>> findByPictures(Collection<String> pictureUrls);
 }

@@ -5,11 +5,11 @@ import static vn.oks.jooq.catalog.Tables.BRANDS;
 import static vn.oks.jooq.catalog.Tables.PRODUCTS;
 import static vn.oks.jooq.catalog.Tables.PRODUCT_MEDIA;
 import static vn.oks.jooq.catalog.Tables.PRODUCT_PAGE_VIEW;
+import static vn.oks.jooq.catalog.Tables.PRODUCT_PICTURES;
 
 import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
@@ -44,6 +44,7 @@ import vn.oks.catalog.domain.ProductId;
 import vn.oks.catalog.domain.ProductStatus;
 import vn.oks.catalog.events.ProductsChanged.Change;
 import vn.oks.jooq.catalog.tables.records.ProductPageViewRecord;
+import vn.oks.jooq.catalog.tables.records.ProductPicturesRecord;
 import vn.oks.media.Picture;
 import vn.oks.media.PictureLibrary;
 import vn.oks.platform.persistence.Utc;
@@ -104,10 +105,10 @@ class JooqProductPageProjector implements ProductPageProjector {
     @Transactional(propagation = Propagation.MANDATORY)
     public List<Change> rebuildUsing(Collection<String> pictureUrls) {
         TaxonomyLock.forProductChange(dsl);
-        return rebuildInChunks(dsl.select(PRODUCT_PAGE_VIEW.PRODUCT_ID)
-                .from(PRODUCT_PAGE_VIEW)
-                .where(DSL.arrayOverlap(PRODUCT_PAGE_VIEW.PICTURE_URLS, pictureUrls.toArray(String[]::new)))
-                .fetchSet(PRODUCT_PAGE_VIEW.PRODUCT_ID));
+        return rebuildInChunks(dsl.selectDistinct(PRODUCT_PICTURES.PRODUCT_ID)
+                .from(PRODUCT_PICTURES)
+                .where(PRODUCT_PICTURES.URL.eq(DSL.any(pictureUrls.toArray(String[]::new))))
+                .fetchSet(PRODUCT_PICTURES.PRODUCT_ID));
     }
 
     private List<Change> rebuildPublished(Condition condition) {
@@ -124,7 +125,7 @@ class JooqProductPageProjector implements ProductPageProjector {
         }
         List<UUID> ordered = ids.stream().sorted().toList();
         lock(ordered);
-        Map<String, Picture> ready = pictures.pictures(pictureUrlsOf(ordered));
+        Map<String, Picture> ready = pictures.pictures(recordPictures(ordered));
         List<Change> changes = new ArrayList<>();
         chunksOf(ordered).forEach(chunk -> changes.addAll(rebuildChunk(chunk, ready)));
         return changes;
@@ -136,26 +137,52 @@ class JooqProductPageProjector implements ProductPageProjector {
     }
 
     /**
-     * Those of all pages that are rebuilt, for one question to the media module: it adds the new addresses in order, so two
-     * rebuilds that have some in common wait for each other. Asked once for each chunk, each could wait for an address of the
-     * other.
+     * Those of all products that are rebuilt, published or not, for one question to the media module: it adds the new addresses
+     * in order, so two rebuilds that have some in common wait for each other. Asked once for each chunk, each could wait for an
+     * address of the other.
      */
-    private Set<String> pictureUrlsOf(List<UUID> ids) {
+    private Set<String> recordPictures(List<UUID> ids) {
         Set<String> urls = new HashSet<>();
-        chunksOf(ids)
-                .forEach(chunk -> dsl.select(PRODUCTS.DESCRIPTION_HTML, GALLERY)
-                        .from(PRODUCTS)
-                        .where(PRODUCTS.ID.in(chunk))
-                        .and(PRODUCTS.STATUS.eq(ProductStatus.PUBLISHED.name()))
-                        .forEach(row -> urls.addAll(pictureUrls(row.value2(), row.value1()))));
+        chunksOf(ids).forEach(chunk -> {
+            Set<ProductPicturesRecord> wanted = picturesOf(chunk);
+            replacePictures(chunk, wanted);
+            wanted.forEach(picture -> urls.add(picture.getUrl()));
+        });
         return urls;
     }
 
-    /** Without those that are too long: they never have a picture, and the index on them would refuse the page. */
-    private Set<String> pictureUrls(Collection<String> gallery, @Nullable String descriptionHtml) {
-        return Stream.concat(gallery.stream(), descriptions.addressesIn(descriptionHtml).stream())
-                .filter(PictureLibrary::canRecord)
-                .collect(Collectors.toSet());
+    /** Without the addresses that are too long: they never have a picture, and the index on them would refuse the product. */
+    private Set<ProductPicturesRecord> picturesOf(List<UUID> ids) {
+        Set<ProductPicturesRecord> wanted = new HashSet<>();
+        dsl.select(PRODUCTS.ID, PRODUCTS.DESCRIPTION_HTML, GALLERY)
+                .from(PRODUCTS)
+                .where(PRODUCTS.ID.in(ids))
+                .forEach(row -> Stream.concat(row.value3().stream(), descriptions.addressesIn(row.value2()).stream())
+                        .filter(PictureLibrary::canRecord)
+                        .forEach(url -> wanted.add(new ProductPicturesRecord(row.value1(), url))));
+        return wanted;
+    }
+
+    /** Writes only what is different: most rebuilds are not about the pictures. */
+    private void replacePictures(List<UUID> ids, Set<ProductPicturesRecord> wanted) {
+        Set<ProductPicturesRecord> stored = new HashSet<>(dsl.selectFrom(PRODUCT_PICTURES)
+                .where(PRODUCT_PICTURES.PRODUCT_ID.in(ids))
+                .fetch());
+        List<ProductPicturesRecord> gone =
+                stored.stream().filter(row -> !wanted.contains(row)).toList();
+        List<ProductPicturesRecord> added =
+                wanted.stream().filter(row -> !stored.contains(row)).toList();
+        if (!gone.isEmpty()) {
+            dsl.deleteFrom(PRODUCT_PICTURES)
+                    .where(DSL.row(PRODUCT_PICTURES.PRODUCT_ID, PRODUCT_PICTURES.URL)
+                            .in(gone.stream()
+                                    .map(row -> DSL.row(row.getProductId(), row.getUrl()))
+                                    .toList()))
+                    .execute();
+        }
+        if (!added.isEmpty()) {
+            dsl.insertInto(PRODUCT_PICTURES).set(added).execute();
+        }
     }
 
     private List<Change> rebuildChunk(List<UUID> ids, Map<String, Picture> ready) {
@@ -235,9 +262,6 @@ class JooqProductPageProjector implements ProductPageProjector {
                 categories.pathTo(primary),
                 descriptions.withPictures(product.content().descriptionHtml(), ready),
                 ready);
-        List<String> gallery = product.content().media().stream()
-                .map(item -> item.url().value())
-                .toList();
         ProductPageViewRecord row = new ProductPageViewRecord();
         row.setProductId(product.id().value());
         row.setSlug(product.content().slug());
@@ -245,17 +269,12 @@ class JooqProductPageProjector implements ProductPageProjector {
         row.setBrandId(brand == null ? null : brand.value());
         row.setCard(JSONB.valueOf(json.writeValueAsString(ProductCardView.of(page))));
         row.setPage(JSONB.valueOf(json.writeValueAsString(page)));
-        row.setPictureUrls(pictureUrls(gallery, product.content().descriptionHtml()).stream()
-                .sorted()
-                .toArray(String[]::new));
         return row;
     }
 
     /** The slug is in the page as well. */
     private boolean sameContent(ProductPageViewRecord one, ProductPageViewRecord other) {
-        return tree(one.getPage()).equals(tree(other.getPage()))
-                && Arrays.equals(one.getPictureUrls(), other.getPictureUrls())
-                && sameInLists(one, other);
+        return tree(one.getPage()).equals(tree(other.getPage())) && sameInLists(one, other);
     }
 
     /**
@@ -306,7 +325,6 @@ class JooqProductPageProjector implements ProductPageProjector {
                 PRODUCT_PAGE_VIEW.BRAND_ID,
                 PRODUCT_PAGE_VIEW.CARD,
                 PRODUCT_PAGE_VIEW.PAGE,
-                PRODUCT_PAGE_VIEW.PICTURE_URLS,
                 PRODUCT_PAGE_VIEW.REVISION,
                 PRODUCT_PAGE_VIEW.UPDATED_AT);
         for (ProductPageViewRecord row : rows) {
@@ -317,7 +335,6 @@ class JooqProductPageProjector implements ProductPageProjector {
                     DSL.val(row.getBrandId(), PRODUCT_PAGE_VIEW.BRAND_ID),
                     DSL.val(row.getCard()),
                     DSL.val(row.getPage()),
-                    DSL.val(row.getPictureUrls(), PRODUCT_PAGE_VIEW.PICTURE_URLS),
                     PRODUCT_PAGE_REVISION.nextval(),
                     DSL.val(now));
         }

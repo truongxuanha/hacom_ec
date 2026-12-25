@@ -24,11 +24,11 @@ public interface ProductRepository {
     List<Product> findBySourceIds(Collection<String> sourceIds);
 
     /**
-     * The next published products in the order of their ids.
+     * The next products in the order of their ids.
      *
      * @param after the last one of the call before, or null to start with the first
      */
-    List<ProductId> findPublished(@Nullable ProductId after, int limit);
+    List<ProductId> findIds(@Nullable ProductId after, int limit);
 
     void insert(Product product);
 

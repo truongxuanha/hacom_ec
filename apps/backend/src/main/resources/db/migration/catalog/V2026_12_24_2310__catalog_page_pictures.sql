@@ -1,5 +1,10 @@
--- The addresses the pictures of the page were taken from, those of the description included: with them the pages are found
--- that have to be built again when a picture is ready. Empty for the pages there are, until they are built again.
-ALTER TABLE catalog.product_page_view ADD COLUMN picture_urls text[] NOT NULL DEFAULT '{}';
+-- The addresses the pictures of a product were taken from, those of its description included: with them the products are
+-- found when one of its pictures is ready, or cannot be had. Of drafts too, whose pictures are copied like all others.
+CREATE TABLE catalog.product_pictures (
+    product_id uuid NOT NULL REFERENCES catalog.products (id) ON DELETE CASCADE,
+    url        text NOT NULL,
+    PRIMARY KEY (product_id, url)
+);
 
-CREATE INDEX idx_product_page_view_pictures ON catalog.product_page_view USING gin (picture_urls);
+-- With the product, so that the table itself is not read
+CREATE INDEX idx_product_pictures_url ON catalog.product_pictures (url, product_id);

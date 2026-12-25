@@ -15,8 +15,9 @@ import vn.oks.catalog.events.ProductsChanged;
  * comes out the same is left alone, with its revision. Pass everything that belongs together in one call: the number of
  * statements does not grow with each product.
  * <p>
- * Asks the media module for the pictures, which also makes it fetch those it does not know yet. A picture that is not ready is
- * shown from where it came, until {@link #rebuildUsing}.
+ * Asks the media module for the pictures, which also makes it fetch those it does not know yet, and keeps which products have
+ * them: those of drafts too, although a draft gets no page. A picture that is not ready is shown from where it came, until
+ * {@link #rebuildUsing}.
  */
 public interface ProductPageProjector {
 
@@ -32,7 +33,7 @@ public interface ProductPageProjector {
     List<ProductsChanged.Change> rebuildOfCategories(Collection<CategoryId> categories);
 
     /**
-     * After pictures became ready: the products that show one of them, in the gallery or in the description.
+     * After pictures became ready: the products that have one of them, in the gallery or in the description.
      *
      * @param pictureUrls the addresses the pictures were taken from
      */
