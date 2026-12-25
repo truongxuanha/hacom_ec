@@ -3,7 +3,8 @@ const TAG = /<(\/?)([a-z][a-z0-9]*)(?:"[^"]*"|'[^']*'|[^'">])*>/g;
 
 /**
  * The width of the column of the text (components/product/ProductView.tsx), measured in a browser. No picture is drawn
- * wider. One that is smaller itself has no file wider than it is, so the browser cannot take too large a one.
+ * wider. One whose file is narrower than the column has no wider one to take. One that an editor has made narrower than its
+ * file is fetched for the whole column all the same, and so in a larger size than it is drawn in.
  */
 const PICTURE_SIZES =
   "(max-width: 640px) calc(100vw - 60px), (max-width: 900px) calc(100vw - 98px), " +
